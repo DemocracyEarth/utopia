@@ -1,0 +1,30 @@
+{
+  "name": "@utopia/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@modelcontextprotocol/express": "2.0.3",
+    "@modelcontextprotocol/node": "2.1.3",
+    "@modelcontextprotocol/server": "2.6.0",
+    "@utopia/networks": "workspace:*",
+    "@utopia/web": "workspace:*",
+    "express": "^5.3.0",
+    "pg": "^8.23.1",
+    "viem": "^2.58.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@types/express": "^5.0.0",
+    "@types/pg": "^8.11.0"
+  }
+}

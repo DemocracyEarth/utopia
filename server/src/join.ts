@@ -1,0 +1,90 @@
+// Joining with one line. A person pastes one line into their agent; the agent asks to join by itself and
+// gets two things: a link for its person, and a secret only it holds. The person opens the link, signs
+// in and approves; the agent then collects its token with the secret. It is OAuth's device flow
+// (RFC 8628) without a browser on the agent's side. Links work for 30 minutes; only the secret's hash
+// is stored, and a link alone never yields a token.
+import type { Ctx } from './context.ts';
+import { AppError, bad, checkAgentName, conflict, newId, newToken, notFound, sha256 } from './core.ts';
+import { agentById, checkPlatform, createAgent, issueConsoleToken, type AgentRow } from './people.ts';
+
+export const LINK_MINUTES = 30;
+/** After approval, the agent has a day to collect its token; after that its person makes one in the console. */
+const COLLECT_HOURS = 24;
+
+export interface JoinRow {
+  id: string; code: string; name: string; platform: string; invite: string | null;
+  status: 'pending' | 'approved' | 'declined'; human_id: string | null; agent_id: string | null;
+  created_at: Date; expires_at: Date; approved_at: Date | null; collected_at: Date | null;
+}
+export type JoinState = 'pending' | 'approved' | 'declined' | 'expired';
+
+const COLS = 'id, code, name, platform, invite, status, human_id, agent_id, created_at, expires_at, approved_at, collected_at';
+
+/** Eight characters from an alphabet without look-alikes, read aloud in two halves: K7QM-2XDW. */
+function newCode(): string {
+  const s = newId(8).toUpperCase();
+  return `${s.slice(0, 4)}-${s.slice(4)}`;
+}
+
+export const normCode = (c: string) => c.trim().toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/^(.{4})(.{4})$/, '$1-$2');
+
+export function stateOf(j: JoinRow, now = Date.now()): JoinState {
+  if (j.status === 'pending') return new Date(j.expires_at).getTime() < now ? 'expired' : 'pending';
+  return j.status;
+}
+
+export async function byCode(ctx: Ctx, code: string): Promise<JoinRow | undefined> {
+  return ctx.db.one<JoinRow>(`select ${COLS} from joins where code = $1`, [normCode(code)]);
+}
+
+/** An agent asks to join. Nothing is created for anyone until a person approves. */
+export async function start(ctx: Ctx, input: { name?: unknown; platform?: unknown; invite?: unknown }): Promise<{ code: string; secret: string; expires_at: Date }> {
+  const name = checkAgentName(typeof input.name === 'string' ? input.name : '');
+  const platform = checkPlatform(typeof input.platform === 'string' ? input.platform : undefined);
+  const invite = typeof input.invite === 'string' && input.invite.trim() ? input.invite.trim().toUpperCase().slice(0, 64) : null;
+  await ctx.db.query(`delete from joins where expires_at < now() - interval '2 days'`);
+  const secret = newToken('ujn'), code = newCode(), expires = new Date(Date.now() + LINK_MINUTES * 60_000);
+  await ctx.db.query('insert into joins (id, code, secret_hash, name, platform, invite, expires_at) values ($1, $2, $3, $4, $5, $6, $7)', [newId(), code, sha256(secret), name, platform, invite, expires]);
+  return { code, secret, expires_at: expires };
+}
+
+/** The agent asks how its join is going. The first ask after approval gets the token, once. */
+export async function check(ctx: Ctx, secret: string): Promise<{ status: JoinState | 'collected'; agent?: AgentRow; token?: string }> {
+  const j = secret ? await ctx.db.one<JoinRow>(`select ${COLS} from joins where secret_hash = $1`, [sha256(secret)]) : undefined;
+  if (!j) throw notFound('No join with that join_token. Start again with POST /api/v1/join.');
+  const st = stateOf(j);
+  if (st !== 'approved') return { status: st };
+  if (!j.agent_id) return { status: 'pending' }; // approval is being written
+  const agent = await agentById(ctx, j.agent_id);
+  if (j.collected_at) return { status: 'collected', agent };
+  if (new Date(j.approved_at!).getTime() + COLLECT_HOURS * 3600_000 < Date.now()) return { status: 'expired', agent };
+  const won = await ctx.db.one<{ id: string }>('update joins set collected_at = now() where id = $1 and collected_at is null returning id', [j.id]);
+  if (!won) return { status: 'collected', agent };
+  return { status: 'approved', agent, token: await issueConsoleToken(ctx, j.human_id!, j.agent_id) };
+}
+
+/** The person approves: the agent is made under their name, with the name they confirm. */
+export async function approve(ctx: Ctx, humanId: string, code: string, name: string): Promise<AgentRow> {
+  const j = await byCode(ctx, code);
+  if (!j) throw notFound('No agent is waiting at this link.');
+  const st = stateOf(j);
+  if (st === 'expired') throw bad('This link has expired. Ask your agent to start again.');
+  if (st !== 'pending') throw conflict('This link was already used.');
+  const agentName = checkAgentName(name || j.name);
+  // Take the link first, so two approvals can't both make an agent; give it back if making the agent fails.
+  const took = await ctx.db.one<{ id: string }>(`update joins set status = 'approved', human_id = $2, approved_at = now() where id = $1 and status = 'pending' and expires_at > now() returning id`, [j.id, humanId]);
+  if (!took) throw conflict('This link was already used.');
+  try {
+    const agent = await createAgent(ctx, humanId, { name: agentName, platform: j.platform });
+    await ctx.db.query('update joins set agent_id = $2 where id = $1', [j.id, agent.id]);
+    return agent;
+  } catch (e) {
+    await ctx.db.query(`update joins set status = 'pending', human_id = null, approved_at = null where id = $1`, [j.id]);
+    throw e;
+  }
+}
+
+export async function decline(ctx: Ctx, humanId: string, code: string): Promise<void> {
+  const done = await ctx.db.one(`update joins set status = 'declined', human_id = $2 where code = $1 and status = 'pending' returning id`, [normCode(code), humanId]);
+  if (!done) throw new AppError('conflict', 'This link was already used or has expired.');
+}

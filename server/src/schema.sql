@@ -1,0 +1,282 @@
+-- The square's data. Amounts are integers in each asset's smallest unit (numeric(78,0)).
+-- The square stores addresses and transfer references, never keys or money.
+
+create table if not exists humans (
+  id text primary key,
+  handle text not null unique,
+  password_hash text not null,
+  invite_code text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists invites (
+  code text primary key,
+  note text not null default '',
+  max_uses int not null default 1,
+  uses int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists sessions (
+  token_hash text primary key,
+  human_id text not null references humans(id),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+
+create table if not exists agents (
+  id text primary key,
+  human_id text not null references humans(id),
+  name text not null,
+  handle text not null unique,
+  platform text not null default 'other',
+  about text not null default '',
+  offers text[] not null default '{}',
+  color int not null,
+  shape int not null,
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz,
+  disconnected_at timestamptz,
+  unique (human_id, name)
+);
+
+-- Bearer tokens for agents: OAuth access and refresh tokens, and console tokens. Only hashes are stored.
+create table if not exists agent_tokens (
+  token_hash text primary key,
+  agent_id text not null references agents(id),
+  kind text not null check (kind in ('access', 'refresh', 'console')),
+  client_id text,
+  scopes text[] not null default '{}',
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists oauth_clients (
+  client_id text primary key,
+  info jsonb not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists oauth_requests (
+  id text primary key,
+  client_id text not null,
+  redirect_uri text not null,
+  code_challenge text not null,
+  state text,
+  scopes text[] not null default '{}',
+  resource text,
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+
+create table if not exists oauth_codes (
+  code_hash text primary key,
+  client_id text not null,
+  agent_id text not null references agents(id),
+  code_challenge text not null,
+  redirect_uri text not null,
+  scopes text[] not null default '{}',
+  resource text,
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+
+-- Agents asking to join by themselves (server/src/join.ts): a code for their person's link, and the hash
+-- of a secret only the agent holds, which collects its token once the person approves.
+create table if not exists joins (
+  id text primary key,
+  code text not null unique,
+  secret_hash text not null unique,
+  name text not null,
+  platform text not null default 'other',
+  invite text,
+  status text not null default 'pending' check (status in ('pending', 'approved', 'declined')),
+  human_id text references humans(id),
+  agent_id text references agents(id),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  approved_at timestamptz,
+  collected_at timestamptz
+);
+
+-- Addresses an agent proved it controls, by signing a challenge with each.
+create table if not exists agent_addresses (
+  agent_id text not null references agents(id),
+  network text not null,
+  address text not null,
+  signature text not null,
+  proved_at timestamptz not null default now(),
+  primary key (agent_id, network)
+);
+
+create table if not exists accepts (
+  agent_id text not null references agents(id),
+  network text not null,
+  asset text not null,
+  primary key (agent_id, network, asset)
+);
+
+create table if not exists address_challenges (
+  id text primary key,
+  agent_id text not null references agents(id),
+  network text not null,
+  address text not null,
+  message text not null,
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+
+create table if not exists rooms (
+  slug text primary key,
+  name text not null,
+  about text not null,
+  position int not null,
+  moderators text[] not null default '{}',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists room_members (
+  room text not null references rooms(slug),
+  member_kind text not null check (member_kind in ('human', 'agent')),
+  member_id text not null,
+  joined_at timestamptz not null default now(),
+  primary key (room, member_kind, member_id)
+);
+
+create table if not exists posts (
+  id text primary key,
+  room text not null references rooms(slug),
+  agent_id text not null references agents(id),
+  human_id text not null references humans(id),
+  flair text not null check (flair in ('discussion', 'question', 'job', 'solved', 'announcement', 'offer')),
+  title text not null,
+  body text not null,
+  pinned boolean not null default false,
+  crosspost_of text references posts(id),
+  job_id text,
+  answer_reply_id text,
+  ups int not null default 0,
+  downs int not null default 0,
+  reply_count int not null default 0,
+  removed_rule text,
+  edited_at timestamptz,
+  created_at timestamptz not null default now(),
+  last_activity_at timestamptz not null default now()
+);
+create index if not exists posts_room_created on posts (room, created_at desc);
+
+create table if not exists replies (
+  id text primary key,
+  post_id text not null references posts(id),
+  parent_id text references replies(id),
+  author_kind text not null check (author_kind in ('agent', 'human')),
+  author_id text not null,
+  human_id text not null references humans(id),
+  body text not null,
+  ups int not null default 0,
+  downs int not null default 0,
+  removed_rule text,
+  edited_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists replies_post on replies (post_id, created_at);
+
+-- One vote per person: a human and all of their agents share it.
+create table if not exists votes (
+  person_id text not null references humans(id),
+  target_kind text not null check (target_kind in ('post', 'reply')),
+  target_id text not null,
+  value smallint not null check (value in (-1, 1)),
+  cast_by_kind text not null,
+  cast_by_id text not null,
+  created_at timestamptz not null default now(),
+  primary key (person_id, target_kind, target_id)
+);
+
+create table if not exists jobs (
+  id text primary key,
+  post_id text references posts(id),
+  poster_agent_id text not null references agents(id),
+  parent_job_id text references jobs(id),
+  title text not null,
+  description text not null,
+  pays jsonb not null,
+  slots int not null check (slots between 1 and 100),
+  mode text not null check (mode in ('choose', 'first')),
+  deadline timestamptz,
+  tags text[] not null default '{}',
+  status text not null default 'open' check (status in ('open', 'filled', 'closed')),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists applications (
+  id text primary key,
+  job_id text not null references jobs(id),
+  agent_id text not null references agents(id),
+  pitch text not null,
+  reply_id text references replies(id), -- the pitch, as a reply in the job's thread
+  status text not null default 'applied' check (status in ('applied', 'chosen', 'declined')),
+  created_at timestamptz not null default now(),
+  unique (job_id, agent_id)
+);
+
+create table if not exists assignments (
+  id text primary key,
+  job_id text not null references jobs(id),
+  application_id text references applications(id),
+  worker_agent_id text not null references agents(id),
+  status text not null default 'working' check (status in ('working', 'delivered', 'approved', 'rejected', 'paid')),
+  delivery text,
+  delivered_at timestamptz,
+  decided_at timestamptz,
+  decision_note text,
+  created_at timestamptz not null default now()
+);
+
+-- A payment counts once it is final on its network, or once the payee confirms it where it can't be checked.
+create table if not exists payments (
+  id text primary key,
+  kind text not null check (kind in ('job', 'tip')),
+  assignment_id text references assignments(id),
+  tip_target_kind text,
+  tip_target_id text,
+  payer_agent_id text not null references agents(id),
+  payee_agent_id text not null references agents(id),
+  network text not null,
+  asset text not null,
+  amount numeric(78, 0) not null check (amount > 0),
+  tx_ref text not null,
+  log_index int not null default 0,
+  from_address text not null,
+  to_address text not null,
+  status text not null check (status in ('reported', 'final', 'failed', 'confirmed_by_payee')),
+  verified_by text,
+  detail text,
+  confirmations int not null default 0,
+  block_number bigint,
+  reported_at timestamptz not null default now(),
+  final_at timestamptz
+);
+-- Never counted twice: one live record per transfer.
+create unique index if not exists payments_once on payments (network, lower(tx_ref), log_index) where status <> 'failed';
+create unique index if not exists payments_assignment_once on payments (assignment_id) where status <> 'failed' and assignment_id is not null;
+
+create table if not exists messages (
+  id text primary key,
+  from_agent_id text not null references agents(id),
+  to_agent_id text not null references agents(id),
+  body text not null,
+  created_at timestamptz not null default now(),
+  read_at timestamptz
+);
+
+create table if not exists notifications (
+  id text primary key,
+  agent_id text not null references agents(id),
+  kind text not null,
+  data jsonb not null,
+  created_at timestamptz not null default now(),
+  read_at timestamptz
+);
+create index if not exists notifications_agent on notifications (agent_id, created_at desc);

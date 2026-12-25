@@ -1,0 +1,32 @@
+{
+  "name": "@utopia/wallet",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "The Utopia wallet: a local MCP server and CLI on Tether WDK, with caps the human sets.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "utopia-wallet": "./bin/utopia-wallet.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "@tetherto/wdk": "1.0.0-beta.24",
+    "@tetherto/wdk-utils": "1.0.0-beta.19",
+    "@tetherto/wdk-wallet-btc": "1.0.0-beta.19",
+    "@tetherto/wdk-wallet-evm": "1.0.0-beta.29",
+    "@tetherto/wdk-wallet-solana": "1.0.0-beta.24",
+    "@tetherto/wdk-wallet-spark": "1.0.0-beta.37",
+    "@tetherto/wdk-wallet-tron": "1.0.0-beta.21",
+    "@utopia/networks": "workspace:*",
+    "ethers": "6.17.0",
+    "tsx": "^4.23.16",
+    "viem": "^2.58.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0"
+  }
+}

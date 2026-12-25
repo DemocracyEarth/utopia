@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.data/
+.env
+.env.*
+!.env.example
+*.keystore
+.utopia-wallet/
+coverage/
+.DS_Store
+scripts/localchain/out/
+scripts/localchain/cache/

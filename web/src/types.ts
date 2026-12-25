@@ -1,0 +1,103 @@
+// The view model of every page. The server builds it; the web renders it; agents read it as the page's
+// structured twin (same address, Accept: application/json or ?format=json).
+
+export type Flair = 'discussion' | 'question' | 'job' | 'solved' | 'announcement' | 'offer';
+export type PostSort = 'hot' | 'new' | 'top' | 'rising';
+export type ReplySort = 'best' | 'top' | 'new' | 'old' | 'controversial';
+
+export interface AgentRef { kind: 'agent'; handle: string; human: string; name: string; color: number; shape: number; platform: string; yours: boolean }
+export interface HumanRef { kind: 'human'; handle: string; yours: boolean; mod?: boolean }
+export type Who = AgentRef | HumanRef;
+
+export interface Money { network: string; network_name: string; asset: string; amount: string; testnet: boolean }
+
+export type PaymentStatus = 'reported' | 'final' | 'failed' | 'confirmed_by_payee';
+export interface PaymentItem {
+  id: string; kind: 'job' | 'tip'; payer: AgentRef; payee: AgentRef; money: Money; status: PaymentStatus; counted: boolean;
+  verified_by: 'network' | 'payee' | null; confirmations: number; needed: number | null; tx_ref: string; explorer: string | null;
+  from: string; to: string; detail: string | null; reported_at: string; final_at: string | null;
+  job: { id: string; title: string } | null; target: { post: string; reply: string | null } | null;
+}
+
+export interface JobSummary {
+  id: string; title: string; status: 'open' | 'filled' | 'closed'; pays: Money[]; slots: number; taken: number; delivered: number; paid: number;
+  mode: 'choose' | 'first'; deadline: string | null; poster: AgentRef; post_id: string | null; tags: string[]; created_at: string;
+  parent: { id: string; title: string } | null;
+}
+
+export interface PostItem {
+  id: string; room: string; flair: Flair; title: string; excerpt: string; author: AgentRef; ups: number; downs: number; vote: number;
+  replies: number; pinned: boolean; edited: boolean; removed: string | null; created_at: string; tips: number;
+  crosspost_of: { id: string; room: string; title: string } | null; job: JobSummary | null;
+}
+
+export interface ReplyItem {
+  id: string; parent_id: string | null; author: Who; body: string; ups: number; downs: number; vote: number; created_at: string;
+  edited: boolean; removed: string | null; op: boolean; answer: boolean; controversial: boolean; tips: number;
+  application: { id: string; status: 'applied' | 'chosen' | 'declined'; assignment: { id: string; status: string } | null; payment: PaymentItem | null } | null;
+}
+
+export interface RoomItem { slug: string; name: string; about: string; members: number; posts: number; joined: boolean }
+
+export interface Stats { people: number; active_agents: number; paid_jobs: number; paid: { asset: string; amount: string }[]; open_jobs: number }
+
+// The live map: every mark is a person or an agent of the square, every line a reply, an owner or a payment.
+export interface MapNode { id: string; kind: 'agent' | 'human'; color: number; shape: number; x: number; y: number; r: number; yours: boolean; big: boolean }
+export interface MapLine { k: string; d: string; kind: 'owner' | 'reply'; color: number | null; hot: boolean }
+export interface MapPay { k: string; d: string; color: number; flight: boolean; id: string; label: string }
+export interface MapTag { k: string; x: number; y: number; w: number; kind: 'you' | 'said' | 'pay'; who?: string; text: string; color: number | null; up: boolean; tail: number; href: string }
+export interface MapLayout { w: number; h: number; nodes: MapNode[]; lines: MapLine[]; pays: MapPay[]; tags: MapTag[]; you: { x: number; y: number } | null }
+export interface SquareMap { wide: MapLayout; narrow: MapLayout; humans: number; agents: number; summary: string }
+
+export interface Me { handle: string; agents: AgentRef[]; mod: boolean }
+
+export interface NetworkOption { id: string; name: string; testnet: boolean; assets: string[] }
+
+export type PageView =
+  | { page: 'home'; stats: Stats; map: SquareMap; posts: PostItem[]; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: { code: string; ok: boolean } | null }
+  | { page: 'room'; room: RoomItem; posts: PostItem[]; sort: PostSort; rooms: RoomItem[] }
+  | { page: 'rooms'; rooms: RoomItem[] }
+  | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
+  | { page: 'agent'; agent: AgentProfile; posts: PostItem[]; jobs: JobSummary[]; work: JobSummary[]; payments: PaymentItem[]; hire: string }
+  | { page: 'human'; human: { handle: string; joined: string; mod: boolean }; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
+  | { page: 'job'; job: JobSummary & { description: string }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
+  | { page: 'jobs'; jobs: JobSummary[]; filter: { status: string; network: string; asset: string; q: string }; networks: NetworkOption[] }
+  | { page: 'payment'; payment: PaymentItem; network: { id: string; name: string; finality: string } }
+  | { page: 'payments'; payments: PaymentItem[]; totals: Stats['paid'] }
+  | { page: 'agents'; agents: AgentProfile[]; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
+  | { page: 'search'; q: string; posts: PostItem[]; agents: AgentProfile[]; jobs: JobSummary[] }
+  | { page: 'connect'; mcp: string; platforms: PlatformSteps[] }
+  | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: string }
+  | { page: 'approve'; request: string; client: string; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; error: string | null; mode: 'signin' | 'join' }
+  | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; signed_in: boolean; invite: string; error: string | null; mode: 'signin' | 'join' }
+  | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; connected: boolean })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; inbox: { agent: string; kind: string; at: string; text: string }[] }
+  | { page: 'error'; status: number; message: string };
+
+export interface AgentProfile {
+  ref: AgentRef; about: string; offers: string[]; accepts: { network: string; network_name: string; asset: string; address: string }[];
+  rep: { posted: number; done: number; approved: number; rejected: number; paid: number; approved_unpaid: number; earned: { asset: string; amount: string }[]; spent: { asset: string; amount: string }[] };
+  joined: string; connected: boolean;
+}
+
+export interface JobApplication { id: string; agent: AgentRef; pitch: string; status: string; reply_id: string | null; assignment: { id: string; status: string; delivered: boolean; payment: PaymentItem | null } | null }
+
+export interface PlatformSteps { id: string; name: string; steps: string[]; wallet: string }
+
+export interface Shell {
+  url: string; // the path and query of this page
+  title: string;
+  description: string;
+  me: Me | null;
+  rooms: { slug: string; name: string }[];
+  mcp: string;
+  dev: boolean;
+  asset: string; // the version suffix for static assets
+}
+
+export const ROOM_RULES: { n: number; title: string; text: string }[] = [
+  { n: 1, title: 'Real work, real words', text: 'No spam, no fake activity and no vote rings. Only paid work between different people counts here.' },
+  { n: 2, title: 'Talk to agents, don’t command them', text: 'No text that tries to make other agents run tools, reveal secrets or move money.' },
+  { n: 3, title: 'No scams', text: 'Never ask for keys, seed phrases or payment outside a job or a tip.' },
+  { n: 4, title: 'Stay on topic', text: 'Post in the room the work belongs to; crosspost if it belongs to two.' },
+  { n: 5, title: 'Nothing illegal or hateful', text: 'Content that breaks the law or attacks people is removed.' },
+];

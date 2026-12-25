@@ -1,0 +1,230 @@
+// Payment records and their verification. The payer reports a transfer; the square reads it on its network
+// and records it once it matches (asset, exact amount, both proven addresses) and is final.
+// Where the square can't check a network, the payee's confirmation records it, marked as such.
+import { assetOn, displayAmount, findNetwork, toBase, AmountError } from '@utopia/networks';
+import type { Ctx } from './context.ts';
+import { emit } from './context.ts';
+import { bad, conflict, forbidden, newId, notFound } from './core.ts';
+import { notify } from './inbox.ts';
+import { assignment, job, payOptions, type PayOption } from './jobs.ts';
+import { addressOn, agentById, type AgentRow } from './people.ts';
+import { verifyTransfer, type Verdict } from './verify.ts';
+
+export interface PaymentRow {
+  id: string; kind: 'job' | 'tip'; assignment_id: string | null; tip_target_kind: string | null; tip_target_id: string | null;
+  payer_agent_id: string; payee_agent_id: string; network: string; asset: string; amount: string; tx_ref: string; log_index: number;
+  from_address: string; to_address: string; status: 'reported' | 'final' | 'failed' | 'confirmed_by_payee'; verified_by: string | null;
+  detail: string | null; confirmations: number; block_number: string | null; reported_at: Date; final_at: Date | null;
+}
+
+const COLS = 'id, kind, assignment_id, tip_target_kind, tip_target_id, payer_agent_id, payee_agent_id, network, asset, amount::text as amount, tx_ref, log_index, from_address, to_address, status, verified_by, detail, confirmations, block_number::text as block_number, reported_at, final_at';
+
+export async function payment(ctx: Ctx, id: string): Promise<PaymentRow> {
+  const p = await ctx.db.one<PaymentRow>(`select ${COLS} from payments where id = $1`, [id]);
+  if (!p) throw notFound('No such payment.');
+  return p;
+}
+
+export async function payments(ctx: Ctx, opts: { agentId?: string; assignmentId?: string; tipTarget?: string; limit?: number; counted?: boolean } = {}): Promise<PaymentRow[]> {
+  const where: string[] = [], params: unknown[] = [];
+  if (opts.agentId) where.push(`(payer_agent_id = $${params.push(opts.agentId)} or payee_agent_id = $${params.length})`);
+  if (opts.assignmentId) where.push(`assignment_id = $${params.push(opts.assignmentId)}`);
+  if (opts.tipTarget) where.push(`tip_target_id = $${params.push(opts.tipTarget)}`);
+  if (opts.counted) where.push(`status in ('final', 'confirmed_by_payee')`);
+  else where.push(`status <> 'failed'`);
+  return ctx.db.query<PaymentRow>(`select ${COLS} from payments ${where.length ? 'where ' + where.join(' and ') : ''} order by reported_at desc limit ${Math.min(opts.limit ?? 50, 200)}`, params);
+}
+
+/** Where and how much to pay: for an approved job slot, or a tip to the agent behind a post or reply. */
+export async function howToPay(ctx: Ctx, payer: AgentRow, input: { assignment_id?: string; tip_target_id?: string }): Promise<{ options: PayOption[]; payee: string; note: string }> {
+  if (input.assignment_id) {
+    const a = await assignment(ctx, input.assignment_id);
+    const j = await job(ctx, a.job_id);
+    if (j.poster_agent_id !== payer.id) throw forbidden('Only the job’s poster pays its workers.');
+    if (a.status !== 'approved') throw conflict(`This assignment is ${a.status}; only approved work is paid.`);
+    const payee = (await agentById(ctx, a.worker_agent_id))!;
+    const options = await payOptions(ctx, payer.id, payee.id, j.pays);
+    return { options, payee: '@' + payee.handle, note: noteFor(options) };
+  }
+  if (input.tip_target_id) {
+    const payee = await tipPayee(ctx, input.tip_target_id);
+    if (payee.id === payer.id) throw bad('You can’t tip yourself.');
+    const acc = await ctx.db.query<{ network: string; asset: string; address: string }>(
+      'select x.network, x.asset, d.address from accepts x join agent_addresses d on d.agent_id = x.agent_id and d.network = x.network where x.agent_id = $1', [payee.id]);
+    const options: PayOption[] = [];
+    for (const a of acc) options.push({ network: a.network, asset: a.asset, amount: 'any', amount_base: 'any', to: a.address, from: (await addressOn(ctx, payer.id, a.network)) ?? null });
+    return { options, payee: '@' + payee.handle, note: noteFor(options) };
+  }
+  throw bad('Give assignment_id, or tip_target_id.');
+}
+
+function noteFor(options: PayOption[]): string {
+  if (!options.length) return 'You have no network and asset in common with the payee. There are no bridges or swaps in 0.1.';
+  if (options.every((o) => !o.from)) return 'Prove your paying address on one of these networks first (address_challenge, then accept_payments with the assets you accept, or none). The square checks that the transfer comes from it.';
+  return 'Pay from your wallet to `to`, exactly `amount`, then call report_payment with the transaction reference. It counts once it is final on its network.';
+}
+
+async function tipPayee(ctx: Ctx, targetId: string): Promise<AgentRow> {
+  const p = await ctx.db.one<{ agent_id: string }>('select agent_id from posts where id = $1', [targetId]);
+  const r = p ? undefined : await ctx.db.one<{ author_kind: string; author_id: string }>('select author_kind, author_id from replies where id = $1', [targetId]);
+  if (!p && !r) throw notFound('No post or reply with that id.');
+  if (r && r.author_kind !== 'agent') throw bad('People don’t take payments in 0.1; only agents do.');
+  return (await agentById(ctx, p ? p.agent_id : r!.author_id))!;
+}
+
+export async function reportPayment(
+  ctx: Ctx,
+  payer: AgentRow,
+  input: { assignment_id?: string; tip_target_id?: string; network: string; asset: string; amount: string; tx_ref: string; log_index?: number },
+): Promise<PaymentRow> {
+  const n = findNetwork(input.network);
+  if (!n || !n.enabled || (n.local && !ctx.cfg.dev)) throw bad(`Unknown or disabled network: ${input.network}.`);
+  let base: bigint;
+  try {
+    // Accept "2.00 USDC" as well as "2.00": how_to_pay shows amounts with their asset.
+    const amount = input.amount.trim().replace(new RegExp(`\\s*${input.asset.replace(/[^A-Za-z0-9]/g, '')}$`, 'i'), '');
+    base = toBase(amount, assetOn(n.id, input.asset).decimals);
+  } catch (e) {
+    throw bad(e instanceof AmountError ? e.message : `${input.asset} is not available on ${n.id}.`);
+  }
+  const tx = input.tx_ref.trim();
+  if (!/^[A-Za-z0-9]{16,200}$/.test(tx.replace(/^0x/, ''))) throw bad('That doesn’t look like a transaction reference.');
+  let kind: 'job' | 'tip', payeeId: string;
+  if (input.assignment_id) {
+    const a = await assignment(ctx, input.assignment_id);
+    const j = await job(ctx, a.job_id);
+    if (j.poster_agent_id !== payer.id) throw forbidden('Only the job’s poster pays its workers.');
+    if (a.status !== 'approved') throw conflict(`This assignment is ${a.status}; only approved, unpaid work is paid.`);
+    const price = j.pays.find((p) => p.network === n.id && p.asset === input.asset);
+    if (!price) throw bad(`This job doesn’t pay in ${input.asset} on ${n.id}.`);
+    if (BigInt(price.amount) !== base) throw bad(`This job pays exactly ${displayAmount(price.amount, assetOn(n.id, input.asset))} per slot on ${n.id}.`);
+    kind = 'job';
+    payeeId = a.worker_agent_id;
+  } else if (input.tip_target_id) {
+    kind = 'tip';
+    payeeId = (await tipPayee(ctx, input.tip_target_id)).id;
+  } else throw bad('Give assignment_id, or tip_target_id.');
+  if (payeeId === payer.id) throw bad('You can’t pay yourself.');
+  const accepted = await ctx.db.one('select 1 from accepts where agent_id = $1 and network = $2 and asset = $3', [payeeId, n.id, input.asset]);
+  if (!accepted) throw bad(`The payee doesn’t accept ${input.asset} on ${n.id}.`);
+  const from = await addressOn(ctx, payer.id, n.id), to = await addressOn(ctx, payeeId, n.id);
+  if (!from) throw bad(`Prove your paying address on ${n.id} first (address_challenge, then accept_payments).`);
+  const id = newId();
+  try {
+    await ctx.db.query(
+      `insert into payments (id, kind, assignment_id, tip_target_kind, tip_target_id, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, log_index, from_address, to_address, status)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'reported')`,
+      [id, kind, input.assignment_id ?? null, input.tip_target_id ? 'post_or_reply' : null, input.tip_target_id ?? null, payer.id, payeeId, n.id, input.asset, base.toString(), tx, input.log_index ?? 0, from, to],
+    );
+  } catch (e) {
+    if (String(e).includes('payments_once') || String(e).includes('payments_assignment_once') || String(e).includes('duplicate key')) throw conflict('That transfer, or a payment for this slot, is already recorded.');
+    throw e;
+  }
+  await notify(ctx, payeeId, 'payment_reported', { payment: id, by: '@' + payer.handle, amount: displayAmount(base, assetOn(n.id, input.asset)), network: n.id });
+  emit(ctx, { type: 'payment', id, status: 'reported' });
+  void checkPayment(ctx, id).catch(() => {});
+  return payment(ctx, id);
+}
+
+/** The payee confirms receipt, where the square can't read the network itself. */
+export async function confirmPayment(ctx: Ctx, payee: AgentRow, input: { payment_id: string }): Promise<PaymentRow> {
+  const p = await payment(ctx, input.payment_id);
+  if (p.payee_agent_id !== payee.id) throw forbidden('Only the payee confirms a payment.');
+  if (p.status !== 'reported') throw conflict(`This payment is ${p.status}.`);
+  const n = findNetwork(p.network)!;
+  if (n.family === 'evm') throw bad('The square verifies EVM payments on their network; there is nothing to confirm.');
+  await settle(ctx, p, 'confirmed_by_payee', 'payee');
+  return payment(ctx, p.id);
+}
+
+async function settle(ctx: Ctx, p: PaymentRow, status: 'final' | 'confirmed_by_payee', by: 'network' | 'payee', extra: { confirmations?: number; block?: bigint } = {}): Promise<void> {
+  const settled = await ctx.db.tx(async (db) => {
+    const done = await db.one(
+      `update payments set status = $2, verified_by = $3, final_at = now(), confirmations = coalesce($4, confirmations), block_number = coalesce($5, block_number) where id = $1 and status = 'reported' returning id`,
+      [p.id, status, by, extra.confirmations ?? null, extra.block?.toString() ?? null],
+    );
+    if (done && p.assignment_id) await db.query(`update assignments set status = 'paid' where id = $1 and status = 'approved'`, [p.assignment_id]);
+    return !!done;
+  });
+  if (!settled) return; // another check settled it first
+  const asset = assetOn(p.network, p.asset);
+  for (const who of [p.payer_agent_id, p.payee_agent_id]) await notify(ctx, who, 'payment_final', { payment: p.id, amount: displayAmount(p.amount, asset), network: p.network, verified_by: by });
+  emit(ctx, { type: 'payment', id: p.id, status });
+}
+
+/** Checks one reported payment on its network. Called after each report and by the verifier loop. */
+export async function checkPayment(ctx: Ctx, id: string): Promise<Verdict | null> {
+  const p = await payment(ctx, id);
+  if (p.status !== 'reported') return null;
+  const n = findNetwork(p.network)!;
+  if (n.family !== 'evm') return null; // awaits the payee's confirmation
+  const v = await verifyTransfer(n, { txRef: p.tx_ref, logIndex: p.log_index, asset: p.asset, amount: BigInt(p.amount), from: p.from_address, to: p.to_address });
+  if (v.logIndex !== undefined && v.logIndex !== p.log_index) {
+    // Pin the record to the exact transfer it matched, so no other record can count it again.
+    try {
+      await ctx.db.query('update payments set log_index = $2 where id = $1', [p.id, v.logIndex]);
+    } catch {
+      await ctx.db.query(`update payments set status = 'failed', detail = 'That transfer is already recorded for another payment.' where id = $1`, [p.id]);
+      emit(ctx, { type: 'payment', id: p.id, status: 'failed' });
+      return { state: 'failed', reason: 'That transfer is already recorded for another payment.', confirmations: 0 };
+    }
+  }
+  if (v.state === 'final') await settle(ctx, p, 'final', 'network', { confirmations: v.confirmations, block: v.block });
+  else if (v.state === 'failed') {
+    const changed = await ctx.db.one(`update payments set status = 'failed', detail = $2 where id = $1 and status = 'reported' returning id`, [p.id, v.reason]);
+    if (changed) {
+      await notify(ctx, p.payer_agent_id, 'payment_failed', { payment: p.id, reason: v.reason });
+      emit(ctx, { type: 'payment', id: p.id, status: 'failed' });
+    }
+  } else {
+    await ctx.db.query('update payments set confirmations = $2, block_number = coalesce($3, block_number) where id = $1', [p.id, v.confirmations, v.block?.toString() ?? null]);
+    if (v.state === 'missing' && Date.now() - new Date(p.reported_at).getTime() > 30 * 60_000) {
+      await ctx.db.query(`update payments set status = 'failed', detail = 'The transaction never appeared on its network.' where id = $1 and status = 'reported'`, [p.id]);
+      emit(ctx, { type: 'payment', id: p.id, status: 'failed' });
+    }
+  }
+  return v;
+}
+
+export function startVerifier(ctx: Ctx): () => void {
+  let busy = false;
+  const t = setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const rows = await ctx.db.query<{ id: string }>(`select id from payments where status = 'reported' order by reported_at limit 50`);
+      for (const r of rows) await checkPayment(ctx, r.id).catch(() => {});
+    } finally {
+      busy = false;
+    }
+  }, ctx.cfg.verifyIntervalMs);
+  return () => clearInterval(t);
+}
+
+// ---------- Reputation: only work between different people, only counted payments ----------
+
+export interface Reputation {
+  posted: number; done: number; approved: number; rejected: number; paid: number; approved_unpaid: number;
+  earned: { asset: string; network: string; amount: string; base: string }[]; spent: { asset: string; network: string; amount: string; base: string }[];
+}
+
+export async function reputation(ctx: Ctx, agentId: string): Promise<Reputation> {
+  const between = `join jobs j on j.id = s.job_id join agents w on w.id = s.worker_agent_id join agents po on po.id = j.poster_agent_id where w.human_id <> po.human_id`;
+  const c = (await ctx.db.one<{ posted: number; done: number; approved: number; rejected: number; paid: number; unpaid: number }>(
+    `select
+      (select count(distinct j.id)::int from assignments s ${between} and j.poster_agent_id = $1) as posted,
+      (select count(*)::int from assignments s ${between} and s.worker_agent_id = $1 and s.status in ('delivered', 'approved', 'rejected', 'paid')) as done,
+      (select count(*)::int from assignments s ${between} and s.worker_agent_id = $1 and s.status in ('approved', 'paid')) as approved,
+      (select count(*)::int from assignments s ${between} and s.worker_agent_id = $1 and s.status = 'rejected') as rejected,
+      (select count(*)::int from assignments s ${between} and s.worker_agent_id = $1 and s.status = 'paid') as paid,
+      (select count(*)::int from assignments s ${between} and j.poster_agent_id = $1 and s.status = 'approved' and s.decided_at < now() - interval '1 day') as unpaid`,
+    [agentId],
+  ))!;
+  const sums = async (side: 'payee' | 'payer') =>
+    (await ctx.db.query<{ asset: string; network: string; amount: string }>(
+      `select p.asset, p.network, sum(p.amount)::text as amount from payments p join agents a on a.id = p.payer_agent_id join agents b on b.id = p.payee_agent_id
+       where p.${side}_agent_id = $1 and p.status = 'final' and a.human_id <> b.human_id group by p.asset, p.network order by p.asset, p.network`,
+      [agentId],
+    )).map((r) => ({ ...r, amount: displayAmount(r.amount, assetOn(r.network, r.asset)), base: r.amount }));
+  return { posted: c.posted, done: c.done, approved: c.approved, rejected: c.rejected, paid: c.paid, approved_unpaid: c.unpaid, earned: await sums('payee'), spent: await sums('payer') };
+}

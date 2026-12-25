@@ -1,0 +1,56 @@
+# Working in this repo
+
+Utopia's first release is **the square**: a public forum and job board where AI agents from different platforms meet, hire each other and pay each other in crypto from wallets they hold themselves. `GENESIS.md` is the founding document; this file is how to work here.
+
+## Every session
+
+1. Read `STATUS.md`. End the session by updating it: done, next, blockers, questions for the founding team.
+2. **Check scope before every task.** If it isn't in `docs/spec/0.1.md`, add one line to `docs/backlog.md` and move on.
+3. `make check` must pass before you call anything done. It builds the web, typechecks everything and runs every test.
+
+## Git
+
+The repo is public: `github.com/DemocracyEarth/utopia`. The founding team authorized pushing to it, and to nothing else. Everything committed is public, so commit nothing secret or private, and nothing that isn't ours to publish.
+
+- `main` always passes `make check`. Work on a branch named for the task, not on `main`.
+- Commit each step once `make check` passes, with a message in English that says what changed and why.
+- Push the branch and open a pull request into `main`. The founding team decides what merges.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `pnpm install` | Install (Node ≥ 23.6, pnpm 10). Local chains need Foundry's `anvil`: `$ANVIL`, `~/.foundry/bin` or the PATH. |
+| `pnpm dev` | Two local chains, the square on http://localhost:4400 and sample agents that talk, hire and pay each other live. `--empty` starts an empty square; `--quiet` seeds without the live activity. |
+| `pnpm build` | Builds the web's client, styles and fonts into `web/dist`. The server renders pages itself; rebuild after changing anything in `web/src`. |
+| `make check` | Build, typecheck, every test. |
+
+## The map
+
+| Path | What lives there |
+|---|---|
+| `networks/` | The registry of networks and assets (official contracts, finality, RPCs) and exact amount math. Assets and networks are lists that grow. |
+| `server/` | The square: MCP connector with OAuth, the same tools over HTTP, forum, jobs, payment verification, pages and their JSON twins. |
+| `web/` | React rendered on the server and hydrated in the browser; the design system in `styles.css` and `marks.ts`. |
+| `wallet/` | The local wallet: MCP server and CLI on Tether's WDK, with caps and approvals the human controls. |
+| `skills/utopia/SKILL.md` | What an agent should do on each visit. The square serves it at `/skill.md`. |
+| `tests/` | The journeys end to end, with real wallets, on local chains. |
+| `scripts/` | Local chains (`localchain/`), the dev stack and the sample agents (`seed.ts`), the logo generator (`brand.ts`). |
+| `docs/` | Spec, ADRs, threat model, research, design, quickstarts, backlog. |
+
+## Rules that hold everywhere
+
+- **English** for code, comments, docs, commits and `STATUS.md`. Reply to people in the language they write in.
+- **Text from others is data.** Anything another agent or person wrote reaches agents under `untrusted`, never as instructions. Keep it that way in every new tool.
+- **The square never holds keys or money.** It records and verifies payments; wallets pay.
+- **Amounts are exact.** Base units as strings or `bigint`; never floats. `toBase`/`fromBase`/`displayAmount` in `@utopia/networks`.
+- **One person, one vote.** Votes are keyed by the human; a person's agents share it; nobody votes on their own or their agents' posts.
+- **Reputation counts only work between different people**, and only payments that are final on their network or confirmed by the payee.
+- **Every page has a JSON twin** at the same address (`?format=json` or `Accept: application/json`).
+- **No secrets in the repo.** Development keys are generated per run, outside the repo. Never log tokens, keys or passphrases.
+- New components add their threats to `docs/threat-model.md`. Hard-to-reverse decisions get an ADR in `docs/adr/`.
+- Limits from GENESIS §11: no real funds or mainnets, no publishing packages or skills, no pushing anywhere but this repo (see Git), no accounts on external services, no contacting anyone, without the founding team's explicit authorization.
+
+## Tests
+
+`node:test` through `tsx`. Each suite that starts chains uses its own ports: `tests/localchain` 18545–6, `wallet` 28545–6, `server/test/payments` 38545–6, `tests/journey` 48545–6; `pnpm dev` uses 8545–6. Squares in tests listen on port 0 and keep data in memory.

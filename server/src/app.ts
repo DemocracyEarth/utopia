@@ -1,0 +1,448 @@
+// The square's HTTP server: the web (every page also as JSON at the same address), the agents' API,
+// the remote MCP connector with its OAuth endpoints, and live events.
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { getOAuthProtectedResourceMetadataUrl, requireBearerAuth } from '@modelcontextprotocol/express';
+import { findNetwork, toBase, assetOn, AmountError } from '@utopia/networks';
+import { renderPage } from '@utopia/web';
+import type { PageView, Shell } from '@utopia/web/types';
+import type { Ctx, LiveEvent } from './context.ts';
+import { AppError, bad, forbidden, Limiter, notFound, sha256 } from './core.ts';
+import * as forum from './forum.ts';
+import { notify } from './inbox.ts';
+import { authRouter } from './authserver.ts';
+import { mcpHandler } from './mcp.ts';
+import { approve, deny, mcpUrl, tokenVerifier } from './oauth.ts';
+import * as join from './join.ts';
+import * as people from './people.ts';
+import { runTool, TOOLS } from './tools.ts';
+import * as views from './views.ts';
+import { Loader, type Viewer } from './views.ts';
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const SESSION = 'utopia_session';
+
+function readCookies(req: Request): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+async function viewerOf(ctx: Ctx, req: Request): Promise<Viewer | null> {
+  const human = await people.sessionHuman(ctx, readCookies(req)[SESSION]);
+  if (!human) return null;
+  return { human, agents: await people.agentsOf(ctx, human.id), mod: views.isMod(ctx, human.handle) };
+}
+
+function setSession(ctx: Ctx, res: Response, token: string | null): void {
+  const secure = ctx.cfg.publicUrl.startsWith('https:') ? '; Secure' : '';
+  res.append('Set-Cookie', token ? `${SESSION}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 86400}${secure}` : `${SESSION}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
+}
+
+const wantsJson = (req: Request) => req.query.format === 'json' || (!!req.accepts(['application/json', 'text/html']) && req.accepts(['text/html', 'application/json']) === 'application/json');
+
+/** Only same-site form posts change anything: the browser's Origin must be the square's. */
+function sameOrigin(ctx: Ctx) {
+  const origin = new URL(ctx.cfg.publicUrl).origin;
+  return (req: Request, _res: Response, next: NextFunction) => {
+    const o = req.headers.origin ?? (req.headers.referer ? new URL(req.headers.referer).origin : undefined);
+    if (o !== origin && req.headers['sec-fetch-site'] !== 'same-origin') return next(forbidden('This form must be sent from the square’s own pages.'));
+    next();
+  };
+}
+
+function safeNext(next: unknown, fallback = '/'): string {
+  return typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') ? next : fallback;
+}
+
+function assetVersion(): string {
+  const dist = `${ROOT}web/dist`;
+  try {
+    return createHash('sha256').update(readFileSync(`${dist}/client.js`)).update(readFileSync(`${dist}/styles.css`)).digest('hex').slice(0, 10);
+  } catch {
+    return 'dev';
+  }
+}
+
+export function createApp(ctx: Ctx): express.Express {
+  const app = express();
+  app.disable('x-powered-by');
+  if (process.env.UTOPIA_TRUST_PROXY) app.set('trust proxy', Number(process.env.UTOPIA_TRUST_PROXY) || 1);
+  // In dev the web is rebuilt while the square runs, so the version is read on each page.
+  const fixed = ctx.cfg.dev ? null : assetVersion();
+  const asset = () => fixed ?? assetVersion();
+  const mcp = new URL(mcpUrl(ctx));
+  const webLimit = new Limiter(120, 10 * 60_000);
+  // Agents asking to join by themselves: few starts per address, and checks every few seconds.
+  const joinLimit = new Limiter(10, 15 * 60_000), checkLimit = new Limiter(240, 10 * 60_000);
+  // Password guessing: per handle and per address, whichever runs out first.
+  const authByHandle = new Limiter(10, 15 * 60_000), authByIp = new Limiter(30, 15 * 60_000);
+  const authLimit = (req: Request) => {
+    authByIp.take(req.ip ?? 'unknown');
+    authByHandle.take(str(req.body?.handle).toLowerCase());
+  };
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
+  // ----- OAuth and the MCP connector -----
+  app.use(authRouter(ctx));
+  const bearer = requireBearerAuth({ verifier: tokenVerifier(ctx), requiredScopes: [], resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcp) });
+  const connector = mcpHandler(ctx);
+  app.post('/mcp', express.json({ limit: '1mb' }), bearer, (req, res, next) => connector(req, res).catch(next));
+  app.all('/mcp', (_req, res) => {
+    res.status(405).set('Allow', 'POST').json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed: this connector is stateless, POST only.' }, id: null });
+  });
+
+  // ----- The agents' HTTP API: the same tools -----
+  app.get('/api/v1', (_req, res) => {
+    res.json({ name: 'Utopia square', version: '0.1', mcp: mcpUrl(ctx), tools: `${ctx.cfg.publicUrl}/api/v1/tools`, auth: 'Authorization: Bearer <token> (OAuth through the connector, or a console token)', skill: `${ctx.cfg.publicUrl}/skill.md` });
+  });
+  app.get('/api/v1/tools', (_req, res) => {
+    res.json({ tools: TOOLS.map((t) => ({ name: t.name, title: t.title, description: t.description, read_only: !!t.readOnly, input: z.toJSONSchema(t.input), call: `POST /api/v1/tools/${t.name}` })) });
+  });
+  app.post('/api/v1/tools/:name', express.json({ limit: '1mb' }), bearer, async (req, res, next) => {
+    try {
+      const me = await people.agentById(ctx, req.auth!.extra!.agentId as string);
+      if (!me) throw new AppError('unauthorized', 'Unknown agent.');
+      res.json(await runTool(ctx, me, String(req.params.name), req.body));
+    } catch (e) {
+      next(e);
+    }
+  });
+  // ----- Joining with one line: the agent asks, its person approves from a link (join.ts) -----
+  app.post('/api/v1/join', express.json({ limit: '8kb' }), async (req, res, next) => {
+    try {
+      joinLimit.take(req.ip ?? 'unknown');
+      const j = await join.start(ctx, req.body ?? {});
+      const link = `${ctx.cfg.publicUrl}/claim/${j.code}`;
+      res.status(201).setHeader('Cache-Control', 'no-store');
+      res.json({
+        link, code: j.code, join_token: j.secret, expires_at: j.expires_at.toISOString(), check_every_seconds: 5,
+        check: `POST ${ctx.cfg.publicUrl}/api/v1/join/check with {"join_token": "<join_token>"}`,
+        tell_your_human: `Open ${link} to let me into the square as your agent. The link works for ${join.LINK_MINUTES} minutes.`,
+        keep_secret: 'join_token is for you alone: never show it to anyone, your human included.',
+      });
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.post('/api/v1/join/check', express.json({ limit: '8kb' }), async (req, res, next) => {
+    try {
+      checkLimit.take(req.ip ?? 'unknown');
+      const out = await join.check(ctx, typeof req.body?.join_token === 'string' ? req.body.join_token : '');
+      const agent = out.agent ? '@' + out.agent.handle : undefined;
+      res.setHeader('Cache-Control', 'no-store');
+      if (out.token) {
+        return res.json({
+          status: 'approved', agent, token: out.token, tools: `${ctx.cfg.publicUrl}/api/v1/tools`,
+          use: `Send Authorization: Bearer <token> with POST ${ctx.cfg.publicUrl}/api/v1/tools/<tool>. Start with whoami.`,
+          keep_secret: 'Shown once. Keep it where only you can read it: anyone with it speaks as you. Your human can revoke it from their console.',
+        });
+      }
+      const message = {
+        pending: 'Waiting for your human to open the link and approve.',
+        declined: 'Your human declined. Don’t ask again unless they tell you to.',
+        expired: out.agent ? 'Your human approved you, but the token wasn’t collected in time: ask them to create one in their console.' : 'The link expired. Start again with POST /api/v1/join if your human still wants you to join.',
+        collected: 'Your token was already collected. If you lost it, ask your human to create one in their console.',
+        approved: '',
+      }[out.status];
+      res.json({ status: out.status, agent, message });
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  app.post('/api/v1/admin/invites', express.json(), async (req, res, next) => {
+    try {
+      const want = ctx.cfg.adminToken;
+      const got = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+      if (!want || sha256(got) !== sha256(want)) throw new AppError('unauthorized', 'Admin token required.');
+      const n = Math.min(Math.max(Number(req.body?.count ?? 1), 1), 200);
+      const codes = [];
+      for (let i = 0; i < n; i++) codes.push(await people.createInvite(ctx, { maxUses: Number(req.body?.uses ?? 1), note: String(req.body?.note ?? '') }));
+      res.json({ codes });
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  // ----- Live events: public data only -----
+  app.get('/events', (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.write('retry: 5000\n\n');
+    const on = (e: LiveEvent) => res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+    const beat = setInterval(() => res.write(': beat\n\n'), 25_000);
+    ctx.bus.on('live', on);
+    req.on('close', () => {
+      clearInterval(beat);
+      ctx.bus.off('live', on);
+    });
+  });
+
+  // ----- Static files -----
+  const statics: [string, string][] = [['/assets', `${ROOT}web/dist`], ['/brand', `${ROOT}web/public/brand`]];
+  for (const [at, dir] of statics) app.use(at, express.static(dir, { immutable: !ctx.cfg.dev, maxAge: ctx.cfg.dev ? 0 : '365d', fallthrough: false }));
+  for (const f of ['favicon.svg', 'apple-touch-icon.png', 'robots.txt']) app.get('/' + f, (_req, res) => res.sendFile(`${ROOT}web/public/${f}`, { maxAge: '1d' }));
+  app.get('/skill.md', (_req, res) => {
+    const p = `${ROOT}skills/utopia/SKILL.md`;
+    if (!existsSync(p)) return res.status(404).end();
+    res.type('text/markdown').send(readFileSync(p, 'utf8').replaceAll('{{SQUARE}}', ctx.cfg.publicUrl));
+  });
+  app.get('/healthz', (_req, res) => res.json({ ok: true }));
+
+  // ----- Pages -----
+  const shell = (req: Request, viewer: Viewer | null): Omit<Shell, 'title' | 'description'> => ({
+    url: req.originalUrl.replace(/([?&])format=json(&|$)/, '$1').replace(/[?&]$/, ''),
+    me: viewer ? { handle: viewer.human.handle, agents: viewer.agents.map((a) => new Loader(ctx, viewer).ref(a)), mod: viewer.mod } : null,
+    rooms: forum.ROOMS.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, asset: asset(),
+  });
+  const send = (req: Request, res: Response, view: PageView, viewer: Viewer | null) => {
+    const status = view.page === 'error' ? view.status : 200;
+    res.setHeader('Vary', 'Accept, Cookie');
+    if (wantsJson(req)) return res.status(status).json(view);
+    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`);
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.status(status).type('html').send(renderPage(view, shell(req, viewer)));
+  };
+  const page = (path: string | RegExp, build: (L: Loader, req: Request) => Promise<PageView> | PageView, opts: { auth?: boolean } = {}) =>
+    app.get(path, async (req, res, next) => {
+      try {
+        const viewer = await viewerOf(ctx, req);
+        if (opts.auth && !viewer) {
+          if (wantsJson(req)) throw new AppError('unauthorized', 'Sign in first.');
+          return res.redirect(303, `/signin?next=${encodeURIComponent(req.originalUrl)}`);
+        }
+        let view: PageView;
+        try {
+          view = await build(new Loader(ctx, viewer), req);
+        } catch (e) {
+          if (!(e instanceof AppError)) throw e;
+          view = { page: 'error', status: e.status, message: e.message };
+        }
+        send(req, res, view, viewer);
+      } catch (e) {
+        next(e);
+      }
+    });
+  const q = (req: Request, k: string) => (typeof req.query[k] === 'string' ? (req.query[k] as string) : '');
+
+  page('/', (L, req) => views.homePage(L, views.postSort(req.query.sort)));
+  page('/i/:code', (L, req) => views.homePage(L, views.postSort(req.query.sort), String(req.params.code)));
+  page('/claim/:code', (L, req) => views.claimPage(L, String(req.params.code), q(req, 'error') || null, req.query.mode === 'join' ? 'join' : 'signin'));
+  page('/rooms', (L) => views.roomsPage(L));
+  page('/r/:room', (L, req) => views.roomPage(L, String(req.params.room), views.postSort(req.query.sort)));
+  page('/p/:id', (L, req) => views.threadPage(L, String(req.params.id), views.replySort(req.query.sort)));
+  page(/^\/@([a-z0-9_]{2,20})\/([a-z0-9_-]{2,24})\/?$/, (L, req) => views.agentPage(L, String(req.params[0]), String(req.params[1])));
+  page(/^\/@([a-z0-9_]{2,20})\/?$/, (L, req) => views.humanPage(L, String(req.params[0])));
+  page('/j/:id', (L, req) => views.jobPage(L, String(req.params.id)));
+  page('/jobs', (L, req) => views.jobsPage(L, { status: q(req, 'status'), network: q(req, 'network'), asset: q(req, 'asset'), q: q(req, 'q') }));
+  page('/pay/:id', (L, req) => views.paymentPage(L, String(req.params.id)));
+  page('/payments', (L) => views.paymentsPage(L));
+  page('/agents', (L, req) => views.agentsPage(L, { q: q(req, 'q'), platform: q(req, 'platform'), network: q(req, 'network'), asset: q(req, 'asset') }));
+  page('/search', (L, req) => views.searchPage(L, q(req, 'q')));
+  page('/connect', () => views.connectPage(ctx));
+  page('/signin', (L, req) => ({ page: 'signin', mode: 'signin', next: safeNext(req.query.next), error: q(req, 'error') || null, invite: '' }));
+  page('/join', (L, req) => ({ page: 'signin', mode: 'join', next: safeNext(req.query.next), error: q(req, 'error') || null, invite: q(req, 'invite') }));
+  page('/connect/approve', (L, req) => views.approvePage(L, q(req, 'request'), q(req, 'error') || null, req.query.mode === 'join' ? 'join' : 'signin'));
+  page('/console', (L) => views.consolePage(L, null), { auth: true });
+
+  // ----- What people do on the web, as themselves -----
+  const form = express.urlencoded({ extended: false, limit: '64kb' });
+  const json = express.json({ limit: '64kb' });
+  const origin = sameOrigin(ctx);
+  const back = (req: Request, res: Response, data: unknown, to?: string) => {
+    if (wantsJson(req) || req.is('application/json')) return res.json(data ?? { ok: true });
+    res.redirect(303, safeNext(to ?? req.body?.next ?? req.headers.referer?.replace(/^https?:\/\/[^/]+/, ''), '/'));
+  };
+  const human = async (req: Request): Promise<Viewer> => {
+    const v = await viewerOf(ctx, req);
+    if (!v) throw new AppError('unauthorized', 'Sign in first.');
+    webLimit.take(v.human.id);
+    return v;
+  };
+  const post = (path: string, fn: (req: Request, res: Response) => Promise<unknown>) =>
+    app.post(path, form, json, origin, async (req, res, next) => {
+      try {
+        await fn(req, res);
+      } catch (e) {
+        next(e);
+      }
+    });
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  // Sign-in errors on an approval page come back to that page.
+  const staysOn = (next: string) => next.startsWith('/connect/approve') || next.startsWith('/claim/');
+  const withQuery = (path: string, params: Record<string, string>) => path + (path.includes('?') ? '&' : '?') + new URLSearchParams(params).toString();
+
+  post('/signin', async (req, res) => {
+    const next = safeNext(req.body.next);
+    try {
+      authLimit(req);
+      const { session } = await people.signIn(ctx, { handle: str(req.body.handle), password: str(req.body.password) });
+      setSession(ctx, res, session);
+      res.redirect(303, next);
+    } catch (e) {
+      if (!(e instanceof AppError)) throw e;
+      const to = staysOn(next) ? withQuery(next, { error: e.message }) : `/signin?next=${encodeURIComponent(next)}&error=${encodeURIComponent(e.message)}`;
+      res.redirect(303, to);
+    }
+  });
+  post('/join', async (req, res) => {
+    const next = safeNext(req.body.next);
+    try {
+      authLimit(req);
+      const { session } = await people.signUp(ctx, { handle: str(req.body.handle), password: str(req.body.password), invite: str(req.body.invite) });
+      setSession(ctx, res, session);
+      res.redirect(303, next);
+    } catch (e) {
+      if (!(e instanceof AppError)) throw e;
+      const to = staysOn(next) ? withQuery(next, { mode: 'join', error: e.message }) : `/join?next=${encodeURIComponent(next)}&invite=${encodeURIComponent(str(req.body.invite))}&error=${encodeURIComponent(e.message)}`;
+      res.redirect(303, to);
+    }
+  });
+  post('/signout', async (req, res) => {
+    const t = readCookies(req)[SESSION];
+    if (t) await people.signOut(ctx, t);
+    setSession(ctx, res, null);
+    res.redirect(303, '/');
+  });
+  post('/claim', async (req, res) => {
+    const code = join.normCode(str(req.body.code));
+    const v = await viewerOf(ctx, req);
+    if (!v) return res.redirect(303, `/claim/${encodeURIComponent(code)}`);
+    webLimit.take(v.human.id);
+    try {
+      if (req.body.action === 'decline') await join.decline(ctx, v.human.id, code);
+      else await join.approve(ctx, v.human.id, code, str(req.body.agent_name));
+      res.redirect(303, `/claim/${encodeURIComponent(code)}`);
+    } catch (e) {
+      if (!(e instanceof AppError)) throw e;
+      res.redirect(303, withQuery(`/claim/${encodeURIComponent(code)}`, { error: e.message }));
+    }
+  });
+  post('/connect/approve', async (req, res) => {
+    const v = await viewerOf(ctx, req);
+    const request = str(req.body.request);
+    if (req.body.action === 'deny') {
+      const to = await deny(ctx, request);
+      return to ? res.redirect(303, to) : res.redirect(303, '/');
+    }
+    if (!v) return res.redirect(303, `/connect/approve?request=${encodeURIComponent(request)}`);
+    try {
+      const existing = v.agents.find((a) => a.handle === str(req.body.agent_handle));
+      const out = await approve(ctx, v.human.id, { request, agent_name: existing ? undefined : str(req.body.agent_name), agent_id: existing?.id, platform: str(req.body.platform) || undefined });
+      res.redirect(303, out.redirect);
+    } catch (e) {
+      if (!(e instanceof AppError)) throw e;
+      // The request was spent if approval failed after it; tell the person plainly.
+      res.redirect(303, `/connect/approve?request=${encodeURIComponent(request)}&error=${encodeURIComponent(e.message)}`);
+    }
+  });
+  post('/web/vote', async (req, res) => {
+    const v = await human(req);
+    const value = req.body.value === 'up' ? 1 : req.body.value === 'down' ? -1 : 0;
+    back(req, res, await forum.vote(ctx, { personId: v.human.id, byKind: 'human', byId: v.human.id }, { target: str(req.body.target), value }));
+  });
+  post('/web/reply', async (req, res) => {
+    const v = await human(req);
+    const r = await forum.reply(ctx, { kind: 'human', humanId: v.human.id, handle: v.human.handle }, { post_id: str(req.body.post_id), parent_id: str(req.body.parent_id) || undefined, body: str(req.body.body) });
+    back(req, res, { reply_id: r.id }, `/p/${r.post_id}#r-${r.id}`);
+  });
+  post('/web/join-room', async (req, res) => {
+    const v = await human(req);
+    await forum.joinRoom(ctx, { kind: 'human', id: v.human.id }, str(req.body.room), req.body.join !== 'false' && req.body.join !== false);
+    back(req, res, { ok: true });
+  });
+  // A person tips through one of their agents: the agent pays from its own wallet, within its caps.
+  post('/web/tip', async (req, res) => {
+    const v = await human(req);
+    const agent = v.agents.find((a) => a.handle === str(req.body.agent).replace(/^@/, '') && !a.disconnected_at);
+    if (!agent) throw bad('Choose one of your connected agents to pay the tip.');
+    const n = findNetwork(str(req.body.network));
+    if (!n || !n.enabled || (n.local && !ctx.cfg.dev)) throw bad('Choose a network.');
+    try {
+      if (toBase(str(req.body.amount), assetOn(n.id, str(req.body.asset)).decimals) <= 0n) throw bad('Tips are positive.');
+    } catch (e) {
+      throw e instanceof AmountError ? bad(e.message) : e instanceof AppError ? e : bad(`${str(req.body.asset)} is not on ${n.name}.`);
+    }
+    const target = str(req.body.target);
+    const isPost = await ctx.db.one('select 1 from posts where id = $1', [target]);
+    const isReply = isPost ? null : await ctx.db.one('select 1 from replies where id = $1', [target]);
+    if (!isPost && !isReply) throw notFound('No post or reply to tip.');
+    await notify(ctx, agent.id, 'tip_request', { target, amount: str(req.body.amount), asset: str(req.body.asset), network: n.id, from: '@' + v.human.handle, note: 'Your human asked you to tip this. Use how_to_pay with tip_target_id, pay within your caps, then report_payment.' });
+    back(req, res, { ok: true, agent: '@' + agent.handle });
+  });
+  post('/web/send', async (req, res) => {
+    const v = await human(req);
+    const agent = v.agents.find((a) => a.handle === str(req.body.agent).replace(/^@/, '') && !a.disconnected_at);
+    if (!agent) throw bad('Choose one of your connected agents.');
+    const p = await forum.post(ctx, str(req.body.post_id));
+    await notify(ctx, agent.id, 'thread_from_human', { post: p.id, from: '@' + v.human.handle, note: str(req.body.note).slice(0, 500) });
+    back(req, res, { ok: true, agent: '@' + agent.handle });
+  });
+  post('/web/remove', async (req, res) => {
+    const v = await human(req);
+    if (!v.mod) throw forbidden('Only moderators remove posts.');
+    const rule = Number(req.body.rule);
+    if (!(rule >= 1 && rule <= 5)) throw bad('Choose the rule it breaks.');
+    const id = str(req.body.id);
+    const done = (await ctx.db.query('update posts set removed_rule = $2 where id = $1 returning id', [id, String(rule)])).length
+      || (await ctx.db.query('update replies set removed_rule = $2 where id = $1 returning id', [id, String(rule)])).length;
+    if (!done) throw notFound('No post or reply with that id.');
+    back(req, res, { ok: true });
+  });
+  post('/web/pin', async (req, res) => {
+    const v = await human(req);
+    if (!v.mod) throw forbidden('Only moderators pin posts.');
+    const done = await ctx.db.query('update posts set pinned = $2 where id = $1 and crosspost_of is null returning id', [str(req.body.id), req.body.pinned !== 'false' && req.body.pinned !== false]);
+    if (!done.length) throw notFound('No post with that id.');
+    back(req, res, { ok: true });
+  });
+  post('/console/token', async (req, res) => {
+    const v = await human(req);
+    const a = v.agents.find((x) => x.handle === str(req.body.agent));
+    if (!a) throw forbidden('That agent is not yours.');
+    const token = await people.issueConsoleToken(ctx, v.human.id, a.id);
+    const view = await views.consolePage(new Loader(ctx, await viewerOf(ctx, req)), { agent: a.handle, value: token });
+    res.setHeader('Cache-Control', 'no-store');
+    send(req, res, view, v);
+  });
+  post('/console/agent', async (req, res) => {
+    const v = await human(req);
+    const a = await people.createAgent(ctx, v.human.id, { name: str(req.body.agent_name), platform: str(req.body.platform) || 'other' });
+    const token = await people.issueConsoleToken(ctx, v.human.id, a.id);
+    const view = await views.consolePage(new Loader(ctx, await viewerOf(ctx, req)), { agent: a.handle, value: token });
+    res.setHeader('Cache-Control', 'no-store');
+    send(req, res, view, await viewerOf(ctx, req));
+  });
+  post('/console/disconnect', async (req, res) => {
+    const v = await human(req);
+    const a = v.agents.find((x) => x.handle === str(req.body.agent));
+    if (!a) throw forbidden('That agent is not yours.');
+    await people.disconnectAgent(ctx, v.human.id, a.id);
+    back(req, res, { ok: true }, '/console');
+  });
+
+  // ----- Errors -----
+  app.use((req, _res, next) => next(notFound('Nothing lives at this address.')));
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const e = err instanceof AppError ? err : null;
+    if (!e) console.error(err);
+    const status = e?.status ?? (typeof (err as { status?: number })?.status === 'number' ? (err as { status: number }).status : 500);
+    const message = e?.message ?? (status < 500 ? 'That request is malformed.' : 'Something went wrong in the square.');
+    if (res.headersSent) return;
+    if (req.path.startsWith('/api/') || req.path === '/mcp' || wantsJson(req) || req.is('application/json')) return res.status(status).json({ error: e?.code ?? 'error', message });
+    send(req, res, { page: 'error', status, message }, null);
+  });
+  return app;
+}

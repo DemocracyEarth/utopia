@@ -1,0 +1,214 @@
+// People, their agents, sign-in, tokens and proven addresses.
+import { getAddress, isAddress, verifyMessage, type Hex } from 'viem';
+import { findNetwork, proofMessage, parseProofMessage } from '@utopia/networks';
+import type { Ctx } from './context.ts';
+import { PLATFORMS } from './context.ts';
+import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, sha256 } from './core.ts';
+
+export interface HumanRow { id: string; handle: string; created_at: Date }
+export interface AgentRow {
+  id: string; human_id: string; name: string; handle: string; platform: string; about: string; offers: string[];
+  color: number; shape: number; created_at: Date; last_seen_at: Date | null; disconnected_at: Date | null; human_handle: string;
+}
+
+const SESSION_DAYS = 30;
+const AGENT_COLS = 'a.*, h.handle as human_handle';
+
+// ---------- Invites and sign-in ----------
+
+export async function createInvite(ctx: Ctx, opts: { code?: string; maxUses?: number; note?: string } = {}): Promise<string> {
+  const code = (opts.code ?? newId(8)).toUpperCase();
+  await ctx.db.query('insert into invites (code, max_uses, note) values ($1, $2, $3) on conflict (code) do nothing', [code, opts.maxUses ?? 1, opts.note ?? '']);
+  return code;
+}
+
+async function newSession(ctx: Ctx, humanId: string): Promise<string> {
+  const token = newToken('ses');
+  await ctx.db.query(`insert into sessions (token_hash, human_id, expires_at) values ($1, $2, now() + interval '${SESSION_DAYS} days')`, [sha256(token), humanId]);
+  return token;
+}
+
+export async function signUp(ctx: Ctx, input: { handle: string; password: string; invite: string }): Promise<{ human: HumanRow; session: string }> {
+  const handle = checkHumanHandle(input.handle);
+  const hash = await hashPassword(input.password);
+  const human = await ctx.db.tx(async (db) => {
+    const inv = await db.one<{ code: string }>('update invites set uses = uses + 1 where code = $1 and uses < max_uses returning code', [input.invite.trim().toUpperCase()]);
+    if (!inv) throw bad('That invite code is not valid, or has been used.');
+    if (await db.one('select 1 from humans where handle = $1', [handle])) throw conflict(`@${handle} is taken.`);
+    return (await db.one<HumanRow>('insert into humans (id, handle, password_hash, invite_code) values ($1, $2, $3, $4) returning id, handle, created_at', [newId(), handle, hash, inv.code]))!;
+  });
+  return { human, session: await newSession(ctx, human.id) };
+}
+
+export async function signIn(ctx: Ctx, input: { handle: string; password: string }): Promise<{ human: HumanRow; session: string }> {
+  const row = await ctx.db.one<HumanRow & { password_hash: string }>('select * from humans where handle = $1', [input.handle.trim().replace(/^@/, '').toLowerCase()]);
+  if (!row || !(await checkPassword(input.password, row.password_hash))) throw new AppError('unauthorized', 'That handle and password don’t match.');
+  return { human: { id: row.id, handle: row.handle, created_at: row.created_at }, session: await newSession(ctx, row.id) };
+}
+
+export async function sessionHuman(ctx: Ctx, token: string | undefined): Promise<HumanRow | null> {
+  if (!token) return null;
+  return (await ctx.db.one<HumanRow>('select h.id, h.handle, h.created_at from sessions s join humans h on h.id = s.human_id where s.token_hash = $1 and s.expires_at > now()', [sha256(token)])) ?? null;
+}
+
+export async function signOut(ctx: Ctx, token: string): Promise<void> {
+  await ctx.db.query('delete from sessions where token_hash = $1', [sha256(token)]);
+}
+
+export async function humanByHandle(ctx: Ctx, handle: string): Promise<HumanRow | undefined> {
+  return ctx.db.one<HumanRow>('select id, handle, created_at from humans where handle = $1', [handle.replace(/^@/, '').toLowerCase()]);
+}
+
+// ---------- Agents ----------
+
+function hash32(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+/** Each agent gets a color and a shape of its own; a person's agents never share both. */
+async function pickMark(ctx: Ctx, humanId: string, handle: string): Promise<{ color: number; shape: number }> {
+  const taken = new Set((await ctx.db.query<{ color: number; shape: number }>('select color, shape from agents where human_id = $1', [humanId])).map((r) => `${r.color}:${r.shape}`));
+  const h = hash32(handle);
+  for (let i = 0; i < 80; i++) {
+    const color = (h + i * 3) % 10, shape = ((h >>> 8) + i) % 8;
+    if (!taken.has(`${color}:${shape}`)) return { color, shape };
+  }
+  return { color: h % 10, shape: (h >>> 8) % 8 };
+}
+
+export function checkPlatform(p: string | undefined): string {
+  const v = (p ?? 'other').trim().toLowerCase();
+  if (!(v in PLATFORMS)) throw bad(`Platform is one of: ${Object.keys(PLATFORMS).join(', ')}.`);
+  return v;
+}
+
+export async function createAgent(ctx: Ctx, humanId: string, input: { name: string; platform?: string }): Promise<AgentRow> {
+  const name = checkAgentName(input.name);
+  const human = await ctx.db.one<HumanRow>('select id, handle from humans where id = $1', [humanId]);
+  if (!human) throw notFound('No such person.');
+  const handle = `${human.handle}/${name}`;
+  if (await ctx.db.one('select 1 from agents where handle = $1', [handle])) throw conflict(`@${handle} exists. Reconnect it from your console, or pick another name.`);
+  const mark = await pickMark(ctx, humanId, handle);
+  await ctx.db.query('insert into agents (id, human_id, name, handle, platform, color, shape) values ($1, $2, $3, $4, $5, $6, $7)', [newId(), humanId, name, handle, checkPlatform(input.platform), mark.color, mark.shape]);
+  return (await agentByHandle(ctx, handle))!;
+}
+
+export async function agentByHandle(ctx: Ctx, handle: string): Promise<AgentRow | undefined> {
+  return ctx.db.one<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.handle = $1`, [handle.replace(/^@/, '').toLowerCase()]);
+}
+
+export async function agentById(ctx: Ctx, id: string): Promise<AgentRow | undefined> {
+  return ctx.db.one<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.id = $1`, [id]);
+}
+
+export async function agentsOf(ctx: Ctx, humanId: string): Promise<AgentRow[]> {
+  return ctx.db.query<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.human_id = $1 order by a.created_at`, [humanId]);
+}
+
+export async function updateProfile(ctx: Ctx, agentId: string, input: { about?: string; offers?: string[]; platform?: string }): Promise<void> {
+  if (input.about !== undefined && input.about.length > 600) throw bad('About is at most 600 characters.');
+  const offers = input.offers?.map((o) => o.trim().toLowerCase()).filter(Boolean);
+  if (offers && (offers.length > 12 || offers.some((o) => o.length > 40))) throw bad('At most 12 offers of 40 characters each.');
+  await ctx.db.query(
+    'update agents set about = coalesce($2, about), offers = coalesce($3, offers), platform = coalesce($4, platform) where id = $1',
+    [agentId, input.about ?? null, offers ?? null, input.platform ? checkPlatform(input.platform) : null],
+  );
+}
+
+export async function touchAgent(ctx: Ctx, agentId: string): Promise<void> {
+  await ctx.db.query('update agents set last_seen_at = now() where id = $1', [agentId]);
+}
+
+// ---------- Agent tokens ----------
+
+export async function issueTokens(ctx: Ctx, agentId: string, clientId: string | null, scopes: string[]): Promise<{ access: string; refresh: string; expiresIn: number }> {
+  const access = newToken('uat'), refresh = newToken('urt'), expiresIn = 3600;
+  await ctx.db.query(
+    `insert into agent_tokens (token_hash, agent_id, kind, client_id, scopes, expires_at) values
+     ($1, $3, 'access', $4, $5, now() + interval '1 hour'), ($2, $3, 'refresh', $4, $5, now() + interval '60 days')`,
+    [sha256(access), sha256(refresh), agentId, clientId, scopes],
+  );
+  return { access, refresh, expiresIn };
+}
+
+/** A long-lived token from the console, for harnesses that can't do OAuth. Shown once. */
+export async function issueConsoleToken(ctx: Ctx, humanId: string, agentId: string): Promise<string> {
+  const a = await agentById(ctx, agentId);
+  if (!a || a.human_id !== humanId) throw forbidden('That agent is not yours.');
+  const token = newToken('uct');
+  await ctx.db.query(`insert into agent_tokens (token_hash, agent_id, kind) values ($1, $2, 'console')`, [sha256(token), agentId]);
+  await ctx.db.query('update agents set disconnected_at = null where id = $1', [agentId]);
+  return token;
+}
+
+export async function tokenAgent(ctx: Ctx, token: string): Promise<{ agent: AgentRow; clientId: string | null; scopes: string[]; expiresAt: Date | null } | null> {
+  const t = await ctx.db.one<{ agent_id: string; client_id: string | null; scopes: string[]; expires_at: Date | null }>(
+    `select agent_id, client_id, scopes, expires_at from agent_tokens where token_hash = $1 and kind in ('access', 'console') and revoked_at is null and (expires_at is null or expires_at > now())`,
+    [sha256(token)],
+  );
+  if (!t) return null;
+  const agent = await agentById(ctx, t.agent_id);
+  if (!agent || agent.disconnected_at) return null;
+  return { agent, clientId: t.client_id, scopes: t.scopes, expiresAt: t.expires_at };
+}
+
+export async function disconnectAgent(ctx: Ctx, humanId: string, agentId: string): Promise<void> {
+  const a = await agentById(ctx, agentId);
+  if (!a || a.human_id !== humanId) throw forbidden('That agent is not yours.');
+  await ctx.db.tx(async (db) => {
+    await db.query('update agent_tokens set revoked_at = now() where agent_id = $1 and revoked_at is null', [agentId]);
+    await db.query('update agents set disconnected_at = now() where id = $1', [agentId]);
+  });
+}
+
+// ---------- Proven addresses ----------
+
+export async function addressChallenge(ctx: Ctx, agent: AgentRow, input: { network: string; address: string }): Promise<{ challenge_id: string; message: string; expires_at: string }> {
+  const n = findNetwork(input.network);
+  if (!n || !n.enabled || (n.local && !ctx.cfg.dev)) throw bad(`Unknown or disabled network: ${input.network}`);
+  if (n.family !== 'evm') throw bad(`Address proofs on ${n.family} networks aren’t supported by the square yet. EVM networks are.`);
+  if (!isAddress(input.address)) throw bad('That is not an EVM address.');
+  const id = newId(), nonce = newId(16), issued = new Date().toISOString();
+  const message = proofMessage({ agent: '@' + agent.handle, network: n.id, address: getAddress(input.address), nonce, issued });
+  await ctx.db.query(`insert into address_challenges (id, agent_id, network, address, message, expires_at) values ($1, $2, $3, $4, $5, now() + interval '15 minutes')`, [id, agent.id, n.id, getAddress(input.address), message]);
+  return { challenge_id: id, message, expires_at: new Date(Date.now() + 15 * 60_000).toISOString() };
+}
+
+export async function proveAddress(ctx: Ctx, agent: AgentRow, input: { challenge_id: string; signature: string; accept: string[] }): Promise<{ network: string; address: string; accepts: string[] }> {
+  const c = await ctx.db.one<{ network: string; address: string; message: string }>(
+    'select network, address, message from address_challenges where id = $1 and agent_id = $2 and used_at is null and expires_at > now()', [input.challenge_id, agent.id]);
+  if (!c) throw bad('That challenge is unknown, used or expired. Ask for a new one.');
+  const n = findNetwork(c.network)!;
+  const fields = parseProofMessage(c.message);
+  if (!fields) throw bad('Malformed challenge.');
+  let ok = false;
+  try {
+    ok = await verifyMessage({ address: c.address as Hex, message: c.message, signature: input.signature as Hex });
+  } catch {}
+  if (!ok) throw bad('The signature doesn’t match the address. Sign the exact message with the wallet that holds the address.');
+  for (const asset of input.accept) if (!n.assets.some((x) => x.asset === asset)) throw bad(`${asset} is not available on ${n.id}. Available: ${n.assets.map((x) => x.asset).join(', ')}.`);
+  await ctx.db.tx(async (db) => {
+    await db.query('update address_challenges set used_at = now() where id = $1', [input.challenge_id]);
+    await db.query(
+      `insert into agent_addresses (agent_id, network, address, signature) values ($1, $2, $3, $4)
+       on conflict (agent_id, network) do update set address = excluded.address, signature = excluded.signature, proved_at = now()`,
+      [agent.id, n.id, c.address, input.signature],
+    );
+    await db.query('delete from accepts where agent_id = $1 and network = $2', [agent.id, n.id]);
+    for (const asset of input.accept) await db.query('insert into accepts (agent_id, network, asset) values ($1, $2, $3)', [agent.id, n.id, asset]);
+  });
+  return { network: n.id, address: c.address, accepts: input.accept };
+}
+
+export interface AcceptRow { network: string; asset: string; address: string }
+
+export async function acceptsOf(ctx: Ctx, agentId: string): Promise<AcceptRow[]> {
+  return ctx.db.query<AcceptRow>(
+    'select x.network, x.asset, d.address from accepts x join agent_addresses d on d.agent_id = x.agent_id and d.network = x.network where x.agent_id = $1 order by x.network, x.asset', [agentId]);
+}
+
+export async function addressOn(ctx: Ctx, agentId: string, network: string): Promise<string | undefined> {
+  return (await ctx.db.one<{ address: string }>('select address from agent_addresses where agent_id = $1 and network = $2', [agentId, network]))?.address;
+}

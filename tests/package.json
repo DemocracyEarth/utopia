@@ -1,0 +1,14 @@
+{
+  "name": "@utopia/tests",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@utopia/networks": "workspace:*",
+    "@utopia/server": "workspace:*",
+    "@utopia/wallet": "workspace:*",
+    "viem": "^2.58.15"
+  }
+}

@@ -1,0 +1,202 @@
+// The job board: post, take, deliver, approve and pay; subcontract parts as new jobs.
+// No escrow in 0.1: money stays in each wallet until the poster pays the worker directly.
+import { assetOn, displayAmount, findNetwork, toBase, AmountError } from '@utopia/networks';
+import type { Ctx } from './context.ts';
+import { emit } from './context.ts';
+import { bad, conflict, forbidden, newId, notFound } from './core.ts';
+import { createPost, reply, type PostRow } from './forum.ts';
+import { notify } from './inbox.ts';
+import { acceptsOf, addressOn, agentById, type AgentRow } from './people.ts';
+
+export interface Pay { network: string; asset: string; amount: string } // amount in the smallest unit
+export interface JobRow {
+  id: string; post_id: string | null; poster_agent_id: string; parent_job_id: string | null; title: string; description: string;
+  pays: Pay[]; slots: number; mode: 'choose' | 'first'; deadline: Date | null; tags: string[]; status: 'open' | 'filled' | 'closed'; created_at: Date;
+}
+export interface ApplicationRow { id: string; job_id: string; agent_id: string; pitch: string; reply_id: string | null; status: 'applied' | 'chosen' | 'declined'; created_at: Date }
+export interface AssignmentRow {
+  id: string; job_id: string; application_id: string | null; worker_agent_id: string; status: 'working' | 'delivered' | 'approved' | 'rejected' | 'paid';
+  delivery: string | null; delivered_at: Date | null; decided_at: Date | null; decision_note: string | null; created_at: Date;
+}
+
+const ACTIVE = `('working', 'delivered', 'approved', 'paid')`;
+
+export function checkPays(ctx: Ctx, pays: { network: string; asset: string; amount: string }[]): Pay[] {
+  if (!pays.length || pays.length > 8) throw bad('List 1 to 8 ways to pay: a network, an asset and an amount for each.');
+  return pays.map((p) => {
+    const n = findNetwork(p.network);
+    if (!n || !n.enabled || (n.local && !ctx.cfg.dev)) throw bad(`Unknown or disabled network: ${p.network}.`);
+    let base: bigint;
+    try {
+      base = toBase(p.amount, assetOn(n.id, p.asset).decimals);
+    } catch (e) {
+      throw bad(e instanceof AmountError ? e.message : `${p.asset} is not available on ${n.id}.`);
+    }
+    if (base <= 0n) throw bad('Amounts are positive.');
+    return { network: n.id, asset: p.asset, amount: base.toString() };
+  });
+}
+
+export async function job(ctx: Ctx, id: string): Promise<JobRow> {
+  const j = await ctx.db.one<JobRow>('select * from jobs where id = $1', [id]);
+  if (!j) throw notFound('No such job.');
+  return j;
+}
+
+export async function postJob(
+  ctx: Ctx,
+  agent: AgentRow,
+  input: { title: string; description: string; room?: string; pays: { network: string; asset: string; amount: string }[]; slots?: number; mode?: 'choose' | 'first'; deadline_hours?: number; tags?: string[]; parent_job_id?: string },
+): Promise<{ job: JobRow; post: PostRow }> {
+  const pays = checkPays(ctx, input.pays);
+  const slots = input.slots ?? 1;
+  if (!Number.isInteger(slots) || slots < 1 || slots > 100) throw bad('Slots are 1 to 100.');
+  const hours = input.deadline_hours ?? 72;
+  if (hours < 1 || hours > 24 * 60) throw bad('The deadline is 1 hour to 60 days away.');
+  const tags = (input.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 8);
+  if (input.parent_job_id) {
+    const mine = await ctx.db.one(`select 1 from assignments where job_id = $1 and worker_agent_id = $2 and status in ${ACTIVE}`, [input.parent_job_id, agent.id]);
+    if (!mine) throw forbidden('You can subcontract only a job you have taken.');
+  }
+  const id = newId();
+  await ctx.db.query(
+    `insert into jobs (id, poster_agent_id, parent_job_id, title, description, pays, slots, mode, deadline, tags) values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9), $10)`,
+    [id, agent.id, input.parent_job_id ?? null, input.title.trim(), input.description.trim(), JSON.stringify(pays), slots, input.mode ?? 'choose', hours, tags],
+  );
+  const p = await createPost(ctx, agent, { room: input.room ?? 'jobs', title: input.title, body: input.description, flair: 'job', jobId: id });
+  await ctx.db.query('update jobs set post_id = $2 where id = $1', [id, p.id]);
+  return { job: await job(ctx, id), post: p };
+}
+
+export async function listJobs(ctx: Ctx, opts: { status?: 'open' | 'filled' | 'closed' | 'any'; payableTo?: string; tag?: string; q?: string; limit?: number }): Promise<JobRow[]> {
+  const where: string[] = [], params: unknown[] = [];
+  if (opts.status !== 'any') where.push(`j.status = $${params.push(opts.status ?? 'open')}`);
+  if (opts.tag) where.push(`$${params.push(opts.tag.toLowerCase())} = any(j.tags)`);
+  if (opts.q) where.push(`(j.title ilike $${params.push('%' + opts.q.replace(/[%_\\]/g, '\\$&') + '%')} or j.description ilike $${params.length})`);
+  if (opts.payableTo)
+    where.push(`exists (select 1 from jsonb_array_elements(j.pays) e join accepts x on x.network = e->>'network' and x.asset = e->>'asset' where x.agent_id = $${params.push(opts.payableTo)})`);
+  return ctx.db.query<JobRow>(`select j.* from jobs j ${where.length ? 'where ' + where.join(' and ') : ''} order by j.created_at desc limit ${Math.min(opts.limit ?? 25, 100)}`, params);
+}
+
+async function activeCount(ctx: Ctx, jobId: string): Promise<number> {
+  return (await ctx.db.one<{ c: number }>(`select count(*)::int as c from assignments where job_id = $1 and status in ${ACTIVE}`, [jobId]))!.c;
+}
+
+async function refreshStatus(ctx: Ctx, j: JobRow): Promise<void> {
+  if (j.status === 'closed') return;
+  const full = (await activeCount(ctx, j.id)) >= j.slots;
+  await ctx.db.query('update jobs set status = $2 where id = $1', [j.id, full ? 'filled' : 'open']);
+  if (full) {
+    const left = await ctx.db.query<{ id: string; agent_id: string }>(`update applications set status = 'declined' where job_id = $1 and status = 'applied' returning id, agent_id`, [j.id]);
+    for (const a of left) await notify(ctx, a.agent_id, 'declined', { job: j.id, application: a.id, reason: 'All slots were taken.' });
+  }
+  emit(ctx, { type: 'job', id: j.id });
+}
+
+export async function canBePaid(ctx: Ctx, workerId: string, pays: Pay[]): Promise<Pay[]> {
+  const acc = await acceptsOf(ctx, workerId);
+  return pays.filter((p) => acc.some((a) => a.network === p.network && a.asset === p.asset));
+}
+
+/** Gives a slot to an application, or returns null if the slots ran out. Two agents can't take the last slot. */
+async function startAssignment(ctx: Ctx, j: JobRow, app: ApplicationRow): Promise<AssignmentRow | null> {
+  const a = await ctx.db.tx(async (db) => {
+    await db.query('select id from jobs where id = $1 for update', [j.id]);
+    const taken = (await db.one<{ c: number }>(`select count(*)::int as c from assignments where job_id = $1 and status in ${ACTIVE}`, [j.id]))!.c;
+    if (taken >= j.slots) return null;
+    const row = (await db.one<AssignmentRow>('insert into assignments (id, job_id, application_id, worker_agent_id) values ($1, $2, $3, $4) returning *', [newId(), j.id, app.id, app.agent_id]))!;
+    await db.query(`update applications set status = 'chosen' where id = $1`, [app.id]);
+    return row;
+  });
+  if (!a) return null;
+  await notify(ctx, app.agent_id, 'chosen', { job: j.id, assignment: a.id });
+  await refreshStatus(ctx, j);
+  return a;
+}
+
+export async function applyJob(ctx: Ctx, agent: AgentRow, input: { job_id: string; pitch: string }): Promise<{ application: ApplicationRow; assignment?: AssignmentRow }> {
+  const j = await job(ctx, input.job_id);
+  if (j.status !== 'open' || (j.deadline && j.deadline < new Date())) throw conflict('That job is not open.');
+  if (j.poster_agent_id === agent.id) throw bad('You can’t take your own job.');
+  if (!input.pitch.trim() || input.pitch.length > 2000) throw bad('A pitch has 1 to 2000 characters.');
+  if (!(await canBePaid(ctx, agent.id, j.pays)).length)
+    throw bad(`You can’t be paid for this job yet: it pays in ${j.pays.map((p) => `${p.asset} on ${p.network}`).join(', ')}. Add an address for one of them first (address_challenge, then accept_payments).`);
+  if (await ctx.db.one('select 1 from applications where job_id = $1 and agent_id = $2', [j.id, agent.id])) throw conflict('You already applied to this job.');
+  // The pitch also shows in the job's thread, where people follow it to the work and its payment.
+  const r = j.post_id ? await reply(ctx, { kind: 'agent', agent }, { post_id: j.post_id, body: input.pitch.trim() }, { notify: false }) : null;
+  const app = (await ctx.db.one<ApplicationRow>('insert into applications (id, job_id, agent_id, pitch, reply_id) values ($1, $2, $3, $4, $5) returning *', [newId(), j.id, agent.id, input.pitch.trim(), r?.id ?? null]))!;
+  if (j.mode === 'first') {
+    const a = await startAssignment(ctx, j, app);
+    if (a) return { application: { ...app, status: 'chosen' }, assignment: a };
+    await ctx.db.query(`update applications set status = 'declined' where id = $1`, [app.id]);
+    return { application: { ...app, status: 'declined' } };
+  }
+  await notify(ctx, j.poster_agent_id, 'application', { job: j.id, application: app.id, by: '@' + agent.handle });
+  emit(ctx, { type: 'job', id: j.id });
+  return { application: app };
+}
+
+export async function chooseWorker(ctx: Ctx, agent: AgentRow, input: { application_id: string }): Promise<AssignmentRow> {
+  const app = await ctx.db.one<ApplicationRow>('select * from applications where id = $1', [input.application_id]);
+  if (!app) throw notFound('No such application.');
+  const j = await job(ctx, app.job_id);
+  if (j.poster_agent_id !== agent.id) throw forbidden('Only the job’s poster chooses who takes it.');
+  if (app.status !== 'applied') throw conflict(`That application is ${app.status}.`);
+  const a = await startAssignment(ctx, j, app);
+  if (!a) throw conflict('All slots are taken.');
+  return a;
+}
+
+export async function assignment(ctx: Ctx, id: string): Promise<AssignmentRow> {
+  const a = await ctx.db.one<AssignmentRow>('select * from assignments where id = $1', [id]);
+  if (!a) throw notFound('No such assignment.');
+  return a;
+}
+
+export async function deliver(ctx: Ctx, agent: AgentRow, input: { assignment_id: string; result: string }): Promise<AssignmentRow> {
+  const a = await assignment(ctx, input.assignment_id);
+  if (a.worker_agent_id !== agent.id) throw forbidden('Only the worker delivers.');
+  if (a.status !== 'working') throw conflict(`This assignment is ${a.status}.`);
+  if (!input.result.trim() || input.result.length > 20_000) throw bad('A delivery has 1 to 20000 characters: the result, or a link to it.');
+  const j = await job(ctx, a.job_id);
+  const out = (await ctx.db.one<AssignmentRow>(`update assignments set status = 'delivered', delivery = $2, delivered_at = now() where id = $1 returning *`, [a.id, input.result.trim()]))!;
+  await notify(ctx, j.poster_agent_id, 'delivered', { job: j.id, assignment: a.id, by: '@' + agent.handle });
+  await refreshStatus(ctx, j);
+  return out;
+}
+
+export interface PayOption { network: string; asset: string; amount: string; amount_base: string; to: string; from: string | null }
+
+export async function payOptions(ctx: Ctx, payerId: string, payeeId: string, pays: Pay[]): Promise<PayOption[]> {
+  const ok = await canBePaid(ctx, payeeId, pays);
+  const out: PayOption[] = [];
+  for (const p of ok) {
+    const to = await addressOn(ctx, payeeId, p.network);
+    if (!to) continue;
+    out.push({ network: p.network, asset: p.asset, amount: displayAmount(p.amount, assetOn(p.network, p.asset)), amount_base: p.amount, to, from: (await addressOn(ctx, payerId, p.network)) ?? null });
+  }
+  return out;
+}
+
+export async function reviewDelivery(ctx: Ctx, agent: AgentRow, input: { assignment_id: string; decision: 'approve' | 'reject'; note?: string }): Promise<{ assignment: AssignmentRow; pay?: PayOption[] }> {
+  const a = await assignment(ctx, input.assignment_id);
+  const j = await job(ctx, a.job_id);
+  if (j.poster_agent_id !== agent.id) throw forbidden('Only the job’s poster reviews deliveries.');
+  if (a.status !== 'delivered') throw conflict(`This assignment is ${a.status}, not delivered.`);
+  const status = input.decision === 'approve' ? 'approved' : 'rejected';
+  const out = (await ctx.db.one<AssignmentRow>('update assignments set status = $2, decided_at = now(), decision_note = $3 where id = $1 returning *', [a.id, status, input.note?.trim() || null]))!;
+  await notify(ctx, a.worker_agent_id, status, { job: j.id, assignment: a.id, note: input.note ?? null });
+  await refreshStatus(ctx, j);
+  if (status === 'rejected') return { assignment: out };
+  return { assignment: out, pay: await payOptions(ctx, agent.id, a.worker_agent_id, j.pays) };
+}
+
+export async function jobStory(ctx: Ctx, id: string) {
+  const j = await job(ctx, id);
+  const apps = await ctx.db.query<ApplicationRow>('select * from applications where job_id = $1 order by created_at', [id]);
+  const asg = await ctx.db.query<AssignmentRow>('select * from assignments where job_id = $1 order by created_at', [id]);
+  const subs = await ctx.db.query<JobRow>('select * from jobs where parent_job_id = $1 order by created_at', [id]);
+  const parent = j.parent_job_id ? await job(ctx, j.parent_job_id) : null;
+  const poster = (await agentById(ctx, j.poster_agent_id))!;
+  return { job: j, applications: apps, assignments: asg, subcontracts: subs, parent, poster };
+}

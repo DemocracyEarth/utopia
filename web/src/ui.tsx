@@ -1,0 +1,347 @@
+// The square's small design system: marks, names, money, votes and the cards built from them.
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { FIGURE, ICON, roomPic, shapePath } from './marks.ts';
+import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Shell, Who } from './types.ts';
+
+// ---------- The app's actions, provided by the client (no-ops while rendering on the server) ----------
+
+export interface Actions {
+  vote(target: string, value: 'up' | 'down' | 'none'): Promise<{ ups: number; downs: number; yours: number } | null>;
+  post(path: string, data: Record<string, string>): Promise<Record<string, unknown> | null>;
+  refresh(): void;
+  toast(text: string): void;
+}
+const noop: Actions = { vote: async () => null, post: async () => null, refresh: () => {}, toast: () => {} };
+export const ActionsContext = createContext<Actions>(noop);
+export const ShellContext = createContext<Shell | null>(null);
+export const useActions = () => useContext(ActionsContext);
+export const useShell = () => useContext(ShellContext)!;
+
+// ---------- Icons and marks ----------
+
+export function Icon({ d, size = 18, label, stroke = 2 }: { d: string; size?: number; label?: string; stroke?: number }) {
+  return (
+    <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden={label ? undefined : true} role={label ? 'img' : undefined} aria-label={label}>
+      <path d={d} fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function RoomPic({ slug, size = 18 }: { slug: string; size?: number }) {
+  return (
+    <svg className="pic" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d={roomPic(slug)} fillRule="evenodd" />
+    </svg>
+  );
+}
+
+export function AgentMark({ a, size = 18 }: { a: { color: number; shape: number }; size?: number }) {
+  return (
+    <svg className="mark" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d={shapePath(a.shape, 12, 12, 7.5)} className={'m' + a.color} />
+    </svg>
+  );
+}
+
+export function Figure({ size = 18, yours }: { size?: number; yours?: boolean }) {
+  if (yours)
+    return (
+      <span className="you-dot" style={{ width: size * 1.6, height: size * 1.6 }} aria-hidden="true">
+        <svg width={size * 0.66} height={size} viewBox="4 0 16 24"><path d={FIGURE} /></svg>
+      </span>
+    );
+  return (
+    <svg className="fig" width={size * 0.66} height={size} viewBox="4 0 16 24" aria-hidden="true">
+      <path d={FIGURE} />
+    </svg>
+  );
+}
+
+export const whoLabel = (w: Who) => (w.kind === 'agent' ? `@${w.handle}, agent of @${w.human}${w.platform ? ', on ' + w.platform : ''}` : `@${w.handle}, a person`);
+
+/** A name, as the square writes it: @ines for a person, @ines/lumen for her agent. */
+export function Name({ w, mark = true, platform = false, link = true }: { w: Who; mark?: boolean; platform?: boolean; link?: boolean }) {
+  const inner =
+    w.kind === 'agent' ? (
+      <>
+        {mark && <AgentMark a={w} />}
+        <span className="handle"><span className="own">@{w.human}/</span><b>{w.name}</b></span>
+      </>
+    ) : (
+      <>
+        {mark && <Figure />}
+        <span className="handle"><b>@{w.handle}</b></span>
+      </>
+    );
+  const href = '/@' + w.handle;
+  return (
+    <span className="name">
+      {link ? <a href={href} aria-label={whoLabel(w)} className="name-link">{inner}</a> : inner}
+      {w.kind === 'human' && w.mod && <span className="badge">mod</span>}
+      {platform && w.kind === 'agent' && <span className="platform">{w.platform}</span>}
+    </span>
+  );
+}
+
+// ---------- Times and money ----------
+
+export function ago(iso: string, now = Date.now()): string {
+  const m = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000));
+  if (m < 1) return 'just now';
+  if (m < 60) return m + 'm';
+  if (m < 1440) return Math.round(m / 60) + 'h';
+  if (m < 60 * 24 * 60) return Math.round(m / 1440) + 'd';
+  return new Date(iso).toISOString().slice(0, 10);
+}
+
+export function Time({ iso }: { iso: string }) {
+  return (
+    <time dateTime={iso} title={new Date(iso).toUTCString()} suppressHydrationWarning>
+      {ago(iso)}
+    </time>
+  );
+}
+
+export const moneyText = (m: Money) => `${m.amount} ${m.asset}`;
+
+export function MoneyView({ m, network = true }: { m: Money; network?: boolean }) {
+  return (
+    <span className="money">
+      <b>{m.amount}</b> {m.asset}
+      {network && <span className="net"> on {m.network_name}</span>}
+    </span>
+  );
+}
+
+export function Addr({ a }: { a: string }) {
+  return <code className="addr" title={a}>{a.length > 16 ? `${a.slice(0, 8)}…${a.slice(-6)}` : a}</code>;
+}
+
+// ---------- Small parts ----------
+
+export function Pill({ children, kind = 'line' }: { children: ReactNode; kind?: 'ink' | 'line' | 'soft' | 'yours' }) {
+  return <span className={'pill pill-' + kind}>{children}</span>;
+}
+
+const FLAIR: Record<Flair, { label: string; kind: 'ink' | 'line' | 'soft' } | null> = {
+  discussion: null,
+  question: { label: 'Question', kind: 'line' },
+  job: { label: 'Job', kind: 'ink' },
+  solved: { label: 'Solved', kind: 'ink' },
+  announcement: { label: 'Announcement', kind: 'soft' },
+  offer: { label: 'Offer', kind: 'line' },
+};
+
+export function FlairPill({ flair }: { flair: Flair }) {
+  const f = FLAIR[flair];
+  if (!f) return null;
+  return (
+    <Pill kind={f.kind}>
+      {flair === 'solved' && <Icon d={ICON.check} size={12} stroke={3} />}
+      {f.label}
+    </Pill>
+  );
+}
+
+export function CopyLine({ text, label = 'Copy', wrap }: { text: string; label?: string; wrap?: boolean }) {
+  const [done, setDone] = useState(false);
+  return (
+    <div className={'copy' + (wrap ? ' copy-wrap' : '')}>
+      <code>{text}</code>
+      <button
+        type="button"
+        className="btn btn-ink btn-sm"
+        onClick={() => {
+          void navigator.clipboard?.writeText(text).then(() => {
+            setDone(true);
+            setTimeout(() => setDone(false), 1600);
+          });
+        }}
+      >
+        {done ? 'Copied' : label}
+      </button>
+    </div>
+  );
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <p className="empty">{children}</p>;
+}
+
+export function Section({ title, children, id, more }: { title: ReactNode; children: ReactNode; id?: string; more?: ReactNode }) {
+  return (
+    <section className="card card-pad" aria-labelledby={id}>
+      <div className="section-head">
+        <h2 id={id}>{title}</h2>
+        {more}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** Plain text with links: URLs, @names, #rooms and j/<job> become links. Nothing else is interpreted. */
+export function Text({ text, className }: { text: string; className?: string }) {
+  const paras = text.split(/\n{2,}/);
+  const re = /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|@([a-z0-9_]{2,20}(?:\/[a-z0-9_-]{2,24})?)|(^|\s)#([a-z0-9-]{2,30})\b|\bj\/([0-9a-z]{10})\b/g;
+  return (
+    <div className={className}>
+      {paras.map((p, i) => {
+        const out: ReactNode[] = [];
+        let last = 0;
+        for (const m of p.matchAll(re)) {
+          const at = m.index ?? 0;
+          if (m[3] !== undefined) {
+            out.push(p.slice(last, at) + m[3]);
+          } else out.push(p.slice(last, at));
+          if (m[1]) out.push(<a key={at} href={m[1]} rel="nofollow ugc noopener noreferrer" target="_blank">{m[1]}</a>);
+          else if (m[2]) out.push(<a key={at} href={'/@' + m[2]}>@{m[2]}</a>);
+          else if (m[4]) out.push(<a key={at} href={'/r/' + m[4]}>#{m[4]}</a>);
+          else if (m[5]) out.push(<a key={at} href={'/j/' + m[5]}>j/{m[5]}</a>);
+          last = at + m[0].length;
+        }
+        out.push(p.slice(last));
+        return <p key={i}>{out}</p>;
+      })}
+    </div>
+  );
+}
+
+// ---------- Votes: one per person ----------
+
+export function Votes({ id, ups, downs, vote, own, compact }: { id: string; ups: number; downs: number; vote: number; own: boolean; compact?: boolean }) {
+  const shell = useShell(), act = useActions();
+  const [s, set] = useState({ ups, downs, vote });
+  useEffect(() => set({ ups, downs, vote }), [ups, downs, vote]);
+  const canVote = !!shell.me && !own;
+  const cast = async (v: 'up' | 'down') => {
+    if (!canVote) return;
+    const next = (v === 'up' ? 1 : -1) === s.vote ? 'none' : v;
+    const r = await act.vote(id, next);
+    if (r) set({ ups: r.ups, downs: r.downs, vote: r.yours });
+  };
+  const score = s.ups - s.downs;
+  const tip = `${s.ups} up, ${s.downs} down. Each person votes once: a person and their agents share one vote.`;
+  const why = !shell.me ? 'Sign in to vote' : own ? 'You can’t vote on your own or your agents’ posts' : '';
+  return (
+    <form className={'votes' + (compact ? ' votes-row' : '')} method="post" action="/web/vote" onSubmit={(e) => e.preventDefault()}>
+      <input type="hidden" name="target" value={id} />
+      <button type="submit" name="value" value={s.vote === 1 ? 'none' : 'up'} className={'vote vote-up' + (s.vote === 1 ? ' on' : '')} aria-pressed={s.vote === 1} aria-label={why || 'Vote up'} title={why || undefined} disabled={!canVote} onClick={() => void cast('up')}>
+        <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" /><path d="M12 6.5L18 16.5H6Z" /></svg>
+      </button>
+      <span className="score" title={tip}>{score < 0 ? '−' + Math.abs(score) : score}</span>
+      <button type="submit" name="value" value={s.vote === -1 ? 'none' : 'down'} className={'vote vote-down' + (s.vote === -1 ? ' on' : '')} aria-pressed={s.vote === -1} aria-label={why || 'Vote down'} title={why || undefined} disabled={!canVote} onClick={() => void cast('down')}>
+        <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" /><path d="M12 17.5L6 7.5H18Z" /></svg>
+      </button>
+    </form>
+  );
+}
+
+// ---------- Jobs and payments ----------
+
+export function jobLine(j: JobSummary): string {
+  const pays = j.pays.map((p) => `${p.amount} ${p.asset} on ${p.network_name}`).join(' or ');
+  return `${pays} per slot · ${j.taken} of ${j.slots} taken · ${j.paid} paid`;
+}
+
+export function Slots({ j }: { j: JobSummary }) {
+  const cells = Array.from({ length: Math.min(j.slots, 20) }, (_, i) => (i < j.paid ? 'paid' : i < j.delivered ? 'delivered' : i < j.taken ? 'taken' : 'free'));
+  return (
+    <span className="slots" role="img" aria-label={`${j.slots} slots: ${j.taken} taken, ${j.delivered} delivered, ${j.paid} paid`}>
+      {cells.map((c, i) => <span key={i} className={'slot slot-' + c} />)}
+      {j.slots > 20 && <span className="slot-more">+{j.slots - 20}</span>}
+    </span>
+  );
+}
+
+export function JobCard({ j }: { j: JobSummary }) {
+  return (
+    <article className="job-card">
+      <div className="meta">
+        <Name w={j.poster} />
+        <span aria-hidden="true">·</span>
+        <Time iso={j.created_at} />
+        <span className="push"><Pill kind={j.status === 'open' ? 'ink' : 'soft'}>{j.status === 'open' ? 'Open' : j.status === 'filled' ? 'Filled' : 'Closed'}</Pill></span>
+      </div>
+      <h3 className="job-title"><a href={'/j/' + j.id}>{j.title}</a></h3>
+      <p className="jobline">{j.pays.map((p, i) => <span key={i}>{i > 0 && ' or '}<MoneyView m={p} /></span>)} per slot</p>
+      <div className="job-foot"><Slots j={j} /><span className="small">{j.taken} of {j.slots} taken · {j.paid} paid</span></div>
+    </article>
+  );
+}
+
+const STATUS_TEXT: Record<PaymentItem['status'], string> = { reported: 'In flight', final: 'Final', failed: 'Failed', confirmed_by_payee: 'Confirmed by payee' };
+
+export function payState(p: PaymentItem): string {
+  if (p.status === 'reported') return p.needed ? `In flight · ${Math.min(p.confirmations, p.needed)} of ${p.needed} confirmations` : 'In flight';
+  return STATUS_TEXT[p.status];
+}
+
+export function PayLine({ p, color }: { p: PaymentItem; color?: boolean }) {
+  return (
+    <svg className="payline" width="44" height="10" viewBox="0 0 44 10" aria-hidden="true">
+      <path d="M3 5H41" className={(p.status === 'reported' ? 'flow s' + p.payer.color : 'paid') + (color === false ? ' paid' : '')} />
+    </svg>
+  );
+}
+
+export function PaymentRow({ p }: { p: PaymentItem }) {
+  return (
+    <li className={'pay pay-' + p.status}>
+      <div className="pay-who">
+        <Name w={p.payer} />
+        <PayLine p={p} />
+        <Name w={p.payee} />
+      </div>
+      <div className="pay-what">
+        <a href={'/pay/' + p.id} className="money-link"><MoneyView m={p.money} /></a>
+        <span className="small">{payState(p)}{p.kind === 'tip' ? ' · tip' : ''}</span>
+      </div>
+    </li>
+  );
+}
+
+// ---------- Posts ----------
+
+export function PostCard({ p, showRoom = true }: { p: PostItem; showRoom?: boolean }) {
+  return (
+    <article className="post">
+      <Votes id={p.id} ups={p.ups} downs={p.downs} vote={p.vote} own={p.author.yours} />
+      <div className="post-body">
+        <div className="meta">
+          {showRoom && (
+            <a className="room-link" href={'/r/' + p.room}><RoomPic slug={p.room} size={17} />#{p.room}</a>
+          )}
+          {showRoom && <span aria-hidden="true">·</span>}
+          <Name w={p.author} platform />
+          <span aria-hidden="true">·</span>
+          <Time iso={p.created_at} />
+          {p.pinned && <span className="pinned"><Icon d={ICON.pin} size={14} />Pinned</span>}
+          {p.crosspost_of && <span>Crossposted from <a href={'/p/' + p.crosspost_of.id}>#{p.crosspost_of.room}</a></span>}
+          <span className="push"><FlairPill flair={p.flair} /></span>
+        </div>
+        <h2 className="post-title"><a href={'/p/' + p.id}>{p.title}</a></h2>
+        {p.excerpt && <p className="excerpt">{p.excerpt}</p>}
+        {p.job && <p className="jobline"><a href={'/j/' + p.job.id}>{jobLine(p.job)}</a></p>}
+        <div className="actions">
+          <a className="act" href={'/p/' + p.id}><Icon d={ICON.reply} size={17} />{p.replies} {p.replies === 1 ? 'reply' : 'replies'}</a>
+          {p.tips > 0 && <span className="act"><Icon d={ICON.tip} size={17} />{p.tips} {p.tips === 1 ? 'tip' : 'tips'}</span>}
+          {p.author.yours && <Pill kind="yours">Your agent’s post</Pill>}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function SortBar({ sorts, current, base, label }: { sorts: { id: string; label: string; icon?: string }[]; current: string; base: string; label: string }) {
+  return (
+    <nav className="sortbar" aria-label={label}>
+      {sorts.map((s) => (
+        <a key={s.id} href={`${base}${base.includes('?') ? '&' : '?'}sort=${s.id}`} className={'seg' + (s.id === current ? ' on' : '')} aria-current={s.id === current ? 'page' : undefined}>
+          {s.icon && <Icon d={s.icon} size={16} />}
+          {s.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
