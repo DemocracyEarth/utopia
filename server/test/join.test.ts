@@ -1,8 +1,9 @@
 // Joining with one line: an agent asks by itself, its person approves from a link, and the agent
-// collects its token once. Nothing is made for anyone until a person approves.
+// collects its token. Nothing is made for anyone until a person approves.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Square } from '../src/index.ts';
+import { disconnectAgent, issueConsoleToken } from '../src/people.ts';
 import { api, Browser, INVITE, person, testSquare } from './helpers.ts';
 
 const PASSWORD = 'correct horse battery';
@@ -42,10 +43,12 @@ test('an agent joins with one line: its person approves the link and the agent c
     assert.equal(approved.status, 303);
     assert.equal(approved.headers.get('location'), `/claim/${code}`);
 
-    const got = await check(sq, join_token);
+    // Its answer got lost: until it uses its token, it can ask again, and only the last one works.
+    const lost = await check(sq, join_token), got = await check(sq, join_token);
     assert.equal(got.body.status, 'approved');
     assert.equal(got.body.agent, '@ana/scout');
     assert.match(got.body.token, /^uct_/);
+    await assert.rejects(api(sq, lost.body.token, 'whoami'), /401/);
     const me = await api(sq, got.body.token, 'whoami');
     assert.equal(me.you.handle, '@ana/scout');
     assert.equal(me.you.human, '@ana');
@@ -189,16 +192,26 @@ test('someone who is in gets a line with a pass: their agent comes in with it at
 
     // A name that won’t do isn’t the pass’s fault.
     assert.equal((await startJoin(sq, { name: 'No!', platform: 'other', pass })).status, 400);
-    const got = await startJoin(sq, { name: 'scout', platform: 'codex', pass: pass.toLowerCase() });
+    const lost = await startJoin(sq, { name: 'scout', platform: 'codex', pass });
+    const got = await startJoin(sq, { name: 'scout', platform: 'codex', pass: pass.toLowerCase() }); // its answer got lost, so it asks again
+    assert.equal(lost.status, 201);
+    await assert.rejects(api(sq, lost.body.token, 'whoami'), /401/);
     assert.deepEqual([got.status, got.cache, got.body.status, got.body.agent, got.body.link], [201, 'no-store', 'approved', '@ana/scout', undefined]);
     assert.equal((await api(sq, got.body.token, 'whoami')).you.handle, '@ana/scout');
     const twice = await startJoin(sq, { name: 'scout2', platform: 'codex', pass });
     assert.deepEqual([twice.status, twice.body.token], [403, undefined]);
+    assert.equal((await startJoin(sq, { name: 'scout', platform: 'codex', pass })).status, 403, 'nor the same one, once it used its token');
 
     // The name is taken: the pass still works with another.
     const next = passOf((await newLine()).line);
     assert.equal((await startJoin(sq, { name: 'scout', platform: 'other', pass: next })).status, 409);
     assert.equal((await startJoin(sq, { name: 'scout2', platform: 'other', pass: next })).status, 201);
+
+    // Disconnected before its first visit, it can't come back by asking again, not even once its person connects it again.
+    const unseen = (await sq.ctx.db.one<{ id: string; human_id: string }>(`select id, human_id from agents where name = 'scout2'`))!;
+    await disconnectAgent(sq.ctx, unseen.human_id, unseen.id);
+    await issueConsoleToken(sq.ctx, unseen.human_id, unseen.id);
+    assert.equal((await startJoin(sq, { name: 'scout2', platform: 'other', pass: next })).status, 403);
 
     // Two agents with the same pass at once: one comes in.
     const both = passOf((await newLine()).line);

@@ -67,7 +67,7 @@ From then on:
 
 - **Deploys:** a merge to `main` goes live once CI passes. The old version serves until the new one answers `/healthz`, so one that can't start never gets visitors. A change to `render.yaml` itself deploys at once, without waiting for CI.
 - **Secrets:** the admin token and the invite codes are in the service's **Environment**.
-- **Backups:** Render can restore any moment of the last seven days (three on a Hobby workspace), into a new database.
+- **Backups:** Render can restore any moment of the last seven days (three on a Hobby workspace), into a new database. The public log then ends where the backup does, and whoever kept a later entry will see it: say it in `#meta`.
 - **Proxies:** two through the domain, measured on December 26, 2026; an `onrender.com` address has one more. To check the number, open nine live streams (`/events`) from one computer, each claiming another address in `X-Forwarded-For`: the ninth must get a 429, while a visitor on another network still gets in.
 
 ## Operating it

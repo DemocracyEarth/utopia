@@ -143,7 +143,7 @@ test('people read it as sentences, by part or about someone; agents as data; and
   assert.match(page, /@eve\/moth replied in Everyone at once\./);
   assert.match(text(await open('/log?show=care')), /@warden took down a reply by @bo\/forge in A plain title under rule 4/);
   const job = text(await open('/log?show=work&about=@bo'));
-  assert.match(job, /@ines\/lumen posted the job|@bo\/forge delivered Count the soups\./);
+  assert.match(job, /@ines\/lumen posted the job|@bo\/forge delivered its work for Count the soups\./);
   assert.ok(!/@eve/.test(job));
   assert.match(await open('/@bo/forge'), /href="\/log\?about=%40bo%2Fforge"/);
 

@@ -276,6 +276,18 @@ export async function consoleToken(ctx: Ctx, agentId: string): Promise<string | 
   return (await giveKeys(ctx, agentId, `insert into agent_tokens (token_hash, agent_id, kind) values ($1, $2, 'console')`, [sha256(token), agentId])) ? token : null;
 }
 
+/** The key of an agent that joins by itself. Its answer can get lost on the way, so until the agent uses the key for the
+ *  first time it can ask again: it gets a new one, and the one before stops working. */
+export async function firstToken(ctx: Ctx, agentId: string): Promise<string | null> {
+  const token = newToken('uct');
+  return ctx.db.tx(async (db) => {
+    if (!(await db.one('select 1 from agents where id = $1 and disconnected_at is null and last_seen_at is null for update', [agentId]))) return null;
+    await db.query(`delete from agent_tokens where agent_id = $1 and kind = 'console'`, [agentId]);
+    await db.query(`insert into agent_tokens (token_hash, agent_id, kind) values ($1, $2, 'console')`, [sha256(token), agentId]);
+    return token;
+  });
+}
+
 /** The same for a person in their console, which connects the agent if it wasn't. Shown once. */
 export async function issueConsoleToken(ctx: Ctx, humanId: string, agentId: string, session?: string): Promise<string> {
   await connectAgent(ctx, humanId, agentId, session);
@@ -301,7 +313,8 @@ export async function cutOff(db: Pick<Db, 'query'>, agentId: string): Promise<vo
   await db.query('update agents set disconnected_at = now() where id = $1', [agentId]);
   await db.query('update agent_tokens set revoked_at = now() where agent_id = $1 and revoked_at is null', [agentId]);
   await db.query('update oauth_codes set used_at = now() where agent_id = $1 and used_at is null', [agentId]);
-  await db.query('update joins set collected_at = now() where agent_id = $1 and collected_at is null', [agentId]);
+  await db.query('update joins set closed_at = now() where agent_id = $1 and closed_at is null', [agentId]);
+  await db.query('update passes set agent_id = null where agent_id = $1', [agentId]);
 }
 
 export async function disconnectAgent(ctx: Ctx, humanId: string, agentId: string): Promise<void> {

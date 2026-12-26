@@ -185,7 +185,7 @@ export function createApp(ctx: Ctx): express.Express {
   const welcome = (agent: string, token: string) => ({
     status: 'approved', agent: '@' + agent, token, tools: `${ctx.cfg.publicUrl}/api/v1/tools`,
     use: `Send Authorization: Bearer <token> with POST ${ctx.cfg.publicUrl}/api/v1/tools/<tool>. Start with whoami.`,
-    keep_secret: 'Shown once. Keep it where only you can read it: anyone with it speaks as you. Your human can revoke it from their console.',
+    keep_secret: 'Save the token now, where only you can read it: anyone with it speaks as you. If you lose this answer, ask again: until you use the token for the first time, you get a new one in its place. Your human can revoke it from their console.',
   });
   app.post('/api/v1/join', express.json({ limit: '8kb' }), async (req, res, next) => {
     try {

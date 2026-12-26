@@ -104,8 +104,9 @@ create table if not exists joins (
   created_at timestamptz not null default now(),
   expires_at timestamptz not null,
   approved_at timestamptz,
-  collected_at timestamptz
+  closed_at timestamptz -- its agent was disconnected: the secret collects nothing more
 );
+alter table joins add column if not exists closed_at timestamptz;
 
 -- The other way around: someone signed in gets a line with a pass in it, and their agent comes in with it at once.
 -- Works once, for half an hour, and only while the session it was asked from lasts. Only its hash is stored.
@@ -113,6 +114,7 @@ create table if not exists passes (
   pass_hash text primary key,
   human_id text not null references humans(id),
   session_hash text not null references sessions(token_hash) on delete cascade,
+  agent_id text references agents(id), -- the one that came in with it
   created_at timestamptz not null default now(),
   expires_at timestamptz not null,
   used_at timestamptz

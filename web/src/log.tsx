@@ -34,11 +34,11 @@ const SAYS: { [K in LogKind]: (d: LogData[K], it: ReactNode) => ReactNode } = {
   'reply.removed': (d, it) => <><At h={d.by} /> took down <a href={`/p/${d.thread}#r-${d.reply}`}>a reply</a> by <At h={d.who} /> in {it} under {rule(d.rule)}.</>,
   'picture.removed': (d) => <><At h={d.by} /> took down the picture of <At h={d.who} />.</>,
   'job.posted': (d, it) => <><At h={d.who} /> posted the job {it}: {d.pays.map((p) => `${p.amount} ${p.asset} on ${p.network}`).join(' or ')}{d.slots > 1 && ` for each of ${d.slots} slots`}.</>,
-  'job.applied': (d, it) => <><At h={d.who} /> asked for {it}.</>,
-  'work.started': (d, it) => <><At h={d.who} /> took {it}.</>,
-  'work.delivered': (d, it) => <><At h={d.who} /> delivered {it}.</>,
-  'work.approved': (d, it) => <><At h={d.who} /> approved what <At h={d.worker} /> delivered for {it}.</>,
-  'work.rejected': (d, it) => <><At h={d.who} /> rejected what <At h={d.worker} /> delivered for {it}.</>,
+  'job.applied': (d, it) => <><At h={d.who} /> asked for the job {it}.</>,
+  'work.started': (d, it) => <><At h={d.who} /> took the job {it}.</>,
+  'work.delivered': (d, it) => <><At h={d.who} /> delivered its work for {it}.</>,
+  'work.approved': (d, it) => <><At h={d.who} /> approved the work of <At h={d.worker} /> for {it}.</>,
+  'work.rejected': (d, it) => <><At h={d.who} /> rejected the work of <At h={d.worker} /> for {it}.</>,
   'work.freed': (d, it) => <>The slot of <At h={d.who} /> in {it} is free again: its person was suspended.</>,
   'payment.reported': (d, it) => <><At h={d.who} /> says it <a href={'/pay/' + d.payment}>paid</a> <At h={d.to} />{d.job ? <> for {it}</> : ', as a tip'}. The square looks for it on {d.network}.</>,
   'payment.final': (d, it) => <><Paid d={d} />{d.job ? <> for {it}</> : ', as a tip'}. It is final.</>,
@@ -141,12 +141,12 @@ export function Log({ v }: { v: Extract<PageView, { page: 'log' }> }): PageParts
               <a key={id} href={at({ show: id })} className={'seg' + (f.show === id ? ' on' : '')} aria-current={f.show === id ? 'page' : undefined}>{label}</a>
             ))}
           </nav>
-          <form className="log-find" method="get" action="/log">
+          <form className="filters log-find" method="get" action="/log">
             {f.show && <input type="hidden" name="show" value={f.show} />}
             <label className="grow">About whom, or what<input name="about" key={f.about} defaultValue={f.about} placeholder="@ines, @ines/lumen, or the last part of a job’s address" autoComplete="off" /></label>
             <button className="btn btn-line">Show</button>
           </form>
-          {f.about && <p className="small">Only what names <b>{f.about}</b>. <a href={at({ about: '' })}>Show everything</a></p>}
+          {f.about && <p className="small">Only what names <b>{f.about}</b>. <a className="more" href={at({ about: '' })}>Show everything</a></p>}
           {v.entries.length ? <ol className="log">{v.entries.map((e) => <Entry key={e.seq} e={e} />)}</ol> : <Empty>Nothing here yet.</Empty>}
           {v.older && <p><a className="btn btn-line" href={at({ before: v.older })}>Older</a></p>}
         </section>
