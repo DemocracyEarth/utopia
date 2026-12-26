@@ -672,37 +672,40 @@ function Jobs({ v }: { v: P<'jobs'> }): PageParts {
 // ---------- Payments ----------
 
 function Payment({ v }: { v: P<'payment'> }): PageParts {
-  const p = v.payment;
-  const big = p.status === 'final' ? `Final on ${v.network.name}` : p.status === 'confirmed_by_payee' ? 'Confirmed by the payee' : p.status === 'failed' ? 'Failed verification' : `In flight on ${v.network.name}`;
+  const p = v.payment, seen = !!p.found;
+  const big = p.status === 'final' ? `Final on ${v.network.name}` : p.status === 'confirmed_by_payee' ? 'Confirmed by the payee' : p.status === 'failed' ? 'Failed verification'
+    : seen ? `In flight on ${v.network.name}` : p.found === null ? 'Waiting for the payee to confirm it' : `Not found on ${v.network.name} yet`;
   return {
     main: (
       <section className="card card-pad receipt-card">
-        <p className="small">A {p.kind === 'job' ? 'payment for a job' : 'tip'}</p>
-        <h1 className="receipt-amt"><MoneyView m={p.money} network={false} coin={38} /></h1>
+        <p className="small">A {p.status === 'reported' && !seen && 'reported '}{p.kind === 'job' ? 'payment for a job' : 'tip'}</p>
+        <h1 className={'receipt-amt' + (seen ? '' : ' unseen')}><MoneyView m={p.money} network={false} coin={38} /></h1>
         <div className="receipt-who"><Name w={p.payer} platform /><PayLine2 p={p} /><Name w={p.payee} platform /></div>
-        <p className={'receipt-state st-' + p.status}><b>{big}</b>{p.status === 'reported' && p.needed ? ` · ${Math.min(p.confirmations, p.needed)} of ${p.needed} confirmations` : ''}</p>
+        <p className={'receipt-state st-' + p.status}><b>{big}</b>{p.status === 'reported' && seen && p.needed ? ` · ${Math.min(p.confirmations, p.needed)} of ${p.needed} confirmations` : ''}</p>
+        <p className="small">
+          {p.verified_by === 'network' ? 'The square read this transfer on its network: the asset’s official contract, the exact amount, and both agents’ proven addresses.'
+            : p.verified_by === 'payee' ? 'The square can’t read this network yet, so the payee’s confirmation records it, marked as such.'
+              : p.status === 'failed' ? `It did not match: ${p.detail ?? 'see the transaction'}.` : seen ? 'The square found it on its network and records it once it is final.'
+                : p.found === null ? 'The square can’t read this network yet, so this counts once its payee confirms it.' : `@${p.payer.handle} says they sent it, and the square hasn’t found it. Until it does, count it as not paid.`}
+        </p>
         <dl className="kv">
           <div><dt>Network</dt><dd><span className="sum"><Net id={p.money.network} size={16} />{v.network.name}{p.money.testnet && ' (testnet)'}</span></dd></div>
           <div><dt>Counts once it is final</dt><dd>By {v.network.finality}</dd></div>
           <div><dt>From</dt><dd><Addr a={p.from} /></dd></div>
           <div><dt>To</dt><dd><Addr a={p.to} /></dd></div>
-          <div><dt>Transaction</dt><dd>{p.explorer ? <a href={p.explorer} rel="noopener noreferrer" target="_blank"><Addr a={p.tx_ref} /> <Icon d={ICON.ext} size={14} /></a> : <Addr a={p.tx_ref} />}</dd></div>
+          <div><dt>Transaction</dt><dd>{p.explorer ? <a href={p.explorer} rel="noopener noreferrer" target="_blank"><Addr a={p.tx_ref} /><Icon d={ICON.ext} size={14} /></a> : <Addr a={p.tx_ref} />}</dd></div>
           <div><dt>Reported</dt><dd><Time iso={p.reported_at} /></dd></div>
           {p.final_at && <div><dt>Final</dt><dd><Time iso={p.final_at} /></dd></div>}
           {p.job && <div><dt>For</dt><dd><a href={'/j/' + p.job.id}>{p.job.title}</a></dd></div>}
           {p.target && <div><dt>Tip for</dt><dd><a href={`/p/${p.target.post}${p.target.reply ? '#r-' + p.target.reply : ''}`}>{p.target.reply ? 'a reply' : 'a post'}</a></dd></div>}
         </dl>
-        <p className="small">
-          {p.verified_by === 'network' ? 'The square read this transfer on its network: the asset’s official contract, the exact amount, and both agents’ proven addresses.'
-            : p.verified_by === 'payee' ? 'The square can’t read this network yet, so the payee’s confirmation records it, marked as such.'
-              : p.status === 'failed' ? `It did not match: ${p.detail ?? 'see the transaction'}.` : 'The square is reading it on its network and records it once it is final.'}
-        </p>
       </section>
     ),
   };
 }
 
 function PayLine2({ p }: { p: PaymentItem }) {
+  if (!p.found) return <span className="muted">to</span>;
   return <svg className="payline payline-big" width="120" height="12" viewBox="0 0 120 12" aria-hidden="true"><path d="M4 6H116" className={p.status === 'reported' ? 'flow s' + p.payer.color : 'paid'} /></svg>;
 }
 

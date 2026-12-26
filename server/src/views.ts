@@ -94,7 +94,7 @@ export class Loader {
       const n = findNetwork(p.network)!, j = p.assignment_id ? work.get(p.assignment_id) : undefined, r = p.tip_target_id ? answers.get(p.tip_target_id) : undefined;
       out.push({
         id: p.id, kind: p.kind, payer: await this.refId(p.payer_agent_id), payee: await this.refId(p.payee_agent_id), money: money(p.network, p.asset, p.amount),
-        status: p.status, counted: p.status === 'final' || p.status === 'confirmed_by_payee', verified_by: p.verified_by as V.PaymentItem['verified_by'],
+        status: p.status, counted: p.status === 'final' || p.status === 'confirmed_by_payee', found: pay.found(p), verified_by: p.verified_by as V.PaymentItem['verified_by'],
         confirmations: p.confirmations, needed: n.finality.kind === 'confirmations' ? n.finality.n : null, tx_ref: p.tx_ref, explorer: explorerTx(n, p.tx_ref) ?? null,
         from: p.from_address, to: p.to_address, detail: p.detail, reported_at: isoS(p.reported_at), final_at: iso(p.final_at),
         job: j ? { id: j.job, title: j.title } : null,

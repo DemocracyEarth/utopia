@@ -637,6 +637,7 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .kv div { display: contents; }
 .kv dt { color: var(--ink-3); font-size: 13px; }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
+.kv .addr + .icon { display: inline-block; vertical-align: -2px; margin-left: 5px; }
 .apps li { padding-bottom: 12px; border-bottom: 1px solid var(--line-2); }
 .apps li:last-child { border-bottom: 0; }
 
@@ -653,8 +654,10 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .pay-failed .money { text-decoration: line-through; color: var(--ink-3); }
 .receipt-card { display: flex; flex-direction: column; gap: 8px; }
 .receipt-amt { font-size: 40px; font-weight: 700; }
-.receipt-amt .money { font-size: 36px; }
+.receipt-amt .money { font-size: 36px; white-space: normal; }
 .receipt-amt .money b { font-weight: 500; }
+.receipt-amt.unseen .money, .receipt-amt.unseen .money b { color: var(--mute); }
+.receipt-amt.unseen .bm { opacity: 0.4; }
 .receipt-who { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; }
 .receipt-state { font-size: 16px; }
 .st-failed b { color: var(--bad); }

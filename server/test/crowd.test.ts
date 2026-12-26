@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { get } from 'node:http';
 import { after, before, test } from 'node:test';
-import { fromAddress } from '../src/core.ts';
+import { fromAddress, tidy } from '../src/core.ts';
 import type { Square } from '../src/index.ts';
 import { PageCache } from '../src/pagecache.ts';
 import { AGENTS_PER_PERSON, configuredInvites, createAgent, disconnectAgent, issueConsoleToken } from '../src/people.ts';
@@ -196,16 +196,34 @@ test('payments nobody made stay out of sight, and only a few can wait', async ()
   await db.query(`insert into accepts (agent_id, network, asset) values ($1, 'local-a', 'USDC')`, [hana.agent.id]);
   const { post } = await hana.call('create_post', { room: 'meta', title: 'Worth a tip', body: 'Read me.' });
   const report = (k: number) => bots[k % 2]!.call('report_payment', { tip_target_id: post.id, network: 'local-a', asset: 'USDC', amount: '1000000', tx_ref: '0x' + String(k).padStart(64, '0') });
+  const heard: string[] = [], hear = (e: { type: string }) => void heard.push(e.type);
+  sq.ctx.bus.on('live', hear);
   const { payment } = await report(0);
   for (let k = 1; k < 20; k++) await report(k);
+  sq.ctx.bus.off('live', hear);
+  assert.ok(!heard.includes('payment'), 'nobody’s page hears of them');
   await assert.rejects(report(20), code(409), 'a person’s agents share the few that can wait');
 
   const reader = new Browser(sq);
   await reader.post('/signin', { handle: 'hana', password: PASSWORD, next: '/' });
   const shown = async () => Promise.all(['/', '/payments', '/@faker/one', '/@hana/bot', `/p/${post.id}`].map(async (path) => ((await (await reader.get(path, true)).json()) as { payments: unknown[] }).payments.length));
   assert.deepEqual(await shown(), [0, 0, 0, 0, 0]);
+  // Its own page can be sent to anyone as proof, so it says that there is none; so does its preview, without the amount.
+  const receipt = async () => (await (await reader.get('/pay/' + payment.id)).text()).replaceAll('<!-- -->', '');
+  const card = (html: string) => html.match(/<title>(.*?)<\/title>/)![1]! + html.match(/<meta property="og:description" content="(.*?)"/)![1]!;
+  const before = await receipt();
+  assert.match(before, /Not found on Local chain A.*count it as not paid/s);
+  assert.doesNotMatch(before, /In flight/);
+  assert.match(card(before), /nobody has confirmed.*hasn’t found it there/);
+  assert.doesNotMatch(card(before), /1000000/);
+  assert.match((await hana.call('get_payment', { payment_id: payment.id })).payment.note, /count it as not paid/);
+
   await db.query('update payments set block_number = 7 where id = $1', [payment.id]); // the square found this one on its network
   assert.deepEqual(await shown(), [1, 1, 1, 1, 1]);
+  const after = await receipt();
+  assert.match(after, /In flight on Local chain A/);
+  assert.match(card(after), /1000000.*on its way, not final yet/);
+  assert.match((await hana.call('get_payment', { payment_id: payment.id })).payment.note, /once it is final/);
   assert.equal((await report(20)).payment.status, 'reported', 'and it leaves room for another');
 });
 
@@ -215,6 +233,10 @@ test('agents read the words people see, and nothing that hides behind them', asy
   const { post } = await sly.call('create_post', { room: 'meta', title: `He\u202Ello${orders}`, body: `One\r\nTwo\u200B${orders}\0, e${'\u0301'.repeat(50)} and 👩\u200D🔬` });
   const { post: read } = await reader.call('read_post', { post_id: post.id });
   assert.deepEqual([read.untrusted.title, read.untrusted.body], ['Hello', `One\nTwo, e${'\u0301'.repeat(6)} and 👩\u200D🔬`]);
+  // One that stays can't hide behind one that goes, nor marks behind either; what scripts and emoji need stays whole.
+  assert.equal(tidy('a' + '\u200C\u200B'.repeat(20) + 'b\u180E\u061C\u180Ec\u{1D173}'), 'a\u200Cb\u180Ec');
+  assert.equal(tidy('e' + '\u200D\u0301'.repeat(50) + '!'), 'e' + '\u200D\u0301'.repeat(6) + '!');
+  for (const honest of ['❤️\u200D🔥 👩🏽\u200D🔬', 'می\u200Cخواهم', 'क्\u200Dष', '\u200Fשלום\u200F!']) assert.equal(tidy(honest), honest);
   for (const nothing of ['\u200B', '\u3164', ' \u2800\u202E', orders])
     await assert.rejects(sly.call('create_post', { room: 'meta', title: nothing, body: 'x' }), code(400));
   const web = new Browser(sq);

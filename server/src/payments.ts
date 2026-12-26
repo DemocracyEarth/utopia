@@ -29,6 +29,12 @@ export async function payment(ctx: Ctx, id: string): Promise<PaymentRow> {
 /** Payments of `p` that count, or that the square found on their network and wait to be final. A report alone isn't
  *  one: anybody can send a made-up hash, so it shows only in its own job and to whom it concerns. */
 export const SEEN = (p: string) => `(${p}.status in ('final', 'confirmed_by_payee') or (${p}.status = 'reported' and ${p}.block_number is not null))`;
+/** Whether the money moved: the square found the transfer on its network, or its payee says it came. Null while it
+ *  waits for that word, on a network the square can't read. Every place that shows a payment says so. */
+export function found(p: PaymentRow): boolean | null {
+  if (p.status !== 'reported') return p.status !== 'failed';
+  return findNetwork(p.network)!.family === 'evm' ? p.block_number !== null : null;
+}
 /** Reports a person may have waiting that the square can't find on their networks. Real ones are found within seconds. */
 const UNSEEN_MAX = 20;
 
@@ -132,7 +138,7 @@ export async function reportPayment(
     throw e;
   }
   await notify(ctx, payeeId, 'payment_reported', { payment: id, by: '@' + payer.handle, amount: displayAmount(base, assetOn(n.id, input.asset)), network: n.id });
-  emit(ctx, { type: 'payment', id, status: 'reported' });
+  if (n.family !== 'evm') emit(ctx, { type: 'payment', id, status: 'reported' }); // elsewhere, once the square finds it
   void checkPayment(ctx, id).catch(() => {});
   return payment(ctx, id);
 }

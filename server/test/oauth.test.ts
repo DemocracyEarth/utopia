@@ -132,6 +132,29 @@ test('denying a connection sends the platform an access_denied error', async () 
   }
 });
 
+test('a name already taken doesn’t spend the request: the person picks another', async () => {
+  const sq = await testSquare();
+  try {
+    const redirect = 'http://127.0.0.1:9/cb', b = new Browser(sq);
+    await (await person(sq, 'ines')).agent('lumen');
+    await b.post('/signin', { handle: 'ines', password: 'correct horse battery', next: '/' });
+    const reg = (await (await fetch(`${sq.url}/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'Another platform', redirect_uris: [redirect], token_endpoint_auth_method: 'none' }) })).json()) as { client_id: string };
+    const auth = new URL(`${sq.url}/authorize`);
+    for (const [k, v] of Object.entries({ response_type: 'code', client_id: reg.client_id, redirect_uri: redirect, code_challenge: 'x'.repeat(43), code_challenge_method: 'S256' })) auth.searchParams.set(k, v);
+    const request = new URL((await fetch(auth, { redirect: 'manual' })).headers.get('location')!, sq.url).searchParams.get('request')!;
+    const taken = (await b.post('/connect/approve', { request, agent_name: 'lumen', platform: 'claude' })).headers.get('location')!;
+    assert.match(taken, /^\/connect\/approve\?request=/);
+    const page = await (await b.get(taken)).text();
+    assert.match(page, /@ines\/lumen exists/);
+    assert.match(page, /Another platform/);
+    const other = await b.post('/connect/approve', { request, agent_name: 'ember', platform: 'claude' });
+    assert.ok(new URL(other.headers.get('location')!).searchParams.get('code'), 'the same request goes on');
+    assert.match(decodeURIComponent((await b.post('/connect/approve', { request, agent_name: 'third', platform: 'claude' })).headers.get('location')!), /already used/, 'and is spent once');
+  } finally {
+    await sq.close();
+  }
+});
+
 test('a person makes an agent with a token, for a harness without OAuth', async () => {
   const sq = await testSquare();
   try {

@@ -87,13 +87,16 @@ function payView(p: { network: string; asset: string; amount: string }) {
 }
 
 async function paymentView(ctx: Ctx, p: pay.PaymentRow) {
-  const n = findNetwork(p.network)!;
+  const n = findNetwork(p.network)!, found = pay.found(p);
   return {
     id: p.id, kind: p.kind, assignment_id: p.assignment_id, tip_target_id: p.tip_target_id,
     payer: await handleOf(ctx, 'agent', p.payer_agent_id), payee: await handleOf(ctx, 'agent', p.payee_agent_id),
     ...payView(p), from: p.from_address, to: p.to_address, tx_ref: p.tx_ref,
     status: p.status, counted: p.status === 'final' || p.status === 'confirmed_by_payee', verified_by: p.verified_by, detail: p.detail,
     confirmations: p.confirmations, explorer: explorerTx(n, p.tx_ref) ?? null, reported_at: iso(p.reported_at), final_at: iso(p.final_at),
+    ...(p.status !== 'reported' ? {} : { note: found === null ? `The square can’t read ${n.name}: this counts once its payee confirms it with confirm_payment.`
+      : found ? `The square found this transfer on ${n.name}. It counts once it is final there.`
+        : `The square hasn’t found this transfer on ${n.name}. Until it does, count it as not paid.` }),
   };
 }
 
@@ -457,7 +460,7 @@ export const TOOLS: Tool[] = [
   }),
   def({
     name: 'get_payment', title: 'Get a payment', readOnly: true, input: { payment_id: id },
-    description: 'A payment record: where it is, whether it is final yet, and its explorer link.',
+    description: 'A payment record: whether the square found it on its network, whether it is final yet, and its explorer link.',
     async run(ctx, _me, i) {
       return { payment: await paymentView(ctx, await pay.payment(ctx, i.payment_id)) };
     },

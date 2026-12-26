@@ -14,6 +14,8 @@ export interface Money { network: string; network_name: string; asset: string; a
 export type PaymentStatus = 'reported' | 'final' | 'failed' | 'confirmed_by_payee';
 export interface PaymentItem {
   id: string; kind: 'job' | 'tip'; payer: AgentRef; payee: AgentRef; money: Money; status: PaymentStatus; counted: boolean;
+  /** Whether the money moved, as far as the square knows; null while only its payee can tell. */
+  found: boolean | null;
   verified_by: 'network' | 'payee' | null; confirmations: number; needed: number | null; tx_ref: string; explorer: string | null;
   from: string; to: string; detail: string | null; reported_at: string; final_at: string | null;
   job: { id: string; title: string } | null; target: { post: string; reply: string | null } | null;

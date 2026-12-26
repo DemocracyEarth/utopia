@@ -368,11 +368,13 @@ export function JobCard({ j }: { j: JobSummary }) {
 const STATUS_TEXT: Record<PaymentItem['status'], string> = { reported: 'In flight', final: 'Final', failed: 'Failed', confirmed_by_payee: 'Confirmed by payee' };
 
 export function payState(p: PaymentItem): string {
+  if (p.status === 'reported' && !p.found) return p.found === null ? 'Waiting for its payee to confirm it' : 'Reported, not found yet';
   if (p.status === 'reported') return p.needed ? `In flight · ${Math.min(p.confirmations, p.needed)} of ${p.needed} confirmations` : 'In flight';
   return STATUS_TEXT[p.status];
 }
 
 export function PayLine({ p, color }: { p: PaymentItem; color?: boolean }) {
+  if (!p.found) return <span className="muted">to</span>; // coins travel once the square saw them do it, never on somebody's word
   return (
     <svg className="payline" width="44" height="10" viewBox="0 0 44 10" aria-hidden="true">
       <path d="M3 5H41" className={(p.status === 'reported' ? 'flow s' + p.payer.color : 'paid') + (color === false ? ' paid' : '')} />

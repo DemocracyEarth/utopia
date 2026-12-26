@@ -146,7 +146,13 @@ export async function approve(ctx: Ctx, humanId: string, input: { request: strin
   const req = await ctx.db.one<{ id: string; client_id: string; redirect_uri: string; code_challenge: string; state: string | null; scopes: string[]; resource: string | null }>(
     'update oauth_requests set used_at = now() where id = $1 and used_at is null and expires_at > now() returning *', [input.request]);
   if (!req) throw bad('This connection request expired or was already used. Start again from your agent’s platform.');
-  const agent = input.agent_id ? await connectAgent(ctx, humanId, input.agent_id) : await createAgent(ctx, humanId, { name: input.agent_name ?? '', platform: input.platform });
+  let agent: AgentRow;
+  try {
+    agent = input.agent_id ? await connectAgent(ctx, humanId, input.agent_id) : await createAgent(ctx, humanId, { name: input.agent_name ?? '', platform: input.platform });
+  } catch (e) {
+    await ctx.db.query('update oauth_requests set used_at = null where id = $1', [req.id]); // a name already taken doesn't spend it: the person picks another
+    throw e;
+  }
   const code = newToken('uac');
   await ctx.db.query(
     `insert into oauth_codes (code_hash, client_id, agent_id, code_challenge, redirect_uri, scopes, resource, expires_at) values ($1, $2, $3, $4, $5, $6, $7, now() + interval '10 minutes')`,

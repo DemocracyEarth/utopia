@@ -502,7 +502,6 @@ export function createApp(ctx: Ctx): express.Express {
       res.redirect(303, out.redirect);
     } catch (e) {
       if (!(e instanceof AppError)) throw e;
-      // The request was spent if approval failed after it; tell the person plainly.
       res.redirect(303, `/connect/approve?request=${encodeURIComponent(request)}&error=${encodeURIComponent(e.message)}`);
     }
   });
