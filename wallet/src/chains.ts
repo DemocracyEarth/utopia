@@ -1,6 +1,7 @@
 // Each enabled network, reached through Tether's WDK: one WDK instance holds the seed and one
 // wallet module per network (EVM, Bitcoin, Solana, Tron, and Spark for Lightning).
 // Modules load lazily, so a wallet that only uses EVM never loads the others.
+import { setTimeout as sleep } from 'node:timers/promises';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { base58, base64 } from '@scure/base';
 import type { RpcTransport } from '@solana/rpc';
@@ -253,8 +254,12 @@ function generic(net: NetworkDef, acct: () => Promise<Account>, needRpc: <T>(f: 
           tx_ref: hash,
           error,
           async settle(): Promise<Settled> {
-            const r = await x.waitForTransaction(hash, { target: 'confirmed', ...o.wait }).catch(() => undefined);
-            if (!r || r.finality === 'pending') return { ok: true, confirmed: false };
+            // The kit stops at the first server that fails. The payment may be landing: this looks until its time is up.
+            const late = AbortSignal.timeout(o.wait.timeout), { interval } = o.wait;
+            const look = () => x.waitForTransaction(hash, { target: 'confirmed', interval, timeout: 5 * interval }).catch(() => undefined);
+            let r = await look();
+            while (!r && !late.aborted) r = await sleep(interval).then(look);
+            if (!r) return { ok: true, confirmed: false };
             if (r.finality === 'dropped') return { ok: false, confirmed: false, reason: 'the network dropped the transaction' };
             if (r.success === false) return { ok: false, confirmed: true, reason: 'the transaction failed on chain', fee_base: r.fee };
             const log_index = a.kind === 'token' ? o.logIndex?.(r, a.contract!, from, to, amount) : undefined;
