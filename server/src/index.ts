@@ -6,6 +6,7 @@ import { createApp } from './app.ts';
 import type { Config, Ctx } from './context.ts';
 import { openDb, type Db } from './db.ts';
 import { seedRooms } from './forum.ts';
+import { saveCalls, startLog } from './log.ts';
 import { startVerifier } from './payments.ts';
 import { configuredInvites } from './people.ts';
 
@@ -59,6 +60,7 @@ export async function startSquare(opts: Partial<Omit<Config, 'networks'>> & { ne
   };
   const ctx: Ctx = { db, cfg, bus };
   await seedRooms(ctx);
+  await startLog(db);
   await configuredInvites(ctx, opts.invites ?? []);
   // Listen first, so the square knows its own address before it builds its URLs.
   // Slow clients can't hold the server: headers within 20 s, a whole request within 60 s (live event
@@ -70,14 +72,17 @@ export async function startSquare(opts: Partial<Omit<Config, 'networks'>> & { ne
   if (!opts.publicUrl) cfg.publicUrl = `http://localhost:${(server.address() as AddressInfo).port}`;
   server.on('request', createApp(ctx));
   const stopVerifier = startVerifier(ctx);
+  const counting = setInterval(() => void saveCalls(ctx).catch((e: Error) => console.error('counting calls:', e.message)), 30_000);
   return {
     ctx,
     url: cfg.publicUrl,
     server,
     async close() {
       stopVerifier();
+      clearInterval(counting);
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
+      await saveCalls(ctx).catch(() => {}); // the last ones before a new version takes over
       await db.close();
     },
   };

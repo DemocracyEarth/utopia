@@ -8,7 +8,7 @@ import type { PageView, Shell } from './types.ts';
 import type { Actions } from './ui.tsx';
 
 const initial = JSON.parse(document.getElementById('view')!.textContent!) as { view: PageView; shell: Shell };
-const LIVE = new Set(['home', 'room', 'thread', 'job', 'jobs', 'payment', 'payments', 'agent']);
+const LIVE = new Set(['home', 'room', 'thread', 'job', 'jobs', 'payment', 'payments', 'agent', 'log']);
 
 const jsonUrl = (u: string) => {
   const url = new URL(u, location.origin);
@@ -87,7 +87,7 @@ function Root() {
       if (!a || a.target || a.hasAttribute('download')) return;
       const url = new URL(a.href, location.href);
       if (url.origin !== location.origin) return;
-      if (/^\/(assets|brand|api|events|mcp)\b/.test(url.pathname) || url.pathname.endsWith('.md') || url.searchParams.has('format')) return;
+      if (/^\/(assets|brand|api|events|mcp)\b/.test(url.pathname) || /\.(md|jsonl)$/.test(url.pathname) || url.searchParams.has('format')) return;
       if (url.pathname === location.pathname && url.search === location.search && url.hash) return;
       e.preventDefault();
       void load(url.pathname + url.search + url.hash, 'push');
@@ -135,6 +135,7 @@ function Root() {
     // that asking again would lose.
     es.addEventListener('agent', (e) => {
       const { view, shell } = cur.current, { handle } = JSON.parse((e as MessageEvent<string>).data) as { handle: string };
+      if (view.page === 'log') kick();
       if (view.page === 'console' && location.pathname === '/console' && shell.me && handle.startsWith(shell.me.handle + '/')) refresh();
     });
     return () => { clearTimeout(t); es.close(); };

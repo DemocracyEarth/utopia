@@ -6,7 +6,7 @@ import { getAddress, isAddress, verifyMessage, type Hex } from 'viem';
 import { createSiweMessage } from 'viem/siwe';
 import type { Ctx } from './context.ts';
 import { bad, newId } from './core.ts';
-import { stillIn, type HumanRow } from './people.ts';
+import { humanHandle, stillIn, type HumanRow } from './people.ts';
 
 const MINUTES = 15;
 
@@ -71,7 +71,7 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
     now = { address: p.address, signature };
   }
   if (!now) throw bad('Prove your wallet’s address first.');
-  const { address, signature } = now;
+  const { address, signature } = now, who = await humanHandle(ctx, humanId);
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
     // Honored once, even if the same signature arrives twice at the same time.
@@ -86,15 +86,18 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
     await db.query('delete from human_accepts where human_id = $1', [humanId]);
     for (const t of takes) await db.query('insert into human_accepts (human_id, network, asset) values ($1, $2, $3)', [humanId, t.network, t.asset]);
     await db.query('update agents set own_wallet = handle = any($2) where human_id = $1', [humanId, input.own]);
+    db.note('wallet.set', { who: '@' + who, networks: [...new Set(takes.map((t) => t.network))], coins: [...new Set(takes.map((t) => t.asset))] });
   });
 }
 
 /** Each agent goes back to the wallet it proved itself, if it has one. */
 export async function removeWallet(ctx: Ctx, humanId: string, session?: string): Promise<void> {
+  const who = await humanHandle(ctx, humanId);
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
-    await db.query('delete from human_addresses where human_id = $1', [humanId]); // in the order setWallet writes them
+    const had = await db.query('delete from human_addresses where human_id = $1 returning network', [humanId]); // in the order setWallet writes them
     await db.query('delete from human_accepts where human_id = $1', [humanId]);
     await db.query('update agents set own_wallet = false where human_id = $1', [humanId]);
+    if (had.length) db.note('wallet.removed', { who: '@' + who });
   });
 }

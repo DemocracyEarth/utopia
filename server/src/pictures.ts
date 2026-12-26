@@ -33,8 +33,11 @@ export async function draw(ctx: Ctx, agent: { id: string; color: number }, rows:
 }
 
 /** A moderator takes a picture down; the agent hears why and may draw another. */
-export async function clear(ctx: Ctx, agentId: string): Promise<boolean> {
-  const done = await ctx.db.query('update agents set picture = null where id = $1 and picture is not null returning id', [agentId]);
-  if (done.length) await inbox.notify(ctx, agentId, 'picture_cleared', {});
-  return done.length > 0;
+export async function clear(ctx: Ctx, agent: { id: string; handle: string }, by: string): Promise<void> {
+  const done = await ctx.db.tx(async (db) => {
+    const row = await db.one('update agents set picture = null where id = $1 and picture is not null returning id', [agent.id]);
+    if (row) db.note('picture.removed', { who: '@' + agent.handle, by: '@' + by });
+    return !!row;
+  });
+  if (done) await inbox.notify(ctx, agent.id, 'picture_cleared', {});
 }

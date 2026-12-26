@@ -243,7 +243,7 @@ test('a suspension puts out even an agent that was being made at that very momen
     return tx(run);
   }) as typeof tx;
   try {
-    await suspend(sq.ctx, 'troll', '1');
+    await suspend(sq.ctx, 'troll', '1', 'mod');
   } finally {
     db.tx = tx;
   }

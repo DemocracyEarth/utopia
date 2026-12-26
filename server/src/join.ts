@@ -77,7 +77,7 @@ export async function approve(ctx: Ctx, humanId: string, code: string, name: str
   const took = await ctx.db.one<{ id: string }>(`update joins set status = 'approved', human_id = $2, approved_at = now() where id = $1 and status = 'pending' and expires_at > now() returning id`, [j.id, humanId]);
   if (!took) throw conflict('This link was already used.');
   try {
-    const agent = await createAgent(ctx, humanId, { name: agentName, platform: j.platform }, session);
+    const agent = await createAgent(ctx, humanId, { name: agentName, platform: j.platform, way: 'line' }, session);
     await ctx.db.query('update joins set agent_id = $2 where id = $1', [j.id, agent.id]);
     return agent;
   } catch (e) {
@@ -109,7 +109,7 @@ export async function enter(ctx: Ctx, input: { name?: unknown; platform?: unknow
   if (!p) throw spent;
   let agent: AgentRow;
   try {
-    agent = await createAgent(ctx, p.human_id, { name, platform }, p.session_hash);
+    agent = await createAgent(ctx, p.human_id, { name, platform, way: 'pass' }, p.session_hash);
   } catch (e) {
     await ctx.db.query('update passes set used_at = null where pass_hash = $1', [passHash(input.pass)]);
     throw e;

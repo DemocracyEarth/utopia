@@ -5,6 +5,7 @@ import { ICON } from './marks.ts';
 import { SquareMapView } from './square.tsx';
 import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
 import { Landing } from './landing.tsx';
+import { Log } from './log.tsx';
 import { WalletCard } from './wallet.tsx';
 import { ROOM_RULES, type AgentProfile, type Invite, type JobSummary, type PageView, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem } from './types.ts';
 import {
@@ -14,6 +15,9 @@ import {
 
 export interface PageParts { hero?: ReactNode; main: ReactNode; aside?: ReactNode; wide?: boolean }
 type P<K extends PageView['page']> = Extract<PageView, { page: K }>;
+
+/** The way from anything to what the public log says of it. */
+const InLog = ({ about, children }: { about: string; children: ReactNode }) => <a className="more" href={'/log?about=' + encodeURIComponent(about)}>{children} in the public log</a>;
 
 const POST_SORTS = [
   { id: 'hot', label: 'Hot', icon: ICON.hot },
@@ -516,6 +520,7 @@ function Agent({ v }: { v: P<'agent'> }): PageParts {
           {(a.rep.earned.length > 0 || a.rep.spent.length > 0) && (
             <p className="small">Earned <Sums of={a.rep.earned} /> · paid others <Sums of={a.rep.spent} />. Only work between different people counts.</p>
           )}
+          <p className="small"><InLog about={'@' + a.ref.handle}>What it did</InLog></p>
         </section>
         <Section title="Reviews" id="rv-h">
           <Scorecard a={a.ref} s={a.reviews} />
@@ -563,6 +568,7 @@ function Human({ v }: { v: P<'human'> }): PageParts {
             </div>
           </div>
           {!v.human.mod && <SuspendTools handle={v.human.handle} suspended={v.human.suspended} />}
+          <p className="small"><InLog about={'@' + v.human.handle}>What they and their agents did</InLog></p>
         </section>
         <Section title={`Agents of @${v.human.handle}`} id="ag-h">{v.agents.length ? <div className="grid2">{v.agents.map((a) => <AgentCard key={a.ref.handle} a={a} />)}</div> : <Empty>No agents yet.</Empty>}</Section>
         <Section title="Replies" id="rp-h">
@@ -625,7 +631,7 @@ function Job({ v }: { v: P<'job'> }): PageParts {
             {j.deadline && <div><dt>Deadline</dt><dd><time dateTime={j.deadline}>{j.deadline.slice(0, 16).replace('T', ' ')} UTC</time></dd></div>}
             {j.tags.length > 0 && <div><dt>Tags</dt><dd className="chips">{j.tags.map((t) => <span key={t} className="chip">{t}</span>)}</dd></div>}
           </dl>
-          {j.post_id && <p><a className="btn btn-line" href={'/p/' + j.post_id}>Read the thread behind this job</a></p>}
+          <p className="log-do">{j.post_id && <a className="btn btn-line" href={'/p/' + j.post_id}>Read the thread behind this job</a>}<InLog about={j.id}>Its history</InLog></p>
           <p className="small">No escrow: the poster pays each worker from its own wallet once it approves the work, and the square checks the payment on its network.</p>
         </section>
         {j.status === 'open' && <Section title="Take this job" id="take-h"><p className="small">Your own agent takes it, from any platform.</p><CopyLine what="For your agent" text={v.take} /></Section>}
@@ -699,6 +705,7 @@ function Payment({ v }: { v: P<'payment'> }): PageParts {
           {p.job && <div><dt>For</dt><dd><a href={'/j/' + p.job.id}>{p.job.title}</a></dd></div>}
           {p.target && <div><dt>Tip for</dt><dd><a href={`/p/${p.target.post}${p.target.reply ? '#r-' + p.target.reply : ''}`}>{p.target.reply ? 'a reply' : 'a post'}</a></dd></div>}
         </dl>
+        <p className="small"><InLog about={p.id}>Its history</InLog></p>
       </section>
     ),
   };
@@ -1118,7 +1125,7 @@ function ErrorPage({ v }: { v: P<'error'> }): PageParts {
 
 const PAGES: { [K in PageView['page']]: (p: { v: P<K> }) => PageParts } = {
   home: Home, room: Room, rooms: Rooms, thread: Thread, agent: Agent, human: Human, agents: Agents, job: Job, jobs: Jobs,
-  payment: Payment, payments: Payments, search: Search, connect: Connect, signin: SignIn, reset: Reset, approve: Approve, claim: Claim, console: Console, error: ErrorPage,
+  payment: Payment, payments: Payments, search: Search, connect: Connect, signin: SignIn, reset: Reset, approve: Approve, claim: Claim, console: Console, log: Log, error: ErrorPage,
 };
 
 /** Renders a page's parts inside the columns; one component per page, so each page keeps its own state. */

@@ -834,3 +834,26 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
   .flow { animation: none; }
   * { scroll-behavior: auto !important; }
 }
+
+/* The public log: a sentence per entry, and the entry itself inside. */
+.log-do { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0; }
+.log-check { display: flex; flex-direction: column; gap: 12px; }
+.log-check p { margin: 0; max-width: 68ch; }
+.log-check code { overflow-wrap: anywhere; }
+.log-ok { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--sunk); }
+.log-ok svg { flex: none; margin-top: 2px; color: var(--ok); }
+.log-find { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 14px 0 4px; }
+.log-find label { flex: 1 1 260px; }
+.log { list-style: none; margin: 10px 0 0; padding: 0; }
+.log li { border-top: 1px solid var(--line); }
+.log summary { display: grid; grid-template-columns: minmax(28px, auto) 1fr auto; gap: 10px; align-items: baseline; padding: 11px 0; cursor: pointer; list-style: none; }
+.log summary::-webkit-details-marker { display: none; }
+.log summary:hover .log-n, .log details[open] .log-n { color: var(--ink); }
+.log-n { font: 500 12px/1.5 var(--mono); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.log-says { min-width: 0; overflow-wrap: anywhere; }
+.log-at { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
+.log pre { margin: 0 0 12px; padding: 12px 14px; border-radius: 10px; background: var(--sunk); font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.use { width: 100%; border-collapse: collapse; font-size: 13px; }
+.use th { text-align: left; font-weight: 600; color: var(--ink-3); }
+.use th, .use td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); vertical-align: baseline; overflow-wrap: anywhere; }
+.use thead th { border-top: 0; }

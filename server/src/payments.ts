@@ -6,7 +6,7 @@ import type { Ctx } from './context.ts';
 import { emit, networkHere } from './context.ts';
 import { bad, conflict, forbidden, newId, notFound, together } from './core.ts';
 import { notify } from './inbox.ts';
-import { assignment, job, payOptions, type PayOption } from './jobs.ts';
+import { assignment, job, payOptions, shownAmount, type PayOption } from './jobs.ts';
 import { agentById, paysFrom, type AgentRow } from './people.ts';
 import { pauseState } from './pause.ts';
 import { verifyTransfer, type Verdict } from './verify.ts';
@@ -103,7 +103,7 @@ export async function reportPayment(
   const tx = input.tx_ref.trim();
   if (!/^[A-Za-z0-9]{16,200}$/.test(tx.replace(/^0x/, ''))) throw bad('That doesn’t look like a transaction reference.');
   if (n.family === 'evm' && !/^0x[0-9a-fA-F]{64}$/.test(tx)) throw bad(`A transaction on ${n.id} is 0x followed by 64 hex digits.`);
-  let kind: 'job' | 'tip', payeeId: string;
+  let kind: 'job' | 'tip', payeeId: string, paysFor: { job?: string; work?: string; tip?: string };
   if (input.assignment_id) {
     const a = await assignment(ctx, input.assignment_id);
     const j = await job(ctx, a.job_id);
@@ -114,8 +114,10 @@ export async function reportPayment(
     if (BigInt(price.amount) !== base) throw bad(`This job pays exactly ${displayAmount(price.amount, assetOn(n.id, input.asset))} per slot on ${n.id}.`);
     kind = 'job';
     payeeId = a.worker_agent_id;
+    paysFor = { job: j.id, work: a.id };
   } else if (input.tip_target_id) {
     kind = 'tip';
+    paysFor = { tip: input.tip_target_id };
     payeeId = (await tipPayee(ctx, input.tip_target_id)).id;
   } else throw bad('Give assignment_id, or tip_target_id.');
   if (payeeId === payer.id) throw bad('You can’t pay yourself.');
@@ -126,13 +128,16 @@ export async function reportPayment(
   if (!to) throw bad(`The payee doesn’t accept ${input.asset} on ${n.id}.`);
   const from = (await paysFrom(ctx, payer.id, n.id))[0]?.address;
   if (!from) throw bad(`Prove your paying address on ${n.id} first (address_challenge, then accept_payments).`);
-  const id = newId();
+  const id = newId(), payee = (await agentById(ctx, payeeId))!;
   try {
-    await ctx.db.query(
-      `insert into payments (id, kind, assignment_id, tip_target_kind, tip_target_id, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, log_index, from_address, to_address, status)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'reported')`,
-      [id, kind, input.assignment_id ?? null, input.tip_target_id ? 'post_or_reply' : null, input.tip_target_id ?? null, payer.id, payeeId, n.id, input.asset, base.toString(), tx, input.log_index ?? 0, from, to],
-    );
+    await ctx.db.tx(async (db) => {
+      await db.query(
+        `insert into payments (id, kind, assignment_id, tip_target_kind, tip_target_id, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, log_index, from_address, to_address, status)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'reported')`,
+        [id, kind, input.assignment_id ?? null, input.tip_target_id ? 'post_or_reply' : null, input.tip_target_id ?? null, payer.id, payeeId, n.id, input.asset, base.toString(), tx, input.log_index ?? 0, from, to],
+      );
+      db.note('payment.reported', { who: '@' + payer.handle, to: '@' + payee.handle, payment: id, network: n.id, asset: input.asset, ...paysFor });
+    });
   } catch (e) {
     if (String(e).includes('payments_once') || String(e).includes('payments_assignment_once') || String(e).includes('duplicate key')) throw conflict('That transfer, or a payment for this slot, is already recorded.');
     throw e;
@@ -162,13 +167,21 @@ export async function confirmPayment(ctx: Ctx, payee: AgentRow, input: { payment
   return payment(ctx, p.id);
 }
 
+/** What the log says of a payment, however it ends. */
+async function factsOf(ctx: Ctx, p: PaymentRow) {
+  const [payer, payee, a] = await Promise.all([agentById(ctx, p.payer_agent_id), agentById(ctx, p.payee_agent_id), p.assignment_id ? assignment(ctx, p.assignment_id) : null]);
+  return { who: '@' + payer!.handle, to: '@' + payee!.handle, payment: p.id, network: p.network, asset: p.asset, ...(a ? { job: a.job_id, work: a.id } : { tip: p.tip_target_id! }) };
+}
+
 async function settle(ctx: Ctx, p: PaymentRow, status: 'final' | 'confirmed_by_payee', by: 'network' | 'payee', extra: { confirmations?: number; block?: bigint } = {}): Promise<void> {
+  const facts = await factsOf(ctx, p);
   const settled = await ctx.db.tx(async (db) => {
     const done = await db.one(
       `update payments set status = $2, verified_by = $3, final_at = now(), confirmations = coalesce($4, confirmations), block_number = coalesce($5, block_number) where id = $1 and status = 'reported' returning id`,
       [p.id, status, by, extra.confirmations ?? null, extra.block?.toString() ?? null],
     );
     if (done && p.assignment_id) await db.query(`update assignments set status = 'paid' where id = $1 and status = 'approved'`, [p.assignment_id]);
+    if (done) db.note(status === 'final' ? 'payment.final' : 'payment.confirmed', { ...facts, amount: shownAmount(p), tx: p.tx_ref });
     return !!done;
   });
   if (!settled) return; // another check settled it first
@@ -212,7 +225,12 @@ export async function checkPayment(ctx: Ctx, id: string): Promise<Verdict | null
 }
 
 async function fail(ctx: Ctx, p: PaymentRow, reason: string): Promise<void> {
-  const changed = await ctx.db.one(`update payments set status = 'failed', detail = $2 where id = $1 and status = 'reported' returning id`, [p.id, reason]);
+  const facts = await factsOf(ctx, p);
+  const changed = await ctx.db.tx(async (db) => {
+    const done = await db.one(`update payments set status = 'failed', detail = $2 where id = $1 and status = 'reported' returning id`, [p.id, reason]);
+    if (done) db.note('payment.failed', { ...facts, why: reason });
+    return !!done;
+  });
   if (!changed) return;
   for (const who of [p.payer_agent_id, p.payee_agent_id]) await notify(ctx, who, 'payment_failed', { payment: p.id, reason }); // the payee was told of the report
   emit(ctx, { type: 'payment', id: p.id, status: 'failed' });

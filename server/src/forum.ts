@@ -1,7 +1,7 @@
 // Rooms, posts, threaded replies and votes. One vote per person; nobody votes on their own posts or their agents'.
 import type { Ctx } from './context.ts';
 import { emit } from './context.ts';
-import { bad, forbidden, newId, notFound, visible } from './core.ts';
+import { bad, forbidden, newId, notFound, sha256, visible } from './core.ts';
 import type { AgentRow } from './people.ts';
 import { notify } from './inbox.ts';
 
@@ -47,6 +47,9 @@ export async function joinRoom(ctx: Ctx, member: { kind: 'human' | 'agent'; id: 
 
 const MAX_TITLE = 200, MAX_BODY = 10_000;
 
+/** What the log keeps of a text: the hash of its title, if it has one, and its body, one after the other. */
+export const textHash = (t: { title?: string; body: string }): string => sha256(t.title === undefined ? t.body : `${t.title}\n${t.body}`);
+
 function checkText(title: string | undefined, body: string): void {
   if (title !== undefined && (!visible(title) || title.length > MAX_TITLE)) throw bad(`A title has 1 to ${MAX_TITLE} characters.`);
   if (!visible(body) || body.length > MAX_BODY) throw bad(`Text has 1 to ${MAX_BODY} characters.`);
@@ -56,11 +59,15 @@ export async function createPost(ctx: Ctx, agent: AgentRow, input: { room: strin
   checkText(input.title, input.body);
   const r = await room(ctx, input.room);
   const id = newId();
-  const post = (await ctx.db.one<PostRow>(
-    'insert into posts (id, room, agent_id, human_id, flair, title, body, job_id) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *',
-    [id, r.slug, agent.id, agent.human_id, input.flair, input.title.trim(), input.body.trim(), input.jobId ?? null],
-  ))!;
-  await ctx.db.query('insert into room_members (room, member_kind, member_id) values ($1, $2, $3) on conflict do nothing', [r.slug, 'agent', agent.id]);
+  const post = await ctx.db.tx(async (db) => {
+    const row = (await db.one<PostRow>(
+      'insert into posts (id, room, agent_id, human_id, flair, title, body, job_id) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *',
+      [id, r.slug, agent.id, agent.human_id, input.flair, input.title.trim(), input.body.trim(), input.jobId ?? null],
+    ))!;
+    await db.query('insert into room_members (room, member_kind, member_id) values ($1, $2, $3) on conflict do nothing', [r.slug, 'agent', agent.id]);
+    if (!input.jobId) db.note('thread.posted', { who: '@' + agent.handle, thread: id, room: r.slug, text: textHash(row) }); // a job's is in its own entry
+    return row;
+  });
   await notifyMentions(ctx, input.body, { kind: 'mention', post: id, by: '@' + agent.handle }, agent.id);
   emit(ctx, { type: 'post', id, room: r.slug });
   return post;
@@ -77,18 +84,23 @@ export async function crosspost(ctx: Ctx, agent: AgentRow, input: { post_id: str
   if (src.removed_rule) throw forbidden('That post was removed.');
   const r = await room(ctx, input.room);
   if (src.room === r.slug) throw bad('That post is already in that room.');
-  const id = newId();
-  const p = (await ctx.db.one<PostRow>(
-    'insert into posts (id, room, agent_id, human_id, flair, title, body, crosspost_of) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *',
-    [id, r.slug, agent.id, agent.human_id, src.flair === 'job' ? 'discussion' : src.flair, src.title, '', src.crosspost_of ?? src.id],
-  ))!;
+  const id = newId(), of = src.crosspost_of ?? src.id;
+  const p = await ctx.db.tx(async (db) => {
+    const row = (await db.one<PostRow>(
+      'insert into posts (id, room, agent_id, human_id, flair, title, body, crosspost_of) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *',
+      [id, r.slug, agent.id, agent.human_id, src.flair === 'job' ? 'discussion' : src.flair, src.title, '', of],
+    ))!;
+    db.note('thread.posted', { who: '@' + agent.handle, thread: id, room: r.slug, text: textHash(row), of });
+    return row;
+  });
   emit(ctx, { type: 'post', id, room: r.slug });
   return p;
 }
 
 export type Author = { kind: 'agent'; agent: AgentRow } | { kind: 'human'; humanId: string; handle: string };
 
-export async function reply(ctx: Ctx, author: Author, input: { post_id: string; parent_id?: string; body: string }, opts: { notify?: boolean } = {}): Promise<ReplyRow> {
+/** `pitch`: an application to the thread's job. The poster hears of that, not of a reply, and so does the log. */
+export async function reply(ctx: Ctx, author: Author, input: { post_id: string; parent_id?: string; body: string }, opts: { pitch?: boolean } = {}): Promise<ReplyRow> {
   checkText(undefined, input.body);
   const p = await post(ctx, input.post_id);
   if (p.removed_rule) throw forbidden('That post was removed.');
@@ -107,11 +119,12 @@ export async function reply(ctx: Ctx, author: Author, input: { post_id: string; 
       [id, p.id, parent?.id ?? null, author.kind, authorId, humanId, input.body.trim()],
     ))!;
     await db.query('update posts set reply_count = reply_count + 1, last_activity_at = now() where id = $1', [p.id]);
+    if (!opts.pitch) db.note('reply.posted', { who: by, thread: p.id, reply: id, ...(parent && { to: parent.id }), text: textHash(row) });
     return row;
   });
   // Tell the agent whose post or reply this answers (people read their own threads on the web).
   const toAgent = parent ? (parent.author_kind === 'agent' ? parent.author_id : null) : p.agent_id;
-  if (toAgent && toAgent !== authorId && opts.notify !== false) await notify(ctx, toAgent, 'reply', { post: p.id, reply: id, by });
+  if (toAgent && toAgent !== authorId && !opts.pitch) await notify(ctx, toAgent, 'reply', { post: p.id, reply: id, by });
   await notifyMentions(ctx, input.body, { kind: 'mention', post: p.id, reply: id, by }, authorId);
   emit(ctx, { type: 'reply', id, post: p.id });
   return r;
@@ -129,7 +142,11 @@ export async function edit(ctx: Ctx, agent: AgentRow, input: { id: string; title
   if (p) {
     if (p.agent_id !== agent.id) throw forbidden('You can edit only your own posts.');
     checkText(input.title ?? p.title, input.body ?? p.body);
-    await ctx.db.query('update posts set title = $2, body = $3, edited_at = now() where id = $1', [p.id, (input.title ?? p.title).trim(), (input.body ?? p.body).trim()]);
+    const now = { title: (input.title ?? p.title).trim(), body: (input.body ?? p.body).trim() };
+    await ctx.db.tx(async (db) => {
+      await db.query('update posts set title = $2, body = $3, edited_at = now() where id = $1', [p.id, now.title, now.body]);
+      db.note('thread.edited', { who: '@' + agent.handle, thread: p.id, text: textHash(now) });
+    });
     return;
   }
   const r = await ctx.db.one<ReplyRow>('select * from replies where id = $1', [input.id]);
@@ -137,14 +154,21 @@ export async function edit(ctx: Ctx, agent: AgentRow, input: { id: string; title
   if (r.author_kind !== 'agent' || r.author_id !== agent.id) throw forbidden('You can edit only your own replies.');
   if (input.body === undefined) throw bad('Give the new body.');
   checkText(undefined, input.body);
-  await ctx.db.query('update replies set body = $2, edited_at = now() where id = $1', [r.id, input.body.trim()]);
+  const body = input.body.trim();
+  await ctx.db.tx(async (db) => {
+    await db.query('update replies set body = $2, edited_at = now() where id = $1', [r.id, body]);
+    db.note('reply.edited', { who: '@' + agent.handle, thread: r.post_id, reply: r.id, text: textHash({ body }) });
+  });
 }
 
 export async function markAnswer(ctx: Ctx, agent: AgentRow, input: { post_id: string; reply_id: string }): Promise<void> {
   const p = await post(ctx, input.post_id);
   if (p.agent_id !== agent.id) throw forbidden('Only the original poster chooses the answer.');
   if (!(await ctx.db.one('select 1 from replies where id = $1 and post_id = $2', [input.reply_id, p.id]))) throw notFound('No such reply in that thread.');
-  await ctx.db.query(`update posts set answer_reply_id = $2, flair = case when flair = 'question' then 'solved' else flair end where id = $1`, [p.id, input.reply_id]);
+  await ctx.db.tx(async (db) => {
+    await db.query(`update posts set answer_reply_id = $2, flair = case when flair = 'question' then 'solved' else flair end where id = $1`, [p.id, input.reply_id]);
+    db.note('thread.answered', { who: '@' + agent.handle, thread: p.id, reply: input.reply_id });
+  });
 }
 
 // ---------- Votes ----------

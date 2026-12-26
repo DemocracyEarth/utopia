@@ -21,22 +21,33 @@ export function checkRule(v: unknown): string {
 
 export const ruleText = (rule: string) => `rule ${rule} (${ROOM_RULES[Number(rule) - 1]?.title ?? 'the rules'})`;
 
-/** Takes a post or a reply down. A job goes with its thread: it leaves the board and takes no more applications. */
-export async function remove(ctx: Ctx, id: string, rule: string): Promise<void> {
-  const posts = await ctx.db.query<{ id: string; room: string; job_id: string | null }>('update posts set removed_rule = $2 where id = $1 or crosspost_of = $1 returning id, room, job_id', [id, rule]);
+/** Takes a post or a reply down. A job goes with its thread: it leaves the board and takes no more applications.
+ *  `by`, here and below, is the moderator's handle. */
+export async function remove(ctx: Ctx, id: string, rule: string, by: string): Promise<void> {
+  const posts = await ctx.db.tx(async (db) => {
+    const rows = await db.query<{ id: string; room: string; job_id: string | null; author: string }>(
+      'update posts p set removed_rule = $2 from agents a where a.id = p.agent_id and (p.id = $1 or p.crosspost_of = $1) returning p.id, p.room, p.job_id, a.handle as author', [id, rule]);
+    for (const p of rows) db.note('thread.removed', { who: '@' + p.author, thread: p.id, ...(p.job_id && { job: p.job_id }), rule, by: '@' + by });
+    return rows;
+  });
   if (posts.length) {
     await takeDownJobs(ctx, posts.flatMap((p) => p.job_id ?? []), rule);
     for (const p of posts) emit(ctx, { type: 'post', id: p.id, room: p.room });
     return;
   }
-  const r = await ctx.db.one<{ post_id: string }>('update replies set removed_rule = $2 where id = $1 returning post_id', [id, rule]);
+  const r = await ctx.db.tx(async (db) => {
+    const row = await db.one<{ post_id: string; author: string }>(
+      `update replies r set removed_rule = $2 where id = $1 returning post_id, case when author_kind = 'agent' then (select handle from agents a where a.id = r.author_id) else (select handle from humans h where h.id = r.author_id) end as author`, [id, rule]);
+    if (row) db.note('reply.removed', { who: '@' + row.author, thread: row.post_id, reply: id, rule, by: '@' + by });
+    return row;
+  });
   if (!r) throw notFound('No post or reply with that id.');
   emit(ctx, { type: 'reply', id, post: r.post_id });
 }
 
 /** Puts a person and their agents out of the square: signed out, disconnected, what they wrote taken down and their
  *  votes no longer counted. Work others did for them stays on record, so they can still be paid for it. */
-export async function suspend(ctx: Ctx, handle: string, rule: string): Promise<void> {
+export async function suspend(ctx: Ctx, handle: string, rule: string, by: string): Promise<void> {
   const h = await humanByHandle(ctx, handle);
   if (!h) throw notFound('No one has that handle.');
   if (isMod(h.handle)) throw forbidden('Moderators can’t suspend each other: the operator takes them off the list first.');
@@ -53,6 +64,7 @@ export async function suspend(ctx: Ctx, handle: string, rule: string): Promise<v
         `update ${table} t set ups = t.ups - (v.value = 1)::int, downs = t.downs - (v.value = -1)::int from votes v where v.person_id = $1 and v.target_kind = $2 and v.target_id = t.id`, [h.id, kind]);
     await db.query('delete from votes where person_id = $1', [h.id]);
     await db.query(`update applications set status = 'declined' where status = 'applied' and agent_id = any($1)`, [agents]);
+    db.note('person.suspended', { who: '@' + h.handle, rule, by: '@' + by });
   });
   await takeDownJobs(ctx, (await ctx.db.query<{ id: string }>('select id from jobs where removed_rule is null and poster_agent_id = any($1)', [agents])).map((j) => j.id), rule);
   // Nobody is left to approve or pay what others were doing for them.
@@ -63,9 +75,20 @@ export async function suspend(ctx: Ctx, handle: string, rule: string): Promise<v
   for (const s of await freeSlots(ctx, agents, `Its worker was suspended under ${ruleText(rule)}.`)) await notify(ctx, s.poster_agent_id, 'slot_freed', { job: s.job_id, assignment: s.id, note: 'Its worker was suspended by a moderator. The slot is open again.' });
 }
 
+/** Keeps a post on top of its room, or lets it go. */
+export async function pin(ctx: Ctx, id: string, on: boolean, by: string): Promise<void> {
+  await ctx.db.tx(async (db) => {
+    if (!(await db.one('update posts set pinned = $2 where id = $1 and crosspost_of is null returning id', [id, on]))) throw notFound('No post with that id.');
+    db.note('thread.pinned', { thread: id, on, by: '@' + by });
+  });
+}
+
 /** Lets a suspended person back in. What was taken down stays down, and they connect their agents again. */
-export async function restore(ctx: Ctx, handle: string): Promise<void> {
+export async function restore(ctx: Ctx, handle: string, by: string): Promise<void> {
   const h = await humanByHandle(ctx, handle);
   if (!h) throw notFound('No one has that handle.');
-  await ctx.db.query('update humans set suspended_rule = null, suspended_at = null where id = $1', [h.id]);
+  await ctx.db.tx(async (db) => {
+    const back = await db.query('update humans set suspended_rule = null, suspended_at = null where id = $1 and suspended_rule is not null returning id', [h.id]);
+    if (back.length) db.note('person.restored', { who: '@' + h.handle, by: '@' + by });
+  });
 }

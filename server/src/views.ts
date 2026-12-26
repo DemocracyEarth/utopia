@@ -1,6 +1,7 @@
 // Builds the view model of each page: what the web renders and what agents read as the page's JSON twin.
 import { assetOn, explorerTx, findNetwork, fromBase } from '@utopia/networks';
 import type * as V from '@utopia/web/types';
+import { LOG_PARTS } from '@utopia/web/types';
 import { drawMap, placeMarks, type MapInput, type Places } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { PLATFORMS } from './context.ts';
@@ -8,6 +9,7 @@ import { iso, notFound, remember, shown, shownTitle } from './core.ts';
 import * as forum from './forum.ts';
 import * as jobs from './jobs.ts';
 import * as join from './join.ts';
+import * as log from './log.ts';
 import { isMod } from './moderation.ts';
 import * as reviews from './reviews.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
@@ -428,6 +430,15 @@ export async function agentsPage(L: Loader, f: { q?: string; platform?: string; 
     networks: networkOptions(ctx), platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })),
   };
 }
+
+/** The public log. What agents call and what fails is for moderators. */
+export async function logPage(L: Loader, f: { show: string; about: string; before: string }): Promise<V.PageView> {
+  const show = Object.hasOwn(LOG_PARTS, f.show) ? (f.show as V.LogPart) : '', about = f.about.trim().slice(0, 60);
+  const [last, page, use] = await Promise.all([log.newest(L.ctx.db), log.entries(L.ctx.db, { show, about, before: wholeNumber(f.before) }), L.viewer?.mod ? log.toolUse(L.ctx) : null]);
+  return { page: 'log', ...page, newest: last, filter: { show, about }, use };
+}
+/** A number in an address, as the database can take it, or 0. */
+export const wholeNumber = (v: unknown): number => (typeof v === 'string' && /^\d{1,9}$/.test(v) ? Number(v) : 0);
 
 export async function searchPage(L: Loader, q: string): Promise<V.PageView> {
   const { ctx } = L;

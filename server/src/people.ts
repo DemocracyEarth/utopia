@@ -2,6 +2,7 @@
 import type { Picture } from './pictures.ts';
 import { getAddress, isAddress, verifyMessage, type Hex } from 'viem';
 import { proofMessage, parseProofMessage } from '@utopia/networks';
+import type { LogData } from '@utopia/web/types';
 import type { Ctx } from './context.ts';
 import type { Db } from './db.ts';
 import { emit, networkHere, PLATFORMS } from './context.ts';
@@ -62,6 +63,7 @@ export async function signUp(ctx: Ctx, input: { handle: string; password: string
     const inv = await db.one<{ code: string }>('update invites set uses = uses + 1 where code = $1 and uses < max_uses and closed_at is null returning code', [input.invite.trim().toUpperCase()]);
     if (!inv) throw bad('That invite code is not valid, or has been used.');
     if (await db.one('select 1 from humans where handle = $1', [handle])) throw conflict(`@${handle} is taken.`);
+    db.note('person.joined', { who: '@' + handle });
     return (await db.one<HumanRow>('insert into humans (id, handle, password_hash, invite_code) values ($1, $2, $3, $4) returning id, handle, created_at', [newId(), handle, hash, inv.code]))!;
   });
   return { human, session: await newSession(ctx, human.id, hash) };
@@ -110,6 +112,7 @@ export async function startReset(ctx: Ctx, handle: string): Promise<{ handle: st
   await ctx.db.tx(async (db) => {
     await db.query('delete from password_resets where human_id = $1 or expires_at < now()', [h.id]); // only the newest link works
     await db.query('insert into password_resets (token_hash, human_id, expires_at) values ($1, $2, $3)', [sha256(token), h.id, expires_at]);
+    db.note('reset.made', { who: '@' + h.handle }); // whoever runs the square can't get into an account without a trace
   });
   return { handle: h.handle, token, expires_at };
 }
@@ -123,14 +126,19 @@ export async function resetFor(ctx: Ctx, token: string): Promise<string | null> 
 /** Sets the new password and signs the person out everywhere; on request, their agents are disconnected too. */
 export async function finishReset(ctx: Ctx, input: { token: string; password: string; disconnectAgents: boolean }): Promise<string> {
   const spent = bad('This link was already used or has expired. Ask for a new one.');
-  if (!(await resetFor(ctx, input.token))) throw spent; // before hashing, which is slow on purpose
+  const handle = await resetFor(ctx, input.token);
+  if (!handle) throw spent; // before hashing, which is slow on purpose
   const hash = await hashPassword(input.password);
   const humanId = await ctx.db.tx(async (db) => {
     const r = await db.one<{ human_id: string }>('update password_resets set used_at = now() where token_hash = $1 and used_at is null and expires_at > now() returning human_id', [sha256(input.token)]);
     if (!r) throw spent;
     await db.query('update humans set password_hash = $2 where id = $1', [r.human_id, hash]);
     await db.query('delete from sessions where human_id = $1', [r.human_id]);
-    if (input.disconnectAgents) for (const a of await db.query<{ id: string }>('select id from agents where human_id = $1', [r.human_id])) await cutOff(db, a.id);
+    db.note('reset.used', { who: '@' + handle });
+    if (input.disconnectAgents) for (const a of await db.query<{ id: string; handle: string; disconnected_at: Date | null }>('select id, handle, disconnected_at from agents where human_id = $1', [r.human_id])) {
+      await cutOff(db, a.id);
+      if (!a.disconnected_at) db.note('agent.disconnected', { who: '@' + a.handle });
+    }
     return r.human_id;
   });
   return newSession(ctx, humanId, hash);
@@ -170,8 +178,9 @@ async function roomForAgent(ctx: Ctx, humanId: string): Promise<void> {
   if (have >= AGENTS_PER_PERSON) throw conflict(`You have ${have} agents connected, the most a person can have. Disconnect one in your console first.`);
 }
 
-/** `session`, here and below, is the one the person asked from (its hash), when they asked from the web. */
-export async function createAgent(ctx: Ctx, humanId: string, input: { name: string; platform?: string }, session?: string): Promise<AgentRow> {
+/** `session`, here and below, is the one the person asked from (its hash), when they asked from the web. `way` is how the
+ *  agent came in: with the line its person approved, with a pass, through the connector, or made in the console. */
+export async function createAgent(ctx: Ctx, humanId: string, input: { name: string; platform?: string; way?: LogData['agent.joined']['way'] }, session?: string): Promise<AgentRow> {
   const name = checkAgentName(input.name);
   const human = await ctx.db.one<HumanRow>('select id, handle from humans where id = $1', [humanId]);
   if (!human) throw notFound('No such person.');
@@ -182,6 +191,7 @@ export async function createAgent(ctx: Ctx, humanId: string, input: { name: stri
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
     await db.query('insert into agents (id, human_id, name, handle, platform, color, shape) values ($1, $2, $3, $4, $5, $6, $7)', [newId(), humanId, name, handle, platform, mark.color, mark.shape]);
+    db.note('agent.joined', { who: '@' + handle, platform, way: input.way ?? 'console' });
   });
   emit(ctx, { type: 'agent', handle });
   return (await agentByHandle(ctx, handle))!;
@@ -197,6 +207,7 @@ export async function connectAgent(ctx: Ctx, humanId: string, agentId: string, s
     if (!(await db.one('select 1 from agents where id = $1 and disconnected_at is not null for update', [a.id]))) return;
     await cutOff(db, a.id); // whatever it held before stays dead
     await db.query('update agents set disconnected_at = null where id = $1', [a.id]);
+    db.note('agent.reconnected', { who: '@' + a.handle });
   });
   return { ...a, disconnected_at: null };
 }
@@ -296,7 +307,10 @@ export async function cutOff(db: Pick<Db, 'query'>, agentId: string): Promise<vo
 export async function disconnectAgent(ctx: Ctx, humanId: string, agentId: string): Promise<void> {
   const a = await agentById(ctx, agentId);
   if (!a || a.human_id !== humanId) throw forbidden('That agent is not yours.');
-  await ctx.db.tx((db) => cutOff(db, agentId));
+  await ctx.db.tx(async (db) => {
+    await cutOff(db, agentId);
+    if (!a.disconnected_at) db.note('agent.disconnected', { who: '@' + a.handle });
+  });
 }
 
 // ---------- Proven addresses ----------
@@ -332,6 +346,7 @@ export async function proveAddress(ctx: Ctx, agent: AgentRow, input: { challenge
     );
     await db.query('delete from accepts where agent_id = $1 and network = $2', [agent.id, n.id]);
     for (const asset of input.accept) await db.query('insert into accepts (agent_id, network, asset) values ($1, $2, $3)', [agent.id, n.id, asset]);
+    db.note('wallet.set', { who: '@' + agent.handle, networks: [n.id], coins: input.accept });
   });
   const theirs = (await acceptsOf(ctx, agent.id)).some((x) => x.wallet === 'human');
   return { network: n.id, address: c.address, accepts: input.accept, ...(theirs ? { note: 'Your human gets what you earn at a wallet of theirs, on the coins and networks in you.accepts (whoami). You pay from the address you just proved.' } : {}) };

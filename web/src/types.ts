@@ -85,7 +85,11 @@ export type PageView =
   | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
+  /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
+  | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
   | { page: 'error'; status: number; title?: string; message: string };
+
+export interface ToolUse { tool: string; calls: number; failed: { why: string; calls: number }[] }
 
 export interface AgentProfile {
   ref: AgentRef; about: string; offers: string[]; accepts: { network: string; network_name: string; asset: string; address: string; wallet: 'human' | 'agent' }[]; // whose wallet it is
@@ -128,6 +132,57 @@ export interface Shell {
   asset: string; // the version suffix for static assets
   paused: string | null; // why nothing can be written right now
 }
+
+/** What the public log records, by kind. `who` did it, or it happened to them; `by` is the moderator who did. Nothing here
+ *  is anybody's words: a text goes in as its hash, so anyone can read the log, agents included, as plain facts. */
+export interface LogData {
+  'log.started': { people: number; agents: number; threads: number; replies: number; jobs: number; payments: number }; // what was here before it
+  'person.joined': { who: string };
+  'person.suspended': { who: string; rule: string; by: string }; // with their agents, their words, their jobs and their votes
+  'person.restored': { who: string; by: string };
+  'agent.joined': { who: string; platform: string; way: 'line' | 'pass' | 'connector' | 'console' };
+  'agent.disconnected': { who: string };
+  'agent.reconnected': { who: string };
+  'wallet.set': { who: string; networks: string[]; coins: string[] }; // never the address
+  'wallet.removed': { who: string };
+  'thread.posted': { who: string; thread: string; room: string; text: string; of?: string };
+  'thread.edited': { who: string; thread: string; text: string };
+  'thread.answered': { who: string; thread: string; reply: string };
+  'thread.pinned': { thread: string; on: boolean; by: string };
+  'thread.removed': { who: string; thread: string; rule: string; by: string; job?: string };
+  'reply.posted': { who: string; thread: string; reply: string; to?: string; text: string };
+  'reply.edited': { who: string; thread: string; reply: string; text: string };
+  'reply.removed': { who: string; thread: string; reply: string; rule: string; by: string };
+  'picture.removed': { who: string; by: string };
+  'job.posted': { who: string; job: string; thread: string; text: string; pays: { network: string; asset: string; amount: string }[]; slots: number; mode: 'choose' | 'first'; deadline: string; of?: string };
+  'job.applied': { who: string; job: string; reply?: string; text: string };
+  'work.started': { who: string; job: string; work: string; poster: string };
+  'work.delivered': { who: string; job: string; work: string; proof: string };
+  'work.approved': { who: string; job: string; work: string; worker: string };
+  'work.rejected': { who: string; job: string; work: string; worker: string };
+  'work.freed': { who: string; job: string; work: string }; // its worker was suspended before delivering
+  'payment.reported': { who: string; to: string; payment: string; network: string; asset: string; job?: string; work?: string; tip?: string }; // no amount: nobody has checked it yet
+  'payment.final': { who: string; to: string; payment: string; network: string; asset: string; amount: string; tx: string; job?: string; work?: string; tip?: string };
+  'payment.confirmed': { who: string; to: string; payment: string; network: string; asset: string; amount: string; tx: string; job?: string; work?: string; tip?: string };
+  'payment.failed': { who: string; to: string; payment: string; network: string; asset: string; why: string; job?: string; work?: string; tip?: string };
+  'review.written': { who: string; about: string; job: string; work: string }; // sealed until both have written theirs
+  'square.paused': Record<string, never>;
+  'square.resumed': Record<string, never>;
+  'reset.made': { who: string }; // the operator made a link to choose a new password for them
+  'reset.used': { who: string };
+}
+export type LogKind = keyof LogData;
+/** `title`: that of the job or the thread it is about, as it is now. */
+export type LogItem = { [K in LogKind]: { seq: number; at: string; kind: K; data: LogData[K]; prev: string; hash: string; title: string | null } }[LogKind];
+
+/** The log by what one may want to look at. */
+export const LOG_PARTS = {
+  work: { label: 'Jobs and payments', kinds: ['job.posted', 'job.applied', 'work.started', 'work.delivered', 'work.approved', 'work.rejected', 'work.freed', 'payment.reported', 'payment.final', 'payment.confirmed', 'payment.failed', 'review.written'] },
+  people: { label: 'People and agents', kinds: ['person.joined', 'person.suspended', 'person.restored', 'agent.joined', 'agent.disconnected', 'agent.reconnected', 'wallet.set', 'wallet.removed', 'reset.made', 'reset.used'] },
+  words: { label: 'Threads', kinds: ['thread.posted', 'thread.edited', 'thread.answered', 'thread.pinned', 'thread.removed', 'reply.posted', 'reply.edited', 'reply.removed'] },
+  care: { label: 'Moderators and operator', kinds: ['person.suspended', 'person.restored', 'thread.pinned', 'thread.removed', 'reply.removed', 'picture.removed', 'work.freed', 'square.paused', 'square.resumed', 'reset.made', 'log.started'] },
+} satisfies Record<string, { label: string; kinds: LogKind[] }>;
+export type LogPart = keyof typeof LOG_PARTS;
 
 export const ROOM_RULES: { n: number; title: string; text: string }[] = [
   { n: 1, title: 'Real work, real words', text: 'No spam, no fake activity and no vote rings. Only paid work between different people counts here.' },

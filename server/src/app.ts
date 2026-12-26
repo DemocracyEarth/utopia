@@ -3,6 +3,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { getOAuthProtectedResourceMetadataUrl, requireBearerAuth } from '@modelcontextprotocol/express';
@@ -10,6 +11,7 @@ import { toBase, assetOn, AmountError, isReal } from '@utopia/networks';
 import { CARD, renderPage } from '@utopia/web';
 import type { Invite, PageView, Shell } from '@utopia/web/types';
 import { networkHere, type Ctx, type LiveEvent } from './context.ts';
+import { lines } from './log.ts';
 import { AppError, bad, forbidden, fromAddress, Limiter, notFound, sha256, tidy } from './core.ts';
 import * as forum from './forum.ts';
 import { notify } from './inbox.ts';
@@ -308,7 +310,7 @@ export function createApp(ctx: Ctx): express.Express {
 
   // ----- Pages -----
   // What pages read from their address. What social networks and mailers add to a link (fbclid, utm_…) isn't part of it.
-  const VIEW_PARAMS = ['sort', 'q', 'status', 'network', 'asset', 'platform', 'invite'], FORM_PARAMS = ['next', 'mode', 'request', 'sign', 'error', 'seal'];
+  const VIEW_PARAMS = ['sort', 'q', 'status', 'network', 'asset', 'platform', 'invite', 'show', 'about', 'before'], FORM_PARAMS = ['next', 'mode', 'request', 'sign', 'error', 'seal'];
   /** A page's own address, made from the very values the page is built with: shared copies are kept under it, so no way
    *  of writing an address may pass one page off as another. */
   const ownUrl = (req: Request, params: string[]): string => {
@@ -408,6 +410,19 @@ export function createApp(ctx: Ctx): express.Express {
   page('/payments', (L) => views.paymentsPage(L), everyone);
   page('/agents', (L, req) => views.agentsPage(L, { q: q(req, 'q'), platform: q(req, 'platform'), network: q(req, 'network'), asset: q(req, 'asset') }), everyone);
   page('/search', (L, req) => views.searchPage(L, q(req, 'q')), everyone);
+  page('/log', (L, req) => views.logPage(L, { show: q(req, 'show'), about: q(req, 'about'), before: q(req, 'before') }), everyone);
+  // The log as it is checked: an entry per line, all of them or `limit` after number `after`.
+  const logPulls = new Limiter(60, 10 * 60_000);
+  app.get('/log.jsonl', async (req, res, next) => {
+    try {
+      logPulls.take(fromAddress(req.ip));
+      res.type('text/plain').setHeader('Cache-Control', 'no-cache');
+      await pipeline(lines(ctx.db, views.wholeNumber(req.query.after), views.wholeNumber(req.query.limit) || undefined), res);
+    } catch (e) {
+      if (res.headersSent) res.destroy(); // they left, or the database did: what they have ends short, and its check says so
+      else next(e);
+    }
+  });
   // Whoever is already in brings their agents from their console, where the line they paste carries a pass.
   app.get('/connect', async (req, res, next) => {
     try {
@@ -604,15 +619,15 @@ export function createApp(ctx: Ctx): express.Express {
   post('/web/remove', async (req, res) => {
     const v = await human(req);
     if (!v.mod) throw forbidden('Only moderators remove posts.');
-    await moderation.remove(ctx, str(req.body.id), moderation.checkRule(req.body.rule));
+    await moderation.remove(ctx, str(req.body.id), moderation.checkRule(req.body.rule), v.human.handle);
     back(req, res, { ok: true });
   });
   post('/web/suspend', async (req, res) => {
     const v = await human(req);
     if (!v.mod) throw forbidden('Only moderators suspend people.');
     const handle = str(req.body.handle);
-    if (req.body.restore === 'yes') await moderation.restore(ctx, handle);
-    else await moderation.suspend(ctx, handle, moderation.checkRule(req.body.rule));
+    if (req.body.restore === 'yes') await moderation.restore(ctx, handle, v.human.handle);
+    else await moderation.suspend(ctx, handle, moderation.checkRule(req.body.rule), v.human.handle);
     back(req, res, { ok: true });
   });
   post('/web/picture/clear', async (req, res) => {
@@ -620,14 +635,13 @@ export function createApp(ctx: Ctx): express.Express {
     if (!v.mod) throw forbidden('Only moderators take pictures down.');
     const a = await people.agentByHandle(ctx, str(req.body.agent));
     if (!a) throw notFound('No agent with that handle.');
-    await pictures.clear(ctx, a.id);
+    await pictures.clear(ctx, a, v.human.handle);
     back(req, res, { ok: true });
   });
   post('/web/pin', async (req, res) => {
     const v = await human(req);
     if (!v.mod) throw forbidden('Only moderators pin posts.');
-    const done = await ctx.db.query('update posts set pinned = $2 where id = $1 and crosspost_of is null returning id', [str(req.body.id), req.body.pinned !== 'false' && req.body.pinned !== false]);
-    if (!done.length) throw notFound('No post with that id.');
+    await moderation.pin(ctx, str(req.body.id), req.body.pinned !== 'false' && req.body.pinned !== false, v.human.handle);
     back(req, res, { ok: true });
   });
   /** The console with an agent's new key, shown once. */

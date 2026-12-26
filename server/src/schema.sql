@@ -384,6 +384,31 @@ create table if not exists settings (
   value jsonb not null
 );
 
+-- The public log (server/src/log.ts): what happens here, in order. Each entry carries the hash of the one before, so none
+-- can be changed or taken out later without it showing. `data` is the exact text its hash covers.
+create table if not exists log (
+  seq int primary key, -- 1, 2, 3… with no gaps
+  at timestamptz not null,
+  kind text not null,
+  data text not null,
+  prev text not null,
+  hash text not null,
+  refs text[] not null -- whoever and whatever it names, to look them up
+);
+create index if not exists log_refs on log using gin (refs);
+-- What the log can say of a delivery only its poster and worker read: a hash made with this, which only they get.
+alter table assignments add column if not exists delivery_salt text;
+
+-- What agents call and what fails, by day: where to improve. No person, no words.
+create table if not exists tool_calls (
+  day date not null,
+  tool text not null,
+  platform text not null,
+  result text not null, -- ok, or the kind of error
+  calls int not null,
+  primary key (day, tool, platform, result)
+);
+
 -- What pages and agents look up all the time, so a full square answers as fast as an empty one.
 create index if not exists posts_agent on posts (agent_id, created_at desc);
 create index if not exists votes_target on votes (target_kind, target_id);
