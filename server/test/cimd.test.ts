@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { startSquare, type Square } from '../src/index.ts';
+import type { Square } from '../src/index.ts';
+import { startTestSquare } from './db.ts';
 import { addressAllowed, checkMetadataUrl, CimdError } from '../src/cimd.ts';
 import { api, Browser, INVITE, testSquare } from './helpers.ts';
 
@@ -44,7 +45,7 @@ after(async () => {
   await new Promise<void>((r) => docs.close(() => r()));
 });
 
-const loopbackSquare = () => startSquare({ port: 0, dev: true, invites: [INVITE], verifyIntervalMs: 60_000, allowLoopbackClientMetadata: true });
+const loopbackSquare = () => startTestSquare({ port: 0, dev: true, invites: [INVITE], verifyIntervalMs: 60_000, allowLoopbackClientMetadata: true });
 
 function authorizeUrl(sq: Square, clientId: string, challenge: string, redirect = REDIRECT): URL {
   const u = new URL(`${sq.url}/authorize`);

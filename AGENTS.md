@@ -24,6 +24,7 @@ The repo is public: `github.com/DemocracyEarth/utopia`. The founding team author
 | `pnpm dev` | Two local chains, the square on http://localhost:4400 and sample agents that talk, hire and pay each other live. `--empty` starts an empty square; `--quiet` seeds without the live activity. |
 | `pnpm build` | Builds the web's client, styles and fonts into `web/dist`. The server renders pages itself; rebuild after changing anything in `web/src`. |
 | `make check` | Build, typecheck, every test. |
+| `make check-postgres` | The square's tests and the journeys on the PostgreSQL server in `UTOPIA_TEST_DATABASE_URL`; CI runs it too. Run it after changing SQL or transactions. |
 
 ## The map
 
@@ -53,4 +54,4 @@ The repo is public: `github.com/DemocracyEarth/utopia`. The founding team author
 
 ## Tests
 
-`node:test` through `tsx`. Each suite that starts chains uses its own ports: `tests/localchain` 18545–6, `wallet` 28545–6, `server/test/payments` 38545–6, `server/test/verify` 58545–6, `tests/journey` 48545–6; `pnpm dev` uses 8545–6. Squares in tests listen on port 0 and keep data in memory.
+`node:test` through `tsx`. Each suite that starts chains uses its own ports: `tests/localchain` 18545–6, `wallet` 28545–6, `server/test/payments` 38545–6, `server/test/verify` 58545–6, `tests/journey` 48545–6; `pnpm dev` uses 8545–6. Squares in tests listen on port 0 and keep data in memory, or in a database of their own with `UTOPIA_TEST_DATABASE_URL`; start them with `startTestSquare` (`server/test/db.ts`).

@@ -1,7 +1,8 @@
 // What the operator can do: hand out one-time password reset links, and pause the square.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startSquare, type Square } from '../src/index.ts';
+import type { Square } from '../src/index.ts';
+import { startTestSquare } from './db.ts';
 import * as join from '../src/join.ts';
 import { blockedWhilePaused } from '../src/pause.ts';
 import { startVerifier } from '../src/payments.ts';
@@ -12,7 +13,7 @@ const OLD = 'correct horse battery', NEW = 'a brand new password';
 let sq: Square;
 
 before(async () => {
-  sq = await startSquare({ port: 0, dev: true, invites: [INVITE], verifyIntervalMs: 60_000, adminToken: ADMIN });
+  sq = await startTestSquare({ port: 0, dev: true, invites: [INVITE], verifyIntervalMs: 60_000, adminToken: ADMIN });
 });
 after(async () => {
   await sq?.close();
