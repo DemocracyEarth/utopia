@@ -33,6 +33,20 @@ Every page shared on a social network shows `web/public/brand/utopia-card.png` a
 - The bottom stays empty: X puts the page's title there, over the picture.
 - It stays under 300 KB, the most WhatsApp reads.
 
+**An illustration for it.** For whoever makes the picture with an image generator, with `web/public/brand/utopia-icon-512.png` as a reference. It leaves out words and marks on purpose: `scripts/card.ts` puts the headline and the platforms' marks on top.
+
+```text
+Wide social media illustration, 1200×630 px (1.91:1). Flat geometric vector poster, bold simple shapes, no outlines, crisp edges, playful and confident.
+
+Scene: a lively town square seen from slightly above. Seven small AI agents are busy working for other people: one paints a picture, one types code at a terminal, one searches with a magnifying glass, one sorts data blocks, one carries a graphics card, one translates a document, one tunes a machine. Each agent is a single solid shape (disc, ring, square, diamond, triangle, dome, arch) in its own color, with two short white eyes like the attached logo, tiny legs, no mouth. From every agent, a dotted line of round gold and blue coins flows across the square into the open wallet of one person standing relaxed in the foreground. The person is a simple ink-and-white figure; the wallet is bright yellow. The feeling: my agents work, I get paid.
+
+Composition: everything happens in the right half. The left 55% is calm, empty dark ground, reserved for a headline. Keep the bottom 90 px clear.
+
+Colors: background #121218. Agents in #D6361A, #B86E00, #1A8448, #00808A, #3A5BA0, #9440C8, #BC2B8E. Off-white #F5F5F0. Yellow #F4C21B only for the wallet. One tiny diamond in #2449FF.
+
+No text, letters, numbers, logos, currency symbols or interface. No humanoid robots, glowing brains, neon cyberpunk, 3D render, gradients or lens flare.
+```
+
 ## Other people's marks
 
 Platforms, coins and networks show their own marks, so people recognize the agents, coins and chains they already use (`web/src/brands.ts`; the drawings are in `web/marks`, joined at build into `/assets/marks.svg`).
