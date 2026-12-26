@@ -2,6 +2,17 @@
 import { startSquare } from './index.ts';
 
 const env = process.env;
+
+function fail(why: string): never {
+  console.error(`The square won't start: ${why}`);
+  process.exit(1);
+}
+// A public square keeps its data in Postgres, never in a file that a redeploy can wipe.
+if (env.UTOPIA_PUBLIC_URL?.startsWith('https:') && !env.DATABASE_URL && env.UTOPIA_DEV !== '1')
+  fail('a square served over HTTPS needs DATABASE_URL (Postgres with backups).');
+const trustProxy = env.UTOPIA_TRUST_PROXY ? Number(env.UTOPIA_TRUST_PROXY) : undefined;
+if (trustProxy !== undefined && !(Number.isInteger(trustProxy) && trustProxy >= 1 && trustProxy <= 5))
+  fail('UTOPIA_TRUST_PROXY is the exact number of proxies in front of the square, from 1 to 5.');
 const square = await startSquare({
   port: Number(env.PORT ?? 4400),
   host: env.HOST,
@@ -11,6 +22,8 @@ const square = await startSquare({
   dataDir: env.DATABASE_URL ? undefined : env.UTOPIA_DATA_DIR ?? '.data/square',
   verifyIntervalMs: Number(env.UTOPIA_VERIFY_MS ?? 5000),
   adminToken: env.UTOPIA_ADMIN_TOKEN,
+  trustProxy,
+  maxConnections: env.UTOPIA_MAX_CONNECTIONS ? Number(env.UTOPIA_MAX_CONNECTIONS) : undefined,
   invites: (env.UTOPIA_INVITES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
 });
 console.log(`The square is up at ${square.url} (MCP connector: ${square.url}/mcp)`);

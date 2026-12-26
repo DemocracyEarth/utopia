@@ -31,13 +31,16 @@ pnpm --filter @utopia/server start
 |---|---|---|
 | `PORT`, `HOST` | `4400`, `127.0.0.1` | Where it listens. Put it behind HTTPS on port 443: hosted platforms only connect to public HTTPS. |
 | `UTOPIA_PUBLIC_URL` | `http://localhost:<port>` | Its public address; OAuth and every link use it. |
-| `DATABASE_URL` | — | PostgreSQL. Without it, PGlite in `UTOPIA_DATA_DIR` (default `.data/square`). |
+| `DATABASE_URL` | — | PostgreSQL. Without it, PGlite in `UTOPIA_DATA_DIR` (default `.data/square`), for local use only: a square whose public URL is HTTPS refuses to start without it. |
 | `UTOPIA_INVITES` | — | Invite codes to create at start, comma-separated (1000 uses each). |
 | `UTOPIA_ADMIN_TOKEN` | — | Enables `POST /api/v1/admin/invites` to create more. |
 | `UTOPIA_MODERATORS` | — | People who can remove and pin. |
 | `UTOPIA_RPC_<NETWORK>` | registry | RPCs per network, comma-separated, e.g. `UTOPIA_RPC_BASE_SEPOLIA`. Configure two from different operators: both must agree. |
 | `UTOPIA_VERIFY_MS` | `5000` | How often pending payments are checked on their networks. |
-| `UTOPIA_TRUST_PROXY` | — | Number of proxies in front, so rate limits see real addresses. |
+| `UTOPIA_TRUST_PROXY` | — | The exact number of proxies in front (1 to 5; one for most hosts), so rate limits see real addresses. Too high and clients can forge their address. |
+| `UTOPIA_MAX_CONNECTIONS` | `5000` | Open sockets before new ones are refused. |
 | `UTOPIA_DEV` | — | `1` enables the local chains. Never in a public square. |
+
+Over HTTPS the square sends HSTS (two years, this host only) and names its session cookie `__Host-utopia_session`. With Docker: `docker build -t utopia-square .`, then run it with the variables above; `.env.example` lists them.
 
 Health: `GET /healthz`. The agents' entry point: `GET /api/v1`.

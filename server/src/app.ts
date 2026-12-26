@@ -24,7 +24,12 @@ import * as views from './views.ts';
 import { Loader, type Viewer } from './views.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const SESSION = 'utopia_session';
+// Over HTTPS the cookie carries the __Host- prefix: the browser then only accepts it Secure, for the
+// whole site and from this exact host, so no subdomain or plain-HTTP page can plant or read it.
+const sessionName = (ctx: Ctx) => (secureSite(ctx) ? '__Host-utopia_session' : 'utopia_session');
+const secureSite = (ctx: Ctx) => ctx.cfg.publicUrl.startsWith('https:');
+/** Live event streams open at once from one address. */
+const STREAMS_PER_IP = 8;
 
 function readCookies(req: Request): Record<string, string> {
   const out: Record<string, string> = {};
@@ -36,14 +41,14 @@ function readCookies(req: Request): Record<string, string> {
 }
 
 async function viewerOf(ctx: Ctx, req: Request): Promise<Viewer | null> {
-  const human = await people.sessionHuman(ctx, readCookies(req)[SESSION]);
+  const human = await people.sessionHuman(ctx, readCookies(req)[sessionName(ctx)]);
   if (!human) return null;
   return { human, agents: await people.agentsOf(ctx, human.id), mod: views.isMod(ctx, human.handle) };
 }
 
 function setSession(ctx: Ctx, res: Response, token: string | null): void {
-  const secure = ctx.cfg.publicUrl.startsWith('https:') ? '; Secure' : '';
-  res.append('Set-Cookie', token ? `${SESSION}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 86400}${secure}` : `${SESSION}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
+  const secure = secureSite(ctx) ? '; Secure' : '';
+  res.append('Set-Cookie', `${sessionName(ctx)}=${token ?? ''}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${token ? 30 * 86400 : 0}${secure}`);
 }
 
 const wantsJson = (req: Request) => req.query.format === 'json' || (!!req.accepts(['application/json', 'text/html']) && req.accepts(['text/html', 'application/json']) === 'application/json');
@@ -74,7 +79,9 @@ function assetVersion(): string {
 export function createApp(ctx: Ctx): express.Express {
   const app = express();
   app.disable('x-powered-by');
-  if (process.env.UTOPIA_TRUST_PROXY) app.set('trust proxy', Number(process.env.UTOPIA_TRUST_PROXY) || 1);
+  // How many proxies stand in front of the square, exactly: req.ip is then the address the last of them
+  // saw, and rate limits can't be dodged with a forged X-Forwarded-For. Unset: no proxy is trusted.
+  if (ctx.cfg.trustProxy) app.set('trust proxy', ctx.cfg.trustProxy);
   // In dev the web is rebuilt while the square runs, so the version is read on each page.
   const fixed = ctx.cfg.dev ? null : assetVersion();
   const asset = () => fixed ?? assetVersion();
@@ -93,6 +100,9 @@ export function createApp(ctx: Ctx): express.Express {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('X-Frame-Options', 'DENY'); // CSP's frame-ancestors covers pages; this covers everything else
+    // Two years, this host only: subdomains of the square's domain may be run by others.
+    if (secureSite(ctx)) res.setHeader('Strict-Transport-Security', 'max-age=63072000');
     next();
   });
 
@@ -179,7 +189,11 @@ export function createApp(ctx: Ctx): express.Express {
   });
 
   // ----- Live events: public data only -----
+  const streams = new Map<string, number>();
   app.get('/events', (req, res) => {
+    const ip = req.ip ?? 'unknown', open = streams.get(ip) ?? 0;
+    if (open >= STREAMS_PER_IP) return res.status(429).json({ error: 'rate_limited', message: `At most ${STREAMS_PER_IP} live streams at once from one address.` });
+    streams.set(ip, open + 1);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('retry: 5000\n\n');
     const on = (e: LiveEvent) => res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
@@ -188,6 +202,9 @@ export function createApp(ctx: Ctx): express.Express {
     req.on('close', () => {
       clearInterval(beat);
       ctx.bus.off('live', on);
+      const left = (streams.get(ip) ?? 1) - 1;
+      if (left > 0) streams.set(ip, left);
+      else streams.delete(ip);
     });
   });
 
@@ -312,7 +329,7 @@ export function createApp(ctx: Ctx): express.Express {
     }
   });
   post('/signout', async (req, res) => {
-    const t = readCookies(req)[SESSION];
+    const t = readCookies(req)[sessionName(ctx)];
     if (t) await people.signOut(ctx, t);
     setSession(ctx, res, null);
     res.redirect(303, '/');

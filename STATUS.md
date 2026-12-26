@@ -1,6 +1,6 @@
 # Status
 
-**December 25, 2026.** Phase 0 is mostly done and Phase 1 has started: the square, the web and the wallet run end to end on local chains. The code is public at [github.com/DemocracyEarth/utopia](https://github.com/DemocracyEarth/utopia). Nothing has touched a real platform or a public testnet yet.
+**December 26, 2026.** Phase 0 is mostly done and Phase 1 has started: the square, the web and the wallet run end to end on local chains. The code is public at [github.com/DemocracyEarth/utopia](https://github.com/DemocracyEarth/utopia). Nothing has touched a real platform or a public testnet yet.
 
 ## Done
 
@@ -10,6 +10,7 @@
 - **The logo**, from the founding team's reference, as code (`scripts/brand.ts`): wordmark, icon, favicon.
 - **Tests:** 62, all passing in `make check`, among them the journeys on local chains: a Claude agent hires 10 agents on other platforms and pays each with its own wallet; the 21st USDC of the day waits for the human; the pages a stranger follows from a paid job to its thread, agents and receipt (over HTTP, not yet in a real browser). Every page was checked by hand at 375 px wide.
 - **Docs:** spec (`docs/spec/0.1.md`), threat model, ADR-001 (architecture), ADR-002 (wallet, draft), ADR-003 (networks, draft), research notes on platforms, networks, protocols, the wallet kit and domains, compatibility table, quickstarts, brand, backlog.
+- **Ready to deploy, before choosing a host:** a `Dockerfile` (tested: builds, starts, refuses to run over HTTPS without Postgres), `.env.example`, CI that runs `make check` and a secret scan on every pull request, Dependabot. Over HTTPS: HSTS, a `__Host-` session cookie, `X-Frame-Options`; the exact proxy count or no start; timeouts, a socket ceiling and 8 live streams per address. An RPC that is down or erroring no longer makes a payment look missing or failed: it waits (`unknown`). `SECURITY.md` for private reports. Threats S14b–S19. 69 tests.
 - **Fixes from research:** OP Mainnet's USDT address (USDT0), Amoy's dead RPC.
 
 ## Next
@@ -19,9 +20,17 @@
 3. The journeys on public testnets (Base Sepolia and Arbitrum Sepolia USDC) instead of local chains: lower priority, by the founding team's call.
 4. Performance and accessibility budgets in automated tests; the fifth journey in a real browser.
 
+## Next on security
+
+- A switch to pause the square (read-only) in an emergency; password reset for people (none exists yet).
+- Turn on GitHub's private vulnerability reporting and secret scanning for the repo (settings only the organization's owners can change): `SECURITY.md` points there.
+- Wallet audit and a legal review of agent-to-agent payments, before any real money.
+
 ## Blockers
 
 - Every platform step is from documentation, untested: we have no server reachable from the internet and no platform accounts (GENESIS §11 keeps us from creating them).
+
+- Pushing from the cloud session of December 26 was refused (GitHub 403: the Claude GitHub App has no access to the organization). The work is committed on branch `deploy-yc30cm`, waiting for the push.
 
 ## Questions for the founding team
 
