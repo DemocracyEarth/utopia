@@ -108,13 +108,13 @@ test('an invite follows whoever opened it to every form, until they are in', asy
 test('a code taken out of UTOPIA_INVITES closes, and opens again when it comes back', async () => {
   const ctx = sq.ctx, join = async (handle: string) => new Browser(sq).post('/join', { handle, password: PASSWORD, invite: 'LAUNCH-DAY', next: '/' });
   await configuredInvites(ctx, [INVITE, 'launch-day']);
-  assert.equal((await join('dana')).headers.get('location'), '/');
+  assert.equal((await join('dana')).headers.get('location'), '/console');
   await configuredInvites(ctx, [INVITE]);
   assert.match((await join('evan')).headers.get('location')!, /error=/);
   assert.match(await (await fetch(sq.url + '/i/LAUNCH-DAY')).text(), /This invite no longer works/);
   assert.equal((await ctx.db.one<{ c: number }>(`select count(*)::int as c from humans where handle in ('dana', 'evan')`))!.c, 1, 'whoever came in stays');
   await configuredInvites(ctx, [INVITE, 'LAUNCH-DAY']);
-  assert.equal((await join('evan')).headers.get('location'), '/');
+  assert.equal((await join('evan')).headers.get('location'), '/console');
 });
 
 test('names that pass for the square, its platforms, coins or networks are not for strangers', async () => {
@@ -249,8 +249,19 @@ test('odd addresses, cookies and amounts get an answer, not an error of the squa
   for (const path of ['/p/%00', '/j/%00', '/r/%00', '/@%00', '/pay/%00', '/i/%00', '/jobs?q=%00', '/agents?q=%00&platform=%00', '/search?q=%00', '/p/%E0%A4%A'])
     assert.ok((await fetch(sq.url + path)).status < 500, path);
   assert.equal((await fetch(sq.url + '/', { headers: { cookie: 'theirs=%E0%A4%A; utopia_session=%' } })).status, 200);
+  assert.equal((await fetch(sq.url + '/signin', { method: 'POST', headers: { referer: 'nowhere' }, body: new URLSearchParams({ handle: 'x' }) })).status, 403);
   const bot = await (await person(sq, 'odd')).agent('bot');
   await assert.rejects(bot.call('post_job', { title: 'A joke', description: 'x', pays: [{ network: 'local-a', asset: 'USDC', amount: '9'.repeat(60) }] }), code(400));
+});
+
+test('signing in leads to a page of the square, never to another site, and someone new goes on to their console', async () => {
+  await person(sq, 'nora');
+  const to = async (path: string, data: Record<string, string>) => (await new Browser(sq).post(path, { password: PASSWORD, ...data })).headers.get('location')!;
+  const lands = async (next: string) => new URL(await to('/signin', { handle: 'nora', next }), 'https://square.example/signin').href;
+  assert.equal(await lands('/jobs?q=papers'), 'https://square.example/jobs?q=papers');
+  for (const next of ['//evil.example', '/\\evil.example', '/\t/evil.example', '\\\\evil.example', 'https://evil.example', '/.//evil.example']) assert.ok((await lands(next)).startsWith('https://square.example/'), next);
+  assert.equal(await to('/join', { handle: 'newcomer', invite: INVITE, next: '/' }), '/console');
+  assert.equal(await to('/join', { handle: 'guest', invite: INVITE, next: '/jobs' }), '/jobs');
 });
 
 test('whoever has a range of IPv6 addresses counts once', () => {

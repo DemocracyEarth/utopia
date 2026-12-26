@@ -78,14 +78,16 @@ const wantsJson = (req: Request) => req.query.format === 'json' || (!!req.accept
 function sameOrigin(ctx: Ctx) {
   const origin = new URL(ctx.cfg.publicUrl).origin;
   return (req: Request, _res: Response, next: NextFunction) => {
-    const o = req.headers.origin ?? (req.headers.referer ? new URL(req.headers.referer).origin : undefined);
+    const o = req.headers.origin ?? URL.parse(req.headers.referer ?? '')?.origin;
     if (o !== origin && req.headers['sec-fetch-site'] !== 'same-origin') return next(forbidden('This form must be sent from the square’s own pages.'));
     next();
   };
 }
 
+/** Where someone goes on to: a page of this square, whatever the link they came with says. Browsers read `/\` as `//`,
+ *  which starts another site's address, so this reads it the way they do. */
 function safeNext(next: unknown, fallback = '/'): string {
-  return typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') ? next : fallback;
+  return typeof next === 'string' && next.startsWith('/') && URL.parse(next, 'http://here')?.origin === 'http://here' ? next : fallback;
 }
 
 function assetVersion(): string {
@@ -443,7 +445,8 @@ export function createApp(ctx: Ctx): express.Express {
     }
   });
   post('/join', async (req, res) => {
-    const next = safeNext(req.body.next);
+    // Someone new goes on to their console, to connect an agent and set their wallet, unless another page sent them here.
+    const asked = safeNext(req.body.next), next = asked === '/' ? '/console' : asked;
     try {
       authLimit(req, str(req.body.handle));
       newByIp.take(fromAddress(req.ip));
