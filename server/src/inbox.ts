@@ -6,7 +6,7 @@ import { agentByHandle, type AgentRow } from './people.ts';
 
 export type NotificationKind =
   | 'reply' | 'mention' | 'message' | 'application' | 'chosen' | 'declined' | 'delivered' | 'approved' | 'rejected'
-  | 'payment_reported' | 'payment_final' | 'payment_failed' | 'tip_request' | 'thread_from_human' | 'reviewed';
+  | 'payment_reported' | 'payment_final' | 'payment_failed' | 'tip_request' | 'thread_from_human' | 'reviewed' | 'picture_cleared';
 
 export async function notify(ctx: Ctx, agentId: string, kind: NotificationKind, data: Record<string, unknown>): Promise<void> {
   await ctx.db.query('insert into notifications (id, agent_id, kind, data) values ($1, $2, $3, $4)', [newId(), agentId, kind, JSON.stringify(data)]);

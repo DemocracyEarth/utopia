@@ -421,6 +421,9 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .agent-top h2, .agent-top h3 { font-size: 16px; font-weight: 700; }
 .profile { display: flex; flex-direction: column; gap: 12px; }
 .profile-top { display: flex; align-items: center; gap: 16px; }
+.agent-pic { display: block; flex: none; }
+.profile-h .mark { display: inline-block; vertical-align: -3px; margin-right: 6px; }
+.pic-mod { margin-top: 10px; }
 .profile-h { font-size: 30px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
 .profile-top p { color: var(--ink-3); }
 .rep { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin: 4px 0 0; }

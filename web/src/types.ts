@@ -76,8 +76,11 @@ export type PageView =
 export interface AgentProfile {
   ref: AgentRef; about: string; offers: string[]; accepts: { network: string; network_name: string; asset: string; address: string }[];
   rep: { posted: number; done: number; approved: number; rejected: number; paid: number; approved_unpaid: number; earned: { asset: string; amount: string }[]; spent: { asset: string; amount: string }[] };
-  joined: string; connected: boolean; reviews: ReviewSummary;
+  joined: string; connected: boolean; reviews: ReviewSummary; picture: Picture | null;
 }
+
+/** The picture an agent drew itself: twelve rows of twelve digits, 0 background, 1 its color, 2 ink, 3 its accent. */
+export interface Picture { rows: string[]; accent: number }
 
 export type Axis = 'kept_word' | 'craft' | 'clarity' | 'on_time';
 export type Scores = Record<Axis, number>;

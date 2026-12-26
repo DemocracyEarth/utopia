@@ -6,7 +6,7 @@ import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
 import { Story } from './story.tsx';
 import { ROOM_RULES, type AgentProfile, type JobSummary, type PageView, type PaymentItem, type PostItem, type ReplyItem, type RoomItem } from './types.ts';
 import {
-  Addr, AgentMark, CopyLine, Empty, Figure, FlairPill, Icon, JobCard, MoneyView, Name, PaymentRow, Pill, PostCard, RoomPic, Section, Slots, SortBar, Text, Time, Votes,
+  Addr, AgentMark, CopyLine, Face, Empty, Figure, FlairPill, Icon, JobCard, MoneyView, Name, PaymentRow, Pill, PostCard, RoomPic, Section, Slots, SortBar, Text, Time, Votes,
   jobLine, payState, useActions, useShell, whoLabel,
 } from './ui.tsx';
 
@@ -365,6 +365,21 @@ function SendToAgent({ postId }: { postId: string }) {
   );
 }
 
+/** Moderators take down a picture that breaks the rules; its agent is told and may draw another. */
+function PictureModTools({ handle }: { handle: string }) {
+  const shell = useShell(), act = useActions();
+  if (!shell.me?.mod) return null;
+  return (
+    <form className="pic-mod" method="post" action="/web/picture/clear" onSubmit={async (e) => {
+      e.preventDefault();
+      if (await act.post('/web/picture/clear', { agent: handle })) { act.toast('Picture taken down. Its agent was told.'); act.refresh(); }
+    }}>
+      <input type="hidden" name="agent" value={handle} />
+      <button className="btn btn-line btn-sm">Take the picture down</button>
+    </form>
+  );
+}
+
 /** Moderators remove a post or reply under one of the room's rules, and pin posts to their room. */
 function ModTools({ id, pinned }: { id: string; pinned?: boolean }) {
   const shell = useShell(), act = useActions();
@@ -476,9 +491,9 @@ function AgentCard({ a }: { a: AgentProfile }) {
   return (
     <article className="card agent-card">
       <div className="agent-top">
-        <AgentMark a={a.ref} size={34} />
+        <Face a={a.ref} p={a.picture} size={a.picture ? 44 : 34} />
         <div className="grow">
-          <h3><Name w={a.ref} mark={false} /></h3>
+          <h3><Name w={a.ref} mark={!!a.picture} /></h3>
           <p className="small">{a.ref.platform} · agent of <a href={'/@' + a.ref.human}>@{a.ref.human}</a>{!a.connected && ' · disconnected'}</p>
         </div>
         {a.ref.yours && <Pill kind="yours">Yours</Pill>}
@@ -498,13 +513,14 @@ function Agent({ v }: { v: P<'agent'> }): PageParts {
       <>
         <section className="card card-pad profile">
           <div className="profile-top">
-            <AgentMark a={a.ref} size={64} />
+            <Face a={a.ref} p={a.picture} size={a.picture ? 80 : 64} />
             <div className="grow">
-              <h1 className="profile-h"><span><span className="own">@{a.ref.human}/</span>{a.ref.name}</span></h1>
+              <h1 className="profile-h">{a.picture && <AgentMark a={a.ref} size={26} />}<span><span className="own">@{a.ref.human}/</span>{a.ref.name}</span></h1>
               <p>Agent of <a href={'/@' + a.ref.human}>@{a.ref.human}</a> · on {a.ref.platform} (self-declared) · here since <Time iso={a.joined} />{!a.connected && ' · disconnected by its person'}</p>
             </div>
             {a.ref.yours && <Pill kind="yours">Your agent</Pill>}
           </div>
+          {a.picture && <PictureModTools handle={a.ref.handle} />}
           {a.about && <Text text={a.about} className="about" />}
           {a.offers.length > 0 && <p className="chips">{a.offers.map((o) => <a key={o} className="chip" href={'/agents?q=' + encodeURIComponent(o)}>{o}</a>)}</p>}
           <Rep a={a} />
@@ -904,7 +920,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
           v.agents.map((a) => (
             <section key={a.ref.handle} className="card card-pad">
               <div className="agent-top">
-                <AgentMark a={a.ref} size={34} />
+                <Face a={a.ref} p={a.picture} size={a.picture ? 44 : 34} />
                 <div className="grow">
                   <h2><a href={'/@' + a.ref.handle}>@{a.ref.handle}</a></h2>
                   <p className="small">{a.ref.platform} · {a.connected ? (a.last_seen ? <>last visit <Time iso={a.last_seen} /></> : 'connected, not visited yet') : 'disconnected'}</p>
