@@ -18,6 +18,7 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - An invite-management page for the founding team instead of the admin API.
 - Before real money: clear the four advisories `pnpm audit` reports (December 26, 2026), all inside WDK's dependencies: `ws` 8.21.0 (high) through ethers 6.17.0; `axios` 1.20.0 (one high, one moderate) and `semver` 7.7.1 (moderate) through TronWeb. A WDK release that updates them is best; otherwise pnpm overrides, tested on every family.
 - Node 26 for the image: install pnpm without corepack, which Node dropped in 25, and move `@types/node` with it.
+- Let a signed-in person change their password from the console, and add a recovery option that doesn't need the operator.
 - `wallet_invoice` for receiving on Lightning.
 - Sealed or chained wallet ledger.
 

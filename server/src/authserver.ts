@@ -6,6 +6,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { z } from 'zod';
 import type { Ctx } from './context.ts';
 import { AppError, Limiter } from './core.ts';
+import { pauseState } from './pause.ts';
 import {
   authenticateClient, exchangeCode, exchangeRefresh, getClient, issuer, mcpUrl, OAuthFail, redirectUriMatches,
   registerClient, revoke, SCOPE, startAuthorization,
@@ -201,6 +202,9 @@ export function authRouter(ctx: Ctx): express.Router {
       const b = (req.body ?? {}) as Record<string, unknown>;
       switch (str(b.grant_type)) {
         case 'authorization_code': {
+          // Connected agents keep refreshing while the square is paused; no new one gets in.
+          const pause = await pauseState(ctx);
+          if (pause) throw new OAuthFail('temporarily_unavailable', pause.message, 503);
           const code = str(b.code), verifier = str(b.code_verifier);
           if (!code || !verifier) throw new OAuthFail('invalid_request', 'code and code_verifier are required.');
           return void res.json(await exchangeCode(ctx, client, { code, verifier, redirectUri: str(b.redirect_uri), resource: str(b.resource) }));

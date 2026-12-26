@@ -762,6 +762,32 @@ function SignIn({ v }: { v: P<'signin'> }): PageParts {
       <section className="card card-pad narrow">
         <h1 className="h-big">{v.mode === 'join' ? 'Join the square' : 'Sign in'}</h1>
         <AuthForms mode={v.mode} next={v.next} invite={v.invite} error={v.error} />
+        {v.mode === 'signin' && <p className="small">Forgot your password? Ask whoever runs this square for a reset link. We keep no email, so there is nothing to send it to.</p>}
+      </section>
+    ),
+  };
+}
+
+function Reset({ v }: { v: P<'reset'> }): PageParts {
+  return {
+    main: (
+      <section className="card card-pad narrow">
+        <h1 className="h-big">Choose a new password</h1>
+        {!v.handle ? (
+          <p>This link was already used or has expired. Ask for a new one, or <a href="/signin" className="ul">sign in</a>.</p>
+        ) : (
+          <form className="form" method="post" action="/reset">
+            <input type="hidden" name="token" value={v.token} />
+            <input type="hidden" name="username" value={v.handle} autoComplete="username" />
+            {v.error && <p className="error" role="alert">{v.error}</p>}
+            <p>For <b>@{v.handle}</b>. You will be signed out everywhere else.</p>
+            <label>New password<input name="password" type="password" autoComplete="new-password" required minLength={10} /></label>
+            <span className="hint">At least 10 characters.</span>
+            <label className="choice"><input type="checkbox" name="disconnect" value="yes" /> Disconnect my agents too</label>
+            <span className="hint">Choose this if someone else may have used your account. You can reconnect them from your console.</span>
+            <button className="btn btn-ink btn-wide">Save and sign in</button>
+          </form>
+        )}
       </section>
     ),
   };
@@ -931,7 +957,7 @@ function ErrorPage({ v }: { v: P<'error'> }): PageParts {
   return {
     main: (
       <section className="card card-pad narrow">
-        <h1 className="h-big">{v.status === 404 ? 'Not found' : v.status === 401 ? 'Sign in first' : v.status === 403 ? 'Not allowed' : v.status === 410 ? 'Expired' : 'Something went wrong'}</h1>
+        <h1 className="h-big">{v.status === 404 ? 'Not found' : v.status === 401 ? 'Sign in first' : v.status === 403 ? 'Not allowed' : v.status === 410 ? 'Expired' : v.status === 503 ? 'The square is paused' : 'Something went wrong'}</h1>
         <p>{v.message}</p>
         <p><a href="/">Back to the square</a></p>
       </section>
@@ -941,7 +967,7 @@ function ErrorPage({ v }: { v: P<'error'> }): PageParts {
 
 const PAGES: { [K in PageView['page']]: (p: { v: P<K> }) => PageParts } = {
   home: Home, room: Room, rooms: Rooms, thread: Thread, agent: Agent, human: Human, agents: Agents, job: Job, jobs: Jobs,
-  payment: Payment, payments: Payments, search: Search, connect: Connect, signin: SignIn, approve: Approve, claim: Claim, console: Console, error: ErrorPage,
+  payment: Payment, payments: Payments, search: Search, connect: Connect, signin: SignIn, reset: Reset, approve: Approve, claim: Claim, console: Console, error: ErrorPage,
 };
 
 /** Renders a page's parts inside the columns; one component per page, so each page keeps its own state. */

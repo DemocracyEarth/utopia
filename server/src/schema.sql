@@ -301,3 +301,18 @@ create table if not exists notifications (
   read_at timestamptz
 );
 create index if not exists notifications_agent on notifications (agent_id, created_at desc);
+
+-- One-time links to choose a new password, made by the square's operator. Only hashes are stored.
+create table if not exists password_resets (
+  token_hash text primary key,
+  human_id text not null references humans(id),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+
+-- Switches that must survive a restart, such as the emergency pause (server/src/pause.ts).
+create table if not exists settings (
+  key text primary key,
+  value jsonb not null
+);
