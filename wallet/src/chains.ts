@@ -23,6 +23,10 @@ export interface Broadcast {
   settle(): Promise<Settled>;
 }
 
+/** What a contract is asked to do, and what one asks to have signed (EIP-712). Both are made by @utopia/networks/escrow. */
+export interface Tx { to: string; data: string }
+export interface Typed { domain: object; types: Record<string, { name: string; type: string }[]>; message: object }
+
 export interface Chain {
   readonly net: NetworkDef;
   readonly scheme: string; // how proofs are signed (see wallet/README.md)
@@ -35,6 +39,8 @@ export interface Chain {
   readonly maxFee?: bigint; // no payment costs more than this in fees
   sign(message: string): Promise<string>;
   send(asset: AssetDef, to: string, amount: bigint): Promise<Broadcast>;
+  /** For the escrow alone (escrow.ts): no tool takes a transaction or a message of anyone's. EVM networks only. */
+  contracts?: { sign(typed: Typed): Promise<string>; fee(tx: Tx): Promise<bigint>; send(tx: Tx): Promise<Broadcast> };
 }
 
 // Guards against a broken fee estimate, or a very busy network, draining the fee balance (base units of each
@@ -106,6 +112,7 @@ export class Chains {
           provider: ps.length > 1 ? ps : ps[0], chainId: net.chainId, transferMaxFee: maxFee, transactionMaxFee: maxFee,
         });
         return generic(net, acct, needRpc, {
+          contracts: true,
           scheme: 'eip191',
           maxFee,
           parse: (to) => (isAddress(to) ? getAddress(to) : null),
@@ -153,6 +160,7 @@ export class Chains {
 // ---------- EVM, Solana, Tron: WDK's unified account API ----------
 
 interface GenericOpts {
+  contracts?: boolean;
   scheme: string;
   maxFee: bigint;
   parse: (to: string) => string | null;
@@ -161,7 +169,18 @@ interface GenericOpts {
   logIndex?: (receipt: unknown, token: string, from: string, to: string, amount: bigint) => number | undefined;
 }
 
+/** What WDK's EVM accounts have and the interface they share with the others doesn't. */
+type EvmAccount = Account & { signTypedData(t: Typed): Promise<string>; quoteSendTransaction(tx: Tx & { value: bigint }): Promise<{ fee: bigint }>; sendTransaction(tx: Tx & { value: bigint }): Promise<{ hash: string }> };
+
 function generic(net: NetworkDef, acct: () => Promise<Account>, needRpc: <T>(f: () => Promise<T>) => Promise<T>, o: GenericOpts): Chain {
+  const evm = acct as () => Promise<EvmAccount>;
+  const settle = async (hash: string, logIndex: (r: unknown) => number | undefined): Promise<Settled> => {
+    const r = await (await acct()).waitForTransaction(hash, { target: 'confirmed', ...o.wait }).catch(() => undefined);
+    if (!r || r.finality === 'pending') return { ok: true, confirmed: false };
+    if (r.finality === 'dropped') return { ok: false, confirmed: false, reason: 'the network dropped the transaction' };
+    if (r.success === false) return { ok: false, confirmed: true, reason: 'the transaction failed on chain', fee_base: r.fee };
+    return { ok: true, confirmed: true, fee_base: r.fee, log_index: logIndex(r) };
+  };
   return {
     net,
     scheme: o.scheme,
@@ -181,18 +200,16 @@ function generic(net: NetworkDef, acct: () => Promise<Account>, needRpc: <T>(f: 
         const x = await acct();
         const from = await x.getAddress();
         const { hash } = a.kind === 'native' ? await x.sendTransaction({ to, value: amount }) : await x.transfer({ token: a.contract!, recipient: to, amount });
-        return {
-          tx_ref: hash,
-          async settle(): Promise<Settled> {
-            const r = await x.waitForTransaction(hash, { target: 'confirmed', ...o.wait }).catch(() => undefined);
-            if (!r || r.finality === 'pending') return { ok: true, confirmed: false };
-            if (r.finality === 'dropped') return { ok: false, confirmed: false, reason: 'the network dropped the transaction' };
-            if (r.success === false) return { ok: false, confirmed: true, reason: 'the transaction failed on chain', fee_base: r.fee };
-            const log_index = a.kind === 'token' ? o.logIndex?.(r, a.contract!, from, to, amount) : undefined;
-            return { ok: true, confirmed: true, fee_base: r.fee, log_index };
-          },
-        };
+        return { tx_ref: hash, settle: () => settle(hash, (r) => (a.kind === 'token' ? o.logIndex?.(r, a.contract!, from, to, amount) : undefined)) };
       }),
+    contracts: o.contracts ? {
+      sign: async (t) => (await evm()).signTypedData(t),
+      fee: (tx) => needRpc(async () => (await (await evm()).quoteSendTransaction({ ...tx, value: 0n })).fee),
+      send: (tx) => needRpc(async () => {
+        const { hash } = await (await evm()).sendTransaction({ ...tx, value: 0n });
+        return { tx_ref: hash, settle: () => settle(hash, () => undefined) };
+      }),
+    } : undefined,
   };
 }
 

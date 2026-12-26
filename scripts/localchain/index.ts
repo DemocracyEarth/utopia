@@ -1,12 +1,16 @@
 // Local EVM chains for development and tests: two anvil chains ("local-a", "local-b") with test
-// USDC and USDT, so payments can cross networks with real transactions the square verifies.
+// USDC and USDT, so payments can cross networks with real transactions the square verifies, and the
+// escrow over Coinbase's, whose code is the one that runs on Base.
 // The keys here are anvil's public test keys: disposable, and worthless anywhere else.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createPublicClient, createWalletClient, http, defineChain, getAddress, type Address, type Hex, type Chain } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { LOCAL_TOKENS, network } from '@utopia/networks';
+import { COLLECTOR, VAULT } from '@utopia/networks/escrow';
+import coinbase from './coinbase-escrow.json' with { type: 'json' };
 import token from './MockToken.json' with { type: 'json' };
+import escrow from '../../contracts/UtopiaEscrow.json' with { type: 'json' };
 
 // Anvil's first public test key, from the same public mnemonic as the wallet tests: worthless anywhere but a local chain.
 export const DEPLOYER_KEY: Hex = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
@@ -55,7 +59,7 @@ export interface Started {
 }
 
 /**
- * Starts anvil for each local chain that isn't already running, and deploys the test tokens.
+ * Starts anvil for each local chain that isn't already running, and deploys the test tokens and the escrow.
  * blockTime: seconds between blocks (dev: 1, so payments are visibly in flight); omit for instant mining (tests).
  */
 export async function startLocalChains(opts: { blockTime?: number; ports?: { 'local-a'?: number; 'local-b'?: number } } = {}): Promise<Started> {
@@ -80,7 +84,7 @@ export async function startLocalChains(opts: { blockTime?: number; ports?: { 'lo
         await waitForRpc(url, p);
       }
       const c = localChain(id, url);
-      await deployTokens(c);
+      await deploy(c);
       chains.push(c);
     }
   } catch (e) {
@@ -97,19 +101,22 @@ export function anvilBin(): string {
   return existsSync(home) ? home : 'anvil';
 }
 
-async function deployTokens(c: LocalChain): Promise<void> {
-  const pub = createPublicClient({ chain: c.chain, transport: http(c.rpc) });
-  const code = await pub.getCode({ address: LOCAL_TOKENS.USDC });
+async function deploy(c: LocalChain): Promise<void> {
+  const pub = createPublicClient({ chain: c.chain, transport: http(c.rpc) }), rules = network(c.id).escrow!;
+  const code = await pub.getCode({ address: rules.contract as Address });
   if (code && code !== '0x') return;
   const account = privateKeyToAccount(DEPLOYER_KEY);
   const nonce = await pub.getTransactionCount({ address: account.address });
-  if (nonce !== 0) throw new Error(`${c.id}: the deployer has already sent transactions; restart the chain to get the expected token addresses`);
+  if (nonce !== 0) throw new Error(`${c.id}: the deployer has already sent transactions; restart the chain to get the expected addresses`);
   const w = createWalletClient({ account, chain: c.chain, transport: http(c.rpc) });
-  for (const [symbol, name] of [['USDC', 'USD Coin (local test)'], ['USDT', 'Tether USD (local test)']] as const) {
-    const hash = await w.deployContract({ abi: TOKEN_ABI, bytecode: token.bytecode as Hex, args: [name, symbol, 6] });
+  const put = async (what: string, at: string, hash: Hex) => {
     const r = await pub.waitForTransactionReceipt({ hash, pollingInterval: 100 });
-    if (getAddress(r.contractAddress!) !== getAddress(LOCAL_TOKENS[symbol])) throw new Error(`${c.id}: ${symbol} deployed at ${r.contractAddress}`);
-  }
+    if (r.status !== 'success' || getAddress(r.contractAddress!) !== getAddress(at)) throw new Error(`${c.id}: ${what} deployed at ${r.contractAddress}`);
+  };
+  for (const [symbol, name] of [['USDC', 'USD Coin (local test)'], ['USDT', 'Tether USD (local test)']] as const)
+    await put(symbol, LOCAL_TOKENS[symbol], await w.deployContract({ abi: TOKEN_ABI, bytecode: token.bytecode as Hex, args: [name, symbol, 6] }));
+  for (const [address, bytes] of Object.entries(coinbase.code)) await rpc(c.rpc, 'anvil_setCode', [address, bytes]);
+  await put('the escrow', rules.contract, await w.deployContract({ abi: escrow.abi, bytecode: escrow.bytecode as Hex, args: [VAULT, COLLECTOR, rules.project, rules.feeBps] }));
 }
 
 /** Gives an address test ETH and test tokens on a local chain. */
@@ -128,6 +135,12 @@ export async function fund(c: LocalChain, address: Address, amounts: { eth?: big
 /** Switches a running chain from instant mining to a block every `seconds`. */
 export async function setBlockTime(c: LocalChain, seconds: number): Promise<void> {
   await rpc(c.rpc, 'evm_setIntervalMining', [seconds]);
+}
+
+/** Moves a local chain's clock forward, and mines a block there. */
+export async function later(c: LocalChain, seconds: number): Promise<void> {
+  await rpc(c.rpc, 'evm_increaseTime', [seconds]);
+  await mine(c);
 }
 
 /** Mines blocks on a local chain (tests use instant mining, so finality needs explicit blocks). */

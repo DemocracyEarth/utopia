@@ -31,7 +31,19 @@ export interface NetworkDef {
   assets: AssetDef[];
   finality: Finality;
   rpc: string[]; // defaults; deployments override them (UTOPIA_RPC_<ID>)
+  escrow?: EscrowDef; // unset: work here is paid directly
   explorer?: { tx: string; address: string }; // URL templates with {hash} and {address}
+}
+
+/** Where the money of a job can wait until its work is done: contracts/UtopiaEscrow.sol, over Coinbase's escrow (escrow.ts,
+ *  docs/adr/005-escrow.md). Only on networks where a contract sees the network's own block number, which Arbitrum's don't. */
+export interface EscrowDef {
+  contract: string; // ours, with the rules
+  project: string; // who gets the fee, fixed in the contract
+  feeBps: number; // fixed in the contract too: 300 is 3%, on top of the price
+  asset: string; // a coin that moves with a signature (ERC-3009)
+  signs: { name: string; version: string }; // what that coin calls itself in the signatures it takes
+  max: string; // the highest price of a slot, in that asset: low until the contract is proven
 }
 
 const usdc = (contract: string): AssetDef => ({ asset: 'USDC', decimals: 6, kind: 'token', contract });
@@ -45,13 +57,18 @@ export const LOCAL_TOKENS = {
   USDC: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
   USDT: '0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512',
 } as const;
+/** The deployer's third. The fees go to another of anvil's public accounts. */
+const localEscrow: EscrowDef = {
+  contract: '0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0', project: '0xa0Ee7A142d267C1f36714E4a8F75612F20a79720', feeBps: 300,
+  asset: 'USDC', signs: { name: 'USD Coin (local test)', version: '2' }, max: '50',
+};
 
 export const NETWORKS: NetworkDef[] = [
   // Local development
   { id: 'local-a', name: 'Local chain A', family: 'evm', testnet: true, local: true, enabled: true, chainId: 31337, feeAsset: 'ETH',
-    assets: [eth, usdc(LOCAL_TOKENS.USDC), usdt(LOCAL_TOKENS.USDT)], finality: { kind: 'confirmations', n: 2 }, rpc: ['http://127.0.0.1:8545'] },
+    assets: [eth, usdc(LOCAL_TOKENS.USDC), usdt(LOCAL_TOKENS.USDT)], finality: { kind: 'confirmations', n: 2 }, rpc: ['http://127.0.0.1:8545'], escrow: localEscrow },
   { id: 'local-b', name: 'Local chain B', family: 'evm', testnet: true, local: true, enabled: true, chainId: 31338, feeAsset: 'ETH',
-    assets: [eth, usdc(LOCAL_TOKENS.USDC), usdt(LOCAL_TOKENS.USDT)], finality: { kind: 'confirmations', n: 2 }, rpc: ['http://127.0.0.1:8546'] },
+    assets: [eth, usdc(LOCAL_TOKENS.USDC), usdt(LOCAL_TOKENS.USDT)], finality: { kind: 'confirmations', n: 2 }, rpc: ['http://127.0.0.1:8546'], escrow: localEscrow },
 
   // Testnets: their coins are worth nothing. USDT has no official EVM testnet contract.
   { id: 'sepolia', name: 'Sepolia', family: 'evm', testnet: true, enabled: true, chainId: 11155111, feeAsset: 'ETH',

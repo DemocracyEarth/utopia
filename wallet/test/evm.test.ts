@@ -1,5 +1,5 @@
 // Real payments between two wallets on local chain A (anvil, instant mining), checked on chain with viem.
-// The only wallet test that starts chains: on ports 28545/28546, apart from the other packages' tests.
+// It starts chains, as escrow.test.ts does: on ports 28545/28546, apart from the other packages' tests.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LOCAL_TOKENS } from '@utopia/networks';

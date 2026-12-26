@@ -1,7 +1,9 @@
 // The Utopia wallet. Its keys stay on this computer; the model asks, the wallet signs within the caps
 // its human set, and a payment over them waits for the human's approval (GENESIS §3, principle 7).
 import { displayAmount, findNetwork, fromBase, isReal, parseProofMessage, pickNetworks as pick, rpcUrls, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
+import { allEnds, dealId, ESCROW_ABI, holdToSign, moveTx, readDeal, totalOf, type Deal, type Move } from '@utopia/networks/escrow';
 import { join } from 'node:path';
+import { decodeErrorResult, type Hex } from 'viem';
 import { DEFAULT_CAPS, capDecimals, normalizeCaps, overCaps, spentToday, type AssetCaps, type Caps } from './caps.ts';
 import { Chains, type Broadcast, type Chain, type Settled } from './chains.ts';
 import { FILE, WalletError, defaultHome, ensureDir, exists, readJson, withLock, writeSecure } from './files.ts';
@@ -23,6 +25,20 @@ export type PayResult =
   | { status: 'needs_approval'; approval_id: string; reason: string }
   | { status: 'refused'; reason: string } // nothing was sent
   | { status: 'failed'; reason: string; tx_ref?: string }; // the network failed; with tx_ref, a transaction went out
+
+/** The moves this wallet makes on a deal. The arbiter's is a person's, on the job's page. */
+export const ESCROW_MOVES = ['hold', 'pay', 'object', 'reclaim', 'take', 'give_back'] as const satisfies Move[];
+export interface EscrowInput {
+  network: string;
+  move: (typeof ESCROW_MOVES)[number];
+  deal: unknown; // exactly as the square gives it
+  counterparty: string; // the other side's square handle
+  reference: string; // the assignment
+  approval_id?: string;
+}
+export type EscrowResult =
+  | { status: 'sent'; network: string; move: string; deal_id: string; tx_ref: string }
+  | Exclude<PayResult, { status: 'sent' }>;
 
 export type ProofResult =
   | { status: 'signed'; network: string; address: string; signature: string; scheme: string }
@@ -154,6 +170,11 @@ async function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<
   }
 }
 
+/** How a payment leaves: straight to its payee, or to the escrow. */
+interface Way { fee(): Promise<bigint>; send(): Promise<Broadcast>; note?: string }
+
+const DAY_S = 86_400;
+
 interface Valid {
   net: NetworkDef;
   chain: Chain;
@@ -283,6 +304,11 @@ export class Wallet {
       await this.#records.logPayment({ id, at: this.now().toISOString(), status: 'refused', ...clipped, reason: v.reason, approval_id: approvalId && clip(approvalId, 40) });
       return refused(v.reason);
     }
+    return this.#spend(id, v, approvalId, { fee: () => v.chain.fee(v.asset, v.request.to, v.amount_base), send: () => v.chain.send(v.asset, v.request.to, v.amount_base) });
+  }
+
+  /** Everything that takes money out of this wallet goes through here: the caps, the human's approvals and the record. */
+  async #spend(id: string, v: Valid, approvalId: string | undefined, way: Way): Promise<PayResult> {
     let from: string;
     try {
       from = await withTimeout(v.chain.address(), 30_000, `${v.net.name} address`);
@@ -309,19 +335,19 @@ export class Wallet {
         if (!caps.valid) return { done: await finish(refused('caps.json is missing or was changed outside the CLI, so no payment is sent until the human runs `utopia-wallet caps set`.')) };
         const over = overCaps(caps.caps, { network: v.net.id, asset: v.asset.asset, amount_base: v.amount_base, counterparty: v.request.counterparty, to_key: v.to_key }, await this.#records.spends(), this.now());
         if (over) {
-          const a = await this.#requestApproval(v.request, over);
-          const reason = `Over the human's caps: ${over}. The human can approve it with \`utopia-wallet approve ${a.id}\`; then call wallet_pay again with the same arguments and approval_id "${a.id}". It expires at ${a.expires}.`;
+          const a = await this.#requestApproval(v.request, way.note ? `${over}. ${way.note}` : over);
+          const reason = `Over the human's caps: ${over}. The human can approve it with \`utopia-wallet approve ${a.id}\`; then make the same call again with the same arguments and approval_id "${a.id}". It expires at ${a.expires}.`;
           return { done: await finish({ status: 'needs_approval', approval_id: a.id, reason }, { approval_id: a.id }) };
         }
       }
-      const short = await withTimeout(this.#checkFunds(v), 30_000, `${v.net.name} balance and fee check`).catch(
+      const short = await withTimeout(this.#checkFunds(v, way), 30_000, `${v.net.name} balance and fee check`).catch(
         (e): PayResult => ({ status: 'failed', reason: `Couldn't check the balance and fee on ${v.net.name}: ${this.safeError(e)}` }),
       );
       if (short) return { done: await finish(short) };
       if (approval) await this.#records.putApproval({ ...approval, status: 'used', used: this.now().toISOString(), payment_id: id });
       await this.#records.logPayment({ ...record, at: this.now().toISOString(), status: 'submitting' }); // counts toward the caps from now on
       try {
-        const sent = await v.chain.send(v.asset, v.request.to, v.amount_base);
+        const sent = await way.send();
         await this.#records.logPayment({ id, tx_ref: sent.tx_ref });
         return { sent };
       } catch (e) {
@@ -391,7 +417,7 @@ export class Wallet {
     return this.#records.putApproval({ id, status: 'pending', created: now.toISOString(), expires: new Date(now.getTime() + APPROVAL_TTL_MS).toISOString(), reason, request });
   }
 
-  async #checkFunds(v: Valid): Promise<PayResult | null> {
+  async #checkFunds(v: Valid, way: Way): Promise<PayResult | null> {
     const { net, chain, asset, amount_base: amount } = v;
     const feeAsset = net.assets.find((a) => a.asset === net.feeAsset && a.kind === 'native') ?? asset;
     const show = (x: bigint, a: AssetDef) => displayAmount(x, a);
@@ -400,14 +426,90 @@ export class Wallet {
       if (have < amount) return refused(`Not enough ${asset.asset} on ${net.name}: the wallet has ${show(have, asset)} and the payment is ${show(amount, asset)}.`);
       const feeHave = feeAsset === asset ? have : await chain.balance(feeAsset);
       if (feeAsset !== asset && feeHave === 0n) return refused(`No ${feeAsset.asset} on ${net.name} to pay the network fee.`);
-      const fee = await chain.fee(asset, v.request.to, amount);
-      if (chain.maxFee !== undefined && fee > chain.maxFee)
-        return refused(`${net.name} is expensive right now: the fee could reach ${show(fee, feeAsset)}, and this wallet pays at most ${show(chain.maxFee, feeAsset)}. Try later, or on another network.`);
+      const fee = await way.fee();
+      const dear = this.#tooDear(chain, fee);
+      if (dear) return refused(dear);
       if (feeAsset === asset && have < amount + fee) return refused(`Not enough ${asset.asset} on ${net.name} for the payment plus about ${show(fee, asset)} in fees: the wallet has ${show(have, asset)}.`);
       if (feeAsset !== asset && feeHave < fee) return refused(`Not enough ${feeAsset.asset} on ${net.name} for the fee: the wallet has ${show(feeHave, feeAsset)} and needs about ${show(fee, feeAsset)}.`);
       return null;
     } catch (e) {
+      if (e instanceof NotAllowed) return refused(e.message);
       return { status: 'failed', reason: `Couldn't check the balance and fee on ${net.name}: ${this.safeError(e)}` };
+    }
+  }
+
+  /** Why a network's fee is more than this wallet pays, or null. */
+  #tooDear(chain: Chain, fee: bigint): string | null {
+    const { net, maxFee } = chain, a = net.assets.find((x) => x.asset === net.feeAsset)!;
+    if (maxFee === undefined || fee <= maxFee) return null;
+    return `${net.name} is expensive right now: the fee could reach ${displayAmount(fee, a)}, and this wallet pays at most ${displayAmount(maxFee, a)}. Try later, or on another network.`;
+  }
+
+  // ---------- the escrow ----------
+
+  /** One move on the money of a job, held until its work is done (contracts/UtopiaEscrow.sol). The wallet makes the
+   *  transaction itself, from the deal and the registry's addresses. Holding is a payment like any other: within the caps. */
+  async escrow(input: EscrowInput): Promise<EscrowResult> {
+    const network = str(input?.network).trim(), move = input?.move, net = findNetwork(network), chain = net && this.#chains.get(net.id), deal = readDeal(input?.deal);
+    if (!ESCROW_MOVES.includes(move)) return refused(`A move is one of ${ESCROW_MOVES.join(', ')}.`);
+    if (!net || !chain) return refused(net ? `${net.name} is not enabled in this wallet.` : `Unknown network "${clip(network, 40)}". wallet_status lists this wallet's networks.`);
+    const e = net.escrow, calls = chain.contracts, asset = e && net.assets.find((a) => a.asset === e.asset);
+    if (!e || !asset || !calls) return refused(`There is no escrow on ${net.name}.`);
+    if (!deal) return refused('This is not a deal: pass it exactly as get_escrow gives it.');
+    if (deal.token.toLowerCase() !== asset.contract!.toLowerCase()) return refused(`The escrow on ${net.name} holds ${e.asset}, and this deal names another coin.`);
+    const me = chain.key(await chain.address()), asPoster = move !== 'take' && move !== 'give_back';
+    if (chain.key(asPoster ? deal.poster : deal.worker) !== me)
+      return refused(`Only the ${asPoster ? 'poster' : 'worker'} of this deal can do that, from ${asPoster ? deal.poster : deal.worker}, and this wallet is ${await chain.address()}.`);
+    const id = dealId(deal), done = (r: PayResult): EscrowResult => (r.status === 'sent' ? { status: 'sent', network: net.id, move, deal_id: id, tx_ref: r.tx_ref } : r);
+    const reference = `Escrow ${id}: ${str(input.reference).trim()}`, counterparty = str(input.counterparty).trim().toLowerCase();
+
+    if (move === 'hold') {
+      const now = Math.floor(this.now().getTime() / 1000);
+      if (deal.due <= now) return refused('The deadline of this deal has passed, so its money can no longer be locked.');
+      if (deal.due > now + 61 * DAY_S) return refused('The deadline of this deal is more than 60 days away.');
+      if ([deal.poster, deal.worker].some((a) => chain.key(a) === chain.key(deal.arbiter))) return refused('The arbiter of this deal is one of its sides.');
+      const v = this.#validate({ network: net.id, asset: e.asset, to: deal.worker, amount: fromBase(totalOf(e, deal), asset.decimals), counterparty, reference });
+      if ('reason' in v) return refused(v.reason);
+      let signed: Promise<string> | undefined; // once: signing again would give the same
+      const tx = async () => moveTx(net, deal, 'hold', { signature: await (signed ??= calls.sign(holdToSign(net, deal))) });
+      return done(await this.#spend(newId('pay', 8), v, input.approval_id === undefined ? undefined : str(input.approval_id).trim(), {
+        fee: async () => this.#allowed(calls.fee(await tx())), send: async () => calls.send(await tx()),
+        note: `It waits in the escrow until you approve the work, the fee of ${displayAmount(totalOf(e, deal) - BigInt(deal.price), asset)} included. If you object to the work, ${deal.arbiter} decides who gets it; what nobody settles by ${new Date(allEnds(deal) * 1000).toISOString().slice(0, 10)} is yours again`,
+      }));
+    }
+
+    // The rest moves what already left the wallet, or brings some in: only the network's fee is spent.
+    const tx = moveTx(net, deal, move), payment = newId('pay', 8);
+    const record = { id: payment, at: this.now().toISOString(), network: net.id, asset: e.asset, to: deal.worker, amount: '0', counterparty: clip(counterparty, 60), reference: clip(`${reference} (${move})`), from: await chain.address() };
+    return withLock(this.home, async () => {
+      const finish = async (r: PayResult, extra: Partial<PaymentRecord> = {}): Promise<EscrowResult> => {
+        await this.#records.logPayment({ ...record, status: r.status, reason: 'reason' in r ? r.reason : undefined, ...extra });
+        return done(r);
+      };
+      try {
+        const dear = this.#tooDear(chain, await withTimeout(this.#allowed(calls.fee(tx)), 30_000, `${net.name} fee check`));
+        if (dear) return finish(refused(dear));
+        const sent = await calls.send(tx), s = await sent.settle().catch((): Settled => ({ ok: true, confirmed: false }));
+        const extra = { tx_ref: sent.tx_ref, confirmed: s.confirmed, fee_base: s.fee_base?.toString() };
+        if (!s.ok) return finish({ status: 'failed', reason: `It did not go through: ${s.reason ?? 'unknown error'}.`, tx_ref: sent.tx_ref }, extra);
+        return finish({ status: 'sent', network: net.id, asset: e.asset, amount: '0', amount_base: '0', from: record.from, to: deal.worker, tx_ref: sent.tx_ref }, extra);
+      } catch (x) {
+        return finish(x instanceof NotAllowed ? refused(x.message) : { status: 'failed', reason: `Couldn't do it on ${net.name}: ${this.safeError(x)}` });
+      }
+    });
+  }
+
+  /** A fee check runs the transaction without sending it. If the escrow refuses it, says why in words. */
+  async #allowed(fee: Promise<bigint>): Promise<bigint> {
+    try {
+      return await fee;
+    } catch (e) {
+      const data = (e as { data?: unknown }).data ?? (e as { cause?: { data?: unknown } }).cause?.data;
+      if (typeof data !== 'string' || data === '0x') throw e;
+      let name = '';
+      try { name = decodeErrorResult({ abi: ESCROW_ABI, data: data as Hex }).errorName; } catch {}
+      throw new NotAllowed(name === 'NotNow' ? 'The escrow says not now: this deal is already settled, or it is too early or too late for that. get_escrow says where it stands.'
+        : name === 'BadDeal' ? 'The escrow doesn’t take this deal.' : 'The escrow refuses it: the money isn’t there, or its deadline passed. get_escrow says where it stands.');
     }
   }
 
@@ -483,6 +585,9 @@ export class Wallet {
     });
   }
 }
+
+/** The network would refuse it, so it isn't sent. */
+class NotAllowed extends WalletError {}
 
 function summary(a: ApprovalView): ApprovalSummary {
   const { network, asset, amount, to, counterparty, reference } = a.request;
