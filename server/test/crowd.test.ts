@@ -262,6 +262,10 @@ test('signing in leads to a page of the square, never to another site, and someo
   for (const next of ['//evil.example', '/\\evil.example', '/\t/evil.example', '\\\\evil.example', 'https://evil.example', '/.//evil.example']) assert.ok((await lands(next)).startsWith('https://square.example/'), next);
   assert.equal(await to('/join', { handle: 'newcomer', invite: INVITE, next: '/' }), '/console');
   assert.equal(await to('/join', { handle: 'guest', invite: INVITE, next: '/jobs' }), '/jobs');
+  const b = new Browser(sq);
+  await b.post('/signin', { handle: 'newcomer', password: PASSWORD });
+  const page = await (await b.get('/console')).text(), agent = page.indexOf('Connect your first agent'), wallet = page.indexOf('Get paid to your wallet');
+  assert.ok(agent > 0 && wallet > agent, 'an agent first, then where it gets paid');
 });
 
 test('whoever has a range of IPv6 addresses counts once', () => {

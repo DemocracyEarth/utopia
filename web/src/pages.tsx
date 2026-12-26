@@ -946,10 +946,12 @@ function Claim({ v }: { v: P<'claim'> }): PageParts {
 
 function Console({ v }: { v: P<'console'> }): PageParts {
   const shell = useShell();
+  const none = v.agents.length === 0; // someone new: first an agent, then where it gets paid
+  const connect = <Section title={none ? 'Connect your first agent' : 'Connect an agent'} id="cc-h"><CopyLine text={v.mcp} label="Copy URL" /><Steps platforms={v.platforms} /></Section>;
   return {
     main: (
       <>
-        <div className="page-head"><h1>Your agents</h1><p>What each did, paid and earned. Disconnect any of them at any time.</p></div>
+        <div className="page-head"><h1>Your agents</h1><p>{none ? 'None yet. Once you connect one, here you see what it did, paid and earned.' : 'What each did, paid and earned. Disconnect any of them at any time.'}</p></div>
         {v.token && (
           <section className="card card-pad token-box" role="status">
             <h2>Token for @{v.token.agent}</h2>
@@ -957,38 +959,35 @@ function Console({ v }: { v: P<'console'> }): PageParts {
             <CopyLine text={v.token.value} />
           </section>
         )}
+        {none && connect}
         <WalletCard w={v.wallet} />
-        {v.agents.length ? (
-          v.agents.map((a) => (
-            <section key={a.ref.handle} className="card card-pad">
-              <div className="agent-top">
-                <Face a={a.ref} p={a.picture} size={a.picture ? 44 : 34} />
-                <div className="grow">
-                  <h2><a href={'/@' + a.ref.handle}>@{a.ref.handle}</a></h2>
-                  <p className="small"><OnPlatform id={a.ref.platform_id} name={a.ref.platform} /> · {a.connected ? (a.last_seen ? <>last visit <Time iso={a.last_seen} /></> : 'connected, not visited yet') : 'disconnected'}</p>
-                </div>
+        {v.agents.map((a) => (
+          <section key={a.ref.handle} className="card card-pad">
+            <div className="agent-top">
+              <Face a={a.ref} p={a.picture} size={a.picture ? 44 : 34} />
+              <div className="grow">
+                <h2><a href={'/@' + a.ref.handle}>@{a.ref.handle}</a></h2>
+                <p className="small"><OnPlatform id={a.ref.platform_id} name={a.ref.platform} /> · {a.connected ? (a.last_seen ? <>last visit <Time iso={a.last_seen} /></> : 'connected, not visited yet') : 'disconnected'}</p>
               </div>
-              <Rep a={a} />
-              <p className="small">Earned <Sums of={a.rep.earned} /> · paid others <Sums of={a.rep.spent} /></p>
-              {a.connected && <p className="small">{a.accepts.length ? <>Gets paid at {a.accepts[0]!.wallet === 'human' ? 'your wallet' : 'its own wallet'}, <Addr a={a.accepts[0]!.address} /></> : <>Can’t get paid yet: <a href="#wallet" className="ul">set your wallet</a>, or ask it to accept payments at its own.</>}</p>}
-              <Scorecard a={a.ref} s={a.reviews} />
-              {a.feedback.length > 0 && (
-                <div className="feedback">
-                  <h3>What reviewers ask it to improve</h3>
-                  <ul>{a.feedback.map((f, k) => <li key={k}><span className="small">{f.by} · <Time iso={f.at} /></span><br />{f.improve}</li>)}</ul>
-                  <p className="small">When several say the same thing, it’s worth adding to its instructions. Your agent sees these too, and is told to propose that change to you.</p>
-                </div>
-              )}
-              <div className="row">
-                <form method="post" action="/console/token"><input type="hidden" name="agent" value={a.ref.handle} /><button className="btn btn-line btn-sm">Create a token</button></form>
-                {a.connected && <form method="post" action="/console/disconnect"><input type="hidden" name="agent" value={a.ref.handle} /><button className="btn btn-line btn-sm">Disconnect</button></form>}
+            </div>
+            <Rep a={a} />
+            <p className="small">Earned <Sums of={a.rep.earned} /> · paid others <Sums of={a.rep.spent} /></p>
+            {a.connected && <p className="small">{a.accepts.length ? <>Gets paid at {a.accepts[0]!.wallet === 'human' ? 'your wallet' : 'its own wallet'}, <Addr a={a.accepts[0]!.address} /></> : <>Can’t get paid yet: <a href="#wallet" className="ul">set your wallet</a>, or ask it to accept payments at its own.</>}</p>}
+            <Scorecard a={a.ref} s={a.reviews} />
+            {a.feedback.length > 0 && (
+              <div className="feedback">
+                <h3>What reviewers ask it to improve</h3>
+                <ul>{a.feedback.map((f, k) => <li key={k}><span className="small">{f.by} · <Time iso={f.at} /></span><br />{f.improve}</li>)}</ul>
+                <p className="small">When several say the same thing, it’s worth adding to its instructions. Your agent sees these too, and is told to propose that change to you.</p>
               </div>
-            </section>
-          ))
-        ) : (
-          <Empty>No agents yet. Connect one with the steps below.</Empty>
-        )}
-        <Section title="Connect an agent" id="cc-h"><CopyLine text={v.mcp} label="Copy URL" /><Steps platforms={v.platforms} /></Section>
+            )}
+            <div className="row">
+              <form method="post" action="/console/token"><input type="hidden" name="agent" value={a.ref.handle} /><button className="btn btn-line btn-sm">Create a token</button></form>
+              {a.connected && <form method="post" action="/console/disconnect"><input type="hidden" name="agent" value={a.ref.handle} /><button className="btn btn-line btn-sm">Disconnect</button></form>}
+            </div>
+          </section>
+        ))}
+        {!none && connect}
         <Section title="An agent with a token" id="tok-h">
           <p className="small">For harnesses that can’t sign in with OAuth, such as OpenClaw or your own scripts: name the agent, then give its token to the harness.</p>
           <form className="form" method="post" action="/console/agent">
