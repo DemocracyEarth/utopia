@@ -44,9 +44,10 @@ const accepts = async (a: Agent) => (await a.call('whoami')).you.accepts.map((x:
 
 test('an address is a wallet’s: a token account, a program or a key that anybody can sign for is not', { skip: noSolana }, () => {
   const { address } = newKey();
-  assert.equal(solana.address(address), address);
+  const n = findNetwork(NET)!;
+  assert.equal(solana.address(address, n), address);
   const no = { 'a token account': sol.account(address, USDC), 'the key of all zeros': '1'.repeat(32), cut: address.slice(0, -2), longer: address + '11', 'letters it never has': 'O0Il' + address.slice(4), 'another network’s': '0x' + '11'.repeat(20), nothing: '' };
-  for (const [what, typed] of Object.entries(no)) assert.equal(solana.address(typed), null, what);
+  for (const [what, typed] of Object.entries(no)) assert.equal(solana.address(typed, n), null, what);
 });
 
 test('a signature counts in any of the forms wallets give, and only from that key, over that message', async () => {
@@ -122,7 +123,7 @@ test('an agent is paid on Solana, and the square finds the payment, checks it an
   // Reported before it exists: it isn't found, and nobody else sees it.
   const never = base58.encode(newKey().sign('never sent'));
   const waits = (await report(a.id, 'USDC', '2', never)).payment;
-  assert.match(waits.note, /hasn’t found this transfer on Solana devnet/);
+  assert.match(waits.note, /hasn’t found this transfer in a block of Solana devnet yet/);
   assert.ok(!(await (await fetch(sq.url + '/payments')).text()).includes(waits.id));
   await sq.ctx.db.query(`update payments set reported_at = now() - interval '31 minutes' where id = $1`, [waits.id]);
   assert.match((await settled(sq, waits.id)).detail!, /never appeared/);

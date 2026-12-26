@@ -11,6 +11,7 @@ type Signed = { proof: Proof; signature: string };
 interface Found { key: string; name: string; icon: string; family: string; sign(start: (address?: string) => Promise<Proof | null>): Promise<Signed | null> }
 
 const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
 interface Provider { request(call: { method: string; params?: unknown[] }): Promise<unknown> }
 const evm = (key: string, name: string, icon: string, provider: Provider): Found => ({
@@ -22,21 +23,26 @@ const evm = (key: string, name: string, icon: string, provider: Provider): Found
 });
 
 interface Account { address: string; features: string[] }
-/** A wallet of the Wallet Standard, which Solana's use. */
+interface Connects { connect(how?: { purposes: readonly string[] }): Promise<{ accounts: Account[] }> }
+interface Signs { signMessage(input: { account: Account; message: Uint8Array }): Promise<{ signature: Uint8Array }[]> }
+/** A wallet of the Wallet Standard, which Solana's use, and some of Bitcoin's. */
 interface Standard {
   name: string; icon: string;
-  features: {
-    'standard:connect'?: { connect(): Promise<{ accounts: Account[] }> };
-    'solana:signMessage'?: { signMessage(input: { account: Account; message: Uint8Array }): Promise<{ signature: Uint8Array }[]> };
-  };
+  features: { 'standard:connect'?: Connects; 'solana:signMessage'?: Signs; 'bitcoin:connect'?: Connects; 'bitcoin:signMessage'?: Signs };
 }
-const solana = ({ name, icon, features }: Standard): Found => ({
-  key: 'solana ' + name, name, icon, family: 'solana',
-  async sign(start) {
-    const account = (await features['standard:connect']!.connect()).accounts.find((a) => a.features.includes('solana:signMessage')), proof = await start(account?.address);
-    return proof && { proof, signature: hex((await features['solana:signMessage']!.signMessage({ account: account!, message: new TextEncoder().encode(proof.message) }))[0]!.signature) };
-  },
-});
+/** What it signs for: one wallet can hold keys of both. */
+const standard = ({ name, icon, features }: Standard): Found[] =>
+  ([['solana', 'standard:connect', undefined, hex], ['bitcoin', 'bitcoin:connect', { purposes: ['payment'] }, base64]] as const).flatMap(([family, connect, how, text]): Found[] => {
+    const connects = features[connect], signs = features[`${family}:signMessage`];
+    if (!connects || !signs) return [];
+    return [{
+      key: `${family} ${name}`, name, icon, family,
+      async sign(start) {
+        const account = (await connects.connect(how)).accounts.find((a) => a.features.includes(`${family}:signMessage`)), proof = await start(account?.address);
+        return proof && { proof, signature: text((await signs.signMessage({ account: account!, message: new TextEncoder().encode(proof.message) }))[0]!.signature) };
+      },
+    }];
+  });
 
 /** The wallets in this browser. Each announces itself, by EIP-6963 or by the Wallet Standard; an older one for
  *  Ethereum only sits at window.ethereum. */
@@ -48,7 +54,7 @@ function useWallets(): Found[] {
       const { info, provider } = (e as CustomEvent<{ info: { uuid: string; name: string; icon: string }; provider: Provider }>).detail;
       add(evm(info.uuid, info.name, info.icon, provider));
     };
-    const api = { register: (...ws: Standard[]) => (ws.forEach((w) => w.features['standard:connect'] && w.features['solana:signMessage'] && add(solana(w))), () => {}) };
+    const api = { register: (...ws: Standard[]) => (ws.flatMap(standard).forEach(add), () => {}) };
     const onStandard = (e: Event) => (e as CustomEvent<(to: typeof api) => void>).detail(api);
     addEventListener('eip6963:announceProvider', onEvm);
     addEventListener('wallet-standard:register-wallet', onStandard);
@@ -216,7 +222,7 @@ export function WalletCard({ w }: { w: WalletView }) {
           ))}
           {unset.length > 0 && (
             <details className="how wallet-set">
-              <summary>Get paid on {list(unset.map((f) => names(f)))} too</summary>
+              <summary>Get paid on {list(unset.flatMap((f) => f.networks.map((n) => n.name)))} too</summary>
               <Connect families={unset} onSigned={setSigned} />
             </details>
           )}

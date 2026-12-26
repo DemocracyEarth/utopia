@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { base58, base64, hex } from '@scure/base';
 import type { AssetDef, NetworkDef } from '@utopia/networks';
-import { failed, MISSING, tooOld, type Claim, type Kind, type Verdict } from './kind.ts';
+import { failed, MISSING, NoAnswer, tooOld, type Claim, type Kind, type Verdict } from './kind.ts';
 
 /** The bytes of a base58 text, if there are exactly as many as it should have. */
 function bytes(text: string, length: number): Uint8Array | null {
@@ -39,13 +39,6 @@ function signed(address: string, message: string, signature: string): boolean {
       return false;
     }
   });
-}
-
-class NoAnswer extends Error {
-  constructor(why: string) {
-    super(why);
-    this.name = why; // what the log says of it
-  }
 }
 
 async function call(url: string, method: string, params: unknown[]): Promise<unknown> {

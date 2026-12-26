@@ -366,8 +366,8 @@ export class Wallet {
       return { reason: `amount: ${(e as Error).message}. Give it in display units, like "2.5".` };
     }
     if (amount_base <= 0n) return { reason: 'The amount must be more than zero.' };
-    const invoiceProblem = chain.checkAmount?.(to, amount_base);
-    if (invoiceProblem) return { reason: `Can't pay this invoice: ${invoiceProblem}.` };
+    const no = chain.checkAmount?.(to, amount_base);
+    if (no) return { reason: no };
     if (!HANDLE.test(raw.counterparty)) return { reason: 'counterparty must be the payee\'s square handle, like @kenji/cobalt.' };
     // No control or bidi characters: the human reads the reference when approving.
     if (!raw.reference || raw.reference.length > 200 || /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(raw.reference))

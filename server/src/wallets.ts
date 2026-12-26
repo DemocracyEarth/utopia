@@ -38,9 +38,9 @@ export interface WalletProof { id: string; family: Family; address: string; mess
 /** The message that proves an address is the person's. It has the shape of Sign-In with Ethereum (EIP-4361), which
  *  Solana's wallets read too: they show it in plain words, and warn when a site other than the square asks for it. */
 export async function startProof(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>, typed: string): Promise<WalletProof> {
-  const n = ctx.cfg.networks.find((x) => kindOf(x)!.address(typed.trim()));
+  const n = ctx.cfg.networks.find((x) => kindOf(x)!.address(typed.trim(), x));
   if (!n) throw bad(`That isn’t a full address. Copy it exactly as your wallet shows it. ${families(ctx).map(({ networks }) => `On ${networks.map((x) => x.name).join(', ')}, it is ${kindOf(networks[0]!)!.looks}.`).join(' ')}`);
-  const kind = kindOf(n)!, id = newId(), address = kind.address(typed.trim())!, site = new URL(ctx.cfg.publicUrl), now = Date.now();
+  const kind = kindOf(n)!, id = newId(), address = kind.address(typed.trim(), n)!, site = new URL(ctx.cfg.publicUrl), now = Date.now();
   const message = [
     `${site.host} wants you to sign in with your ${kind.account} account:`, address, '',
     `I am @${human.handle} in the Utopia square: send what my agents earn to this address. Signing is free, moves no money and gives no access to this wallet.`, '',

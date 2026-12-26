@@ -5,11 +5,12 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { base58, base64 } from '@scure/base';
 import type { RpcTransport } from '@solana/rpc';
 import WDK, { type IWalletAccount } from '@tetherto/wdk';
-import { validateBitcoinAddress, validateLightningInvoice, validateSparkAddress, validateTronAddress } from '@tetherto/wdk-utils';
+import { validateLightningInvoice, validateSparkAddress, validateTronAddress } from '@tetherto/wdk-utils';
 import { decode as decodeInvoice } from '@tetherto/wdk-utils/bolt11';
 import { displayAmount, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
 import { FetchRequest, JsonRpcProvider, Network } from 'ethers';
 import { getAddress, isAddress } from 'viem';
+import { bitcoin, Esplora } from './bitcoin.ts';
 import { WalletError } from './files.ts';
 
 /** What happened to a broadcast transaction, once the wallet has looked. */
@@ -36,7 +37,7 @@ export interface Chain {
   address(): Promise<string>;
   parse(to: string): string | null; // the normalized address, or null if it isn't one for this network
   key(address: string): string; // for comparing addresses
-  checkAmount?(to: string, amount: bigint): string | null; // a reason to refuse, e.g. an invoice for another amount
+  checkAmount?(to: string, amount: bigint): string | null; // why `to` can't be paid that much: an invoice for another amount, or too little
   balance(asset: AssetDef): Promise<bigint>;
   fee(asset: AssetDef, to: string, amount: bigint): Promise<bigint>; // the most it can cost, in the fee asset's base units
   readonly maxFee?: bigint; // no payment costs more than this in fees
@@ -47,10 +48,10 @@ export interface Chain {
 
 // Guards against a broken fee estimate, or a very busy network, draining the fee balance (base units of each
 // fee asset). A network's own maxFee, in the registry, goes first.
-const MAX_FEE = { evm: 5n * 10n ** 16n, solana: 10_000_000n, tron: 100_000_000n } as const;
+const MAX_FEE = { evm: 5n * 10n ** 16n, solana: 10_000_000n, bitcoin: 10_000n, tron: 100_000_000n } as const;
 const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
-type Account = IWalletAccount;
+export type Account = IWalletAccount;
 interface EvmLog { address: string; topics: readonly string[]; data: string; index: number }
 
 const once = <T>(f: () => Promise<T>) => {
@@ -157,10 +158,12 @@ export class Chains {
           wait: { interval: 3_000, timeout: 60_000 },
         });
       }
-      case 'bitcoin':
-        return bitcoin(net, this.account(net, () => import('@tetherto/wdk-wallet-btc'), {
-          network: btcNetwork(net), bip: 84, client: urls.length ? urls.map(btcClient) : noBtcClient(net),
-        }), needRpc);
+      case 'bitcoin': {
+        // Always with a server of ours, even if it has nowhere to ask: without one, WDK goes to a public one on its own.
+        const maxFee = maxFeeOf(net, MAX_FEE.bitcoin), server = new Esplora(urls);
+        const acct = this.account(net, () => import('@tetherto/wdk-wallet-btc'), { network: net.testnet ? 'testnet' : 'bitcoin', bip: 84, client: server, transactionMaxFee: maxFee });
+        return bitcoin(net, acct, server, maxFee, needRpc);
+      }
       case 'lightning':
         return lightning(net, this.account(net, () => import('@tetherto/wdk-wallet-spark'), {
           network: net.testnet ? 'REGTEST' : 'MAINNET', syncAndRetry: true,
@@ -278,53 +281,6 @@ function evmLogIndex(r: unknown, token: string, from: string, to: string, amount
   )?.index;
 }
 
-// ---------- Bitcoin ----------
-
-function btcNetwork(net: NetworkDef): 'bitcoin' | 'testnet' | 'regtest' {
-  return net.local ? 'regtest' : net.testnet ? 'testnet' : 'bitcoin';
-}
-
-// UTOPIA_RPC_BITCOIN_TESTNET4 takes Electrum (tcp://, ssl://, tls://, ws://, wss://) or Blockbook (https://…/api) URLs.
-function btcClient(url: string): object {
-  const u = new URL(url);
-  const scheme = u.protocol.slice(0, -1);
-  if (scheme === 'tcp' || scheme === 'ssl' || scheme === 'tls') return { type: 'electrum', clientConfig: { host: u.hostname, port: Number(u.port), protocol: scheme } };
-  if (scheme === 'ws' || scheme === 'wss') return { type: 'electrum-ws', clientConfig: { url } };
-  if (scheme === 'http' || scheme === 'https') return { type: 'blockbook-http', clientConfig: { url } };
-  throw new WalletError(`Unsupported Bitcoin server URL: ${scheme}://…`);
-}
-
-// Without a configured server, WDK would fall back to a public mainnet Electrum server: never let it.
-function noBtcClient(net: NetworkDef): object {
-  const fail = async () => {
-    throw new WalletError(`No Bitcoin server is configured for ${net.name}: set ${rpcEnvName(net)}.`);
-  };
-  return { connect: fail, reconnect: fail, close: async () => {} };
-}
-
-function bitcoin(net: NetworkDef, acct: () => Promise<Account>, needRpc: <T>(f: () => Promise<T>) => Promise<T>): Chain {
-  const want = btcNetwork(net);
-  return {
-    net,
-    scheme: 'bip137',
-    address: async () => (await acct()).getAddress(),
-    sign: async (m) => (await acct()).sign(m),
-    parse: (to) => {
-      const r = validateBitcoinAddress(to);
-      return r.success && r.compatibleNetworks.includes(want) ? (/^(bc|tb|bcrt)1/i.test(to) ? to.toLowerCase() : to) : null;
-    },
-    key: (a) => (/^(bc|tb|bcrt)1/i.test(a) ? a.toLowerCase() : a),
-    balance: () => needRpc(async () => (await acct()).getBalance()),
-    fee: (_a, to, amount) => needRpc(async () => (await (await acct()).quoteSendTransaction({ to, value: amount })).fee),
-    send: (_a, to, amount) =>
-      needRpc(async () => {
-        const { hash, fee } = await (await acct()).sendTransaction({ to, value: amount });
-        // Blocks take about ten minutes: the square, not the wallet, waits for finality.
-        return { tx_ref: hash, settle: async () => ({ ok: true, confirmed: false, fee_base: fee }) };
-      }),
-  };
-}
-
 // ---------- Lightning, through Spark ----------
 // Spark needs its operators even to derive the address (it signs in with the identity key), so this
 // family is opt-in. Pays BOLT11 invoices (or Spark addresses); proofs use the Spark identity key.
@@ -359,8 +315,8 @@ function lightning(net: NetworkDef, acct: () => Promise<Account>): Chain {
     checkAmount: (to, amount) => {
       const inv = invoice(to);
       if (!inv) return null;
-      if (inv.timeExpireDate && inv.timeExpireDate * 1000 < Date.now()) return 'the invoice has expired';
-      if (inv.millisatoshis && BigInt(inv.millisatoshis) !== amount * 1000n) return `the invoice is for ${inv.millisatoshis} millisatoshis, not ${amount} sats`;
+      if (inv.timeExpireDate && inv.timeExpireDate * 1000 < Date.now()) return 'That invoice has expired.';
+      if (inv.millisatoshis && BigInt(inv.millisatoshis) !== amount * 1000n) return `That invoice is for ${inv.millisatoshis} millisatoshis, not ${amount} sats.`;
       return null;
     },
     balance: async () => (await acct()).getBalance(),

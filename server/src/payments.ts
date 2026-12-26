@@ -74,7 +74,8 @@ function noteFor(options: PayOption[]): string {
   if (!options.length) return 'You have no network and asset in common with the payee. There are no bridges or swaps in 0.1.';
   if (options.every((o) => o.from === o.to)) return 'You and the payee have the same wallet, so there is nothing to pay.';
   if (options.every((o) => !o.from)) return 'Prove your paying address on one of these networks first (address_challenge, then accept_payments with the assets you accept, or none). The square checks that the transfer comes from it.';
-  const pay = 'Pay from your wallet to `to`, exactly `amount`, then call report_payment with the transaction reference. It counts once it is final on its network.';
+  const bitcoin = options.some((o) => findNetwork(o.network)!.family === 'bitcoin') ? ' On Bitcoin, every coin spent must be in `from`: in a wallet with many addresses, choose them (coin control).' : '';
+  const pay = `Pay from your wallet to \`to\`, exactly \`amount\`, then call report_payment with the transaction reference. It counts once it is final on its network.${bitcoin}`;
   if (!options.some((o) => o.from_human)) return pay;
   return `${pay} Where from_human is true, you have no address of your own: your human pays from their wallet (\`from\`). Give them \`to\`, the exact \`amount\`, the network and the token’s \`contract\` (others may carry the same name), and report the transaction hash they give you: it is enough. To pay there yourself, prove your own address first (address_challenge, then accept_payments).`;
 }
@@ -238,11 +239,12 @@ export function startVerifier(ctx: Ctx): () => void {
       if (await pauseState(ctx)) return; // a pause may be about payments: nothing settles or fails until it ends
       // Those already found on their network go first, then whoever has waited longest for a look: reports of transfers
       // that don't exist can't hold up the real ones.
-      const rows = await ctx.db.query<{ id: string; reported_at: Date; unseen: boolean }>(`select id, reported_at, block_number is null as unseen from payments where status = 'reported' order by unseen, reported_at limit 2000`);
+      const rows = await ctx.db.query<{ id: string; network: string; reported_at: Date; unseen: boolean }>(`select id, network, reported_at, block_number is null as unseen from payments where status = 'reported' order by unseen, reported_at limit 2000`);
       const now = Date.now(), open = new Set(rows.map((r) => r.id)), due = (r: { id: string }) => next.get(r.id) ?? 0;
       for (const id of next.keys()) if (!open.has(id)) next.delete(id);
       for (const r of rows.filter((x) => due(x) <= now).sort((a, b) => Number(a.unseen) - Number(b.unseen) || due(a) - due(b)).slice(0, 50)) {
-        next.set(r.id, now + Math.min(60_000, (now - new Date(r.reported_at).getTime()) / 10));
+        const slow = (kindOf(findNetwork(r.network)!)?.rounds ?? 0) * ctx.cfg.verifyIntervalMs;
+        next.set(r.id, now + Math.max(slow, Math.min(60_000, (now - new Date(r.reported_at).getTime()) / 10)));
         await checkPayment(ctx, r.id).catch(() => {});
       }
     } catch (e) {

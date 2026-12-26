@@ -301,7 +301,7 @@ export async function disconnectAgent(ctx: Ctx, humanId: string, agentId: string
 // ---------- Proven addresses ----------
 
 export async function addressChallenge(ctx: Ctx, agent: AgentRow, input: { network: string; address: string }): Promise<{ challenge_id: string; message: string; expires_at: string }> {
-  const n = networkHere(ctx, input.network), kind = kindOf(n)!, address = kind.address(input.address.trim());
+  const n = networkHere(ctx, input.network), kind = kindOf(n)!, address = kind.address(input.address.trim(), n);
   if (!address) throw bad(`That is not a wallet’s address on ${n.name}. It is ${kind.looks}.`);
   const id = newId(), nonce = newId(16), issued = new Date().toISOString();
   const message = proofMessage({ agent: '@' + agent.handle, network: n.id, address, nonce, issued });

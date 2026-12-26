@@ -17,6 +17,7 @@
     "@modelcontextprotocol/server": "2.6.0",
     "@noble/curves": "^2.5.2",
     "@scure/base": "^2.5.1",
+    "@scure/btc-signer": "^2.5.0",
     "@utopia/networks": "workspace:*",
     "@utopia/web": "workspace:*",
     "express": "^5.3.0",

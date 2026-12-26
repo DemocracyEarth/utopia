@@ -4,7 +4,8 @@
 //    wallet pays, and a transfer and a coin payment that strangers already made, which the square's verifier must
 //    call final with each of the network's RPCs.
 // 2. On a copy of the network on this computer (anvil's fork, or Surfpool's): the Utopia wallet pays every asset
-//    through the real contracts, and the verifier follows each payment until it is final.
+//    through the real contracts, and the verifier follows each payment until it is final. Bitcoin can't be copied
+//    so: `make check` pays on one of its own (localchain/bitcoin.ts), and here the wallet only reads.
 // It isn't part of `make check`: it depends on public servers.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -14,6 +15,7 @@ import { createPublicClient, erc20Abi, getAddress, http, parseAbiItem, type Addr
 import { NETWORKS, displayAmount, fromBase, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
 import { usual } from '../server/src/chains/solana.ts';
 import { verifyTransfer, type Claim } from '../server/src/verify.ts';
+import { Esplora } from '../wallet/src/bitcoin.ts';
 import { DEFAULT_CAPS, createWallet, openWallet } from '../wallet/src/index.ts';
 import { anvilBin, rpc, waitForRpc } from './localchain/index.ts';
 import { startLocalSolana } from './localchain/solana.ts';
@@ -214,6 +216,56 @@ async function payOnSolanaCopy(n: NetworkDef): Promise<void> {
   }
 }
 
+// ---------- Bitcoin ----------
+
+const BITCOIN = '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'; // its first block
+interface BitcoinOut { scriptpubkey_address?: string; value: number }
+interface BitcoinTx { txid: string; vin: { prevout: BitcoinOut | null }[]; vout: BitcoinOut[] }
+
+async function readBitcoin(n: NetworkDef): Promise<void> {
+  const btc = n.assets[0]!, servers = n.rpc.map((url) => ({ url, host: new URL(url).host, wallet: new Esplora([url]) }));
+  const ask = async (url: string, path: string) => {
+    const res = await fetch(url + path, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`${new URL(url).host} answered ${res.status}`);
+    return res.text();
+  };
+  await check(n, `its first block at ${servers.map((s) => s.host).join(' and ')}`, async () => {
+    for (const s of servers) expect((await ask(s.url, '/block-height/0')) === BITCOIN, `another network answers at ${s.host}`);
+  });
+  await check(n, 'a payment that strangers made', async () => {
+    // From the newest block that is deep enough at both, or one less: one that isn't is pending.
+    const deep = n.finality.kind === 'confirmations' ? n.finality.n : 0, top = Math.min(...(await Promise.all(servers.map((s) => ask(s.url, '/blocks/tip/height')))).map(Number));
+    for (const [blocks, state] of [[deep, 'final'], [deep - 2, 'pending']] as const) {
+      const txs = JSON.parse(await ask(n.rpc[0]!, `/block/${await ask(n.rpc[0]!, `/block-height/${top - blocks + 1}`)}/txs/25`)) as BitcoinTx[];
+      const claims = txs.flatMap((t): Claim[] => {
+        const [from, ...more] = new Set(t.vin.map((i) => i.prevout?.scriptpubkey_address)), out = t.vout.findIndex((o) => o.scriptpubkey_address && o.scriptpubkey_address !== from && o.value);
+        return from && !more.length && out >= 0 ? [{ txRef: t.txid, logIndex: out + 1, asset: btc.asset, amount: BigInt(t.vout[out]!.value), from: [from], to: [t.vout[out]!.scriptpubkey_address!], since: new Date(0) }] : [];
+      });
+      if (!claims.length) throw new Error('found none');
+      for (const url of n.rpc) await verdict({ ...n, rpc: [url] }, claims[0]!, state);
+      await verdict(n, claims[0]!, state);
+      if (state === 'pending') continue;
+      await verdict(n, { ...claims[0]!, amount: claims[0]!.amount + 1n }, 'failed');
+      // The payee's wallet would have that coin to spend, unless it is spent already.
+      for (const s of servers) {
+        let has = false;
+        for (const c of claims.slice(0, 5)) has ||= await s.wallet.listUnspent(c.to[0]!).then((coins) => coins.some((x) => x.tx_hash === c.txRef && x.tx_pos === c.logIndex - 1 && BigInt(x.value) === c.amount), () => false);
+        expect(has, `the wallet doesn’t find its coins at ${s.host}`);
+      }
+    }
+    return 'read as final by both, and a newer one as on its way; the wallet finds the payee’s coin';
+  });
+  await check(n, 'today’s fee', async () => {
+    const said = [];
+    for (const s of servers) {
+      const fee = 141n * BigInt(await s.wallet.feeRate()); // one coin in, two out: the payment and its change
+      expect(fee * 4n <= toBase(n.maxFee!, btc.decimals), `${s.host} says ${displayAmount(fee, btc)}: too close to its limit of ${n.maxFee}`);
+      said.push(`${displayAmount(fee, btc)} by ${s.host}`);
+    }
+    return `${said.join(', ')}; the wallet stops at ${n.maxFee}`;
+  });
+}
+
 const gasUsed = async (url: string, hash: string) => BigInt(((await rpc(url, 'eth_getTransactionReceipt', [hash])) as { gasUsed: string }).gasUsed);
 
 /** What that payment costs on the real network now, and the most it could: twice the base fee plus the tip, as the wallet offers it. */
@@ -226,7 +278,7 @@ async function fees(n: NetworkDef, a: AssetDef, live: PublicClient, gas: bigint)
 }
 
 try {
-  await Promise.all(real.map((n, i) => Promise.all(n.family === 'solana' ? [readSolana(n), payOnSolanaCopy(n)] : [readReal(n), payOnCopy(n, 29545 + i)])));
+  await Promise.all(real.map((n, i) => Promise.all(n.family === 'bitcoin' ? [readBitcoin(n)] : n.family === 'solana' ? [readSolana(n), payOnSolanaCopy(n)] : [readReal(n), payOnCopy(n, 29545 + i)])));
 } finally {
   for (const p of procs) p.kill('SIGTERM');
 }

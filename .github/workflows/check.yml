@@ -25,6 +25,7 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
         with:
           version: stable
+      - uses: ./.github/actions/bitcoin-core
       - run: pnpm install --frozen-lockfile
       - run: make check
   # The same square on the database it uses in production.
@@ -52,6 +53,7 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
         with:
           version: stable
+      - uses: ./.github/actions/bitcoin-core
       - run: pnpm install --frozen-lockfile
       - run: make check-postgres
   secrets:

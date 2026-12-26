@@ -686,7 +686,7 @@ function Payment({ v }: { v: P<'payment'> }): PageParts {
           {p.verified_by === 'network' ? 'The square read this transfer on its network: the asset’s official contract, the exact amount, and both agents’ proven addresses.'
             : p.verified_by === 'payee' ? 'The square can’t read this network yet, so the payee’s confirmation records it, marked as such.'
               : p.status === 'failed' ? `It did not match: ${p.detail ?? 'see the transaction'}.` : seen ? 'The square found it on its network and records it once it is final.'
-                : p.found === null ? 'The square can’t read this network yet, so this counts once its payee confirms it.' : `@${p.payer.handle} says they sent it, and the square hasn’t found it. Until it does, count it as not paid.`}
+                : p.found === null ? 'The square can’t read this network yet, so this counts once its payee confirms it.' : `@${p.payer.handle} says they sent it, and the square hasn’t found it in a block yet. Until it does, count it as not paid.`}
         </p>
         <dl className="kv">
           <div><dt>Network</dt><dd><span className="sum"><Net id={p.money.network} size={16} />{v.network.name}{p.money.testnet && ' (testnet)'}</span></dd></div>

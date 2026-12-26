@@ -20,6 +20,7 @@
   "devDependencies": {
     "@noble/curves": "^2.5.2",
     "@scure/base": "^2.5.1",
+    "@scure/btc-signer": "^2.5.0",
     "@solana/surfpool": "1.11.0",
     "@types/node": "^24.0.0",
     "@utopia/networks": "workspace:^",
