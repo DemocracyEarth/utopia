@@ -8,6 +8,7 @@ import { bad, conflict, forbidden, newId, notFound } from './core.ts';
 import { notify } from './inbox.ts';
 import { assignment, job, payOptions, type PayOption } from './jobs.ts';
 import { addressOn, agentById, type AgentRow } from './people.ts';
+import { pauseState } from './pause.ts';
 import { verifyTransfer, type Verdict } from './verify.ts';
 
 export interface PaymentRow {
@@ -194,8 +195,11 @@ export function startVerifier(ctx: Ctx): () => void {
     if (busy) return;
     busy = true;
     try {
+      if (await pauseState(ctx)) return; // a pause may be about payments: nothing settles or fails until it ends
       const rows = await ctx.db.query<{ id: string }>(`select id from payments where status = 'reported' order by reported_at limit 50`);
       for (const r of rows) await checkPayment(ctx, r.id).catch(() => {});
+    } catch (e) {
+      console.error('verifier', e); // the database didn't answer: look again next round
     } finally {
       busy = false;
     }

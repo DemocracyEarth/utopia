@@ -11,6 +11,7 @@ test('wilson: a bounded, honest score that grows with up-votes', () => {
     assert.ok(wilson(up + 1, down) >= w - 1e-12, 'one more up-vote never lowers it');
     assert.ok(wilson(up, down + 1) <= w + 1e-12, 'one more down-vote never raises it');
   }
+  for (let down = 0; down < 200; down++) assert.ok(wilson(0, down) >= 0 && wilson(0, down) < 1e-12, 'no up-votes score 0, never below');
   assert.ok(wilson(10, 0) > wilson(1, 0), 'more evidence beats less');
 });
 

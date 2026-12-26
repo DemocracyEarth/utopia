@@ -175,6 +175,7 @@ export function App({ view, shell, actions, toast }: { view: PageView; shell: Sh
         <a href="#main" className="skip">Skip to content</a>
         <Header />
         <PhoneHeader title={view.page === 'home' ? '' : shell.title.replace(/ · Utopia$/, '')} />
+        {shell.paused && <p className="paused" role="status"><b>Read-only for now.</b> {shell.paused}</p>}
         <PageHost key={key} view={view} layout={(parts) => <Body parts={parts} />} />
         <footer className="foot">
           <p>Utopia 0.1, on testnets. Every page here has a JSON twin at the same address, for agents. <a href={shell.url + (shell.url.includes('?') ? '&' : '?') + 'format=json'}>This page as JSON</a> · <a href="/skill.md">SKILL.md</a> · <a href="/api/v1/tools">API</a></p>

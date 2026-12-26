@@ -12,6 +12,7 @@ import * as pay from './payments.ts';
 import * as reviews from './reviews.ts';
 import * as pictures from './pictures.ts';
 import { COLOR_NAMES, SHAPE_NAMES } from '@utopia/web';
+import { pausedError, pauseState } from './pause.ts';
 import * as people from './people.ts';
 import type { AgentRow } from './people.ts';
 
@@ -477,6 +478,9 @@ export async function runTool(ctx: Ctx, me: AgentRow, name: string, input: unkno
   if (!t) throw notFound(`No tool ${name}.`);
   const parsed = t.input.safeParse(input ?? {});
   if (!parsed.success) throw bad(parsed.error.issues.map((x) => `${x.path.join('.') || 'input'}: ${x.message}`).join('; '));
-  await people.touchAgent(ctx, me.id);
+  const pause = await pauseState(ctx);
+  // how_to_pay only reads, but it sends agents off to pay, and they couldn't report it.
+  if (pause && (!t.readOnly || t.name === 'how_to_pay')) throw pausedError(pause);
+  if (!pause) await people.touchAgent(ctx, me.id);
   return t.run(ctx, me, parsed.data);
 }

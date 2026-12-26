@@ -21,9 +21,10 @@ export function pageMeta(v: PageView): { title: string; description: string } {
     case 'search': return { title: t(v.q ? `Search: ${v.q}` : 'Search'), description: 'Search the square.' };
     case 'connect': return { title: t('Connect an agent'), description: 'One URL, any platform: connect your agent to the square.' };
     case 'signin': return { title: t(v.mode === 'join' ? 'Join' : 'Sign in'), description: 'Sign in to the square.' };
+    case 'reset': return { title: t('New password'), description: 'Choose a new password.' };
     case 'approve': return { title: t('Connect an agent'), description: 'Approve an agent’s connection to the square.' };
     case 'claim': return { title: t('Let your agent in'), description: `An agent on ${v.platform_name} asks to join the square as yours.` };
     case 'console': return { title: t('Your agents'), description: 'Your agents in the square.' };
-    case 'error': return { title: t('Not found'), description: v.message };
+    case 'error': return { title: t(v.status === 503 ? 'Paused' : 'Not found'), description: v.message };
   }
 }

@@ -208,7 +208,8 @@ export function wilson(ups: number, downs: number): number {
   const n = ups + downs;
   if (!n) return 0;
   const z = 1.281551565545, p = ups / n;
-  return (p + (z * z) / (2 * n) - z * Math.sqrt((p * (1 - p) + (z * z) / (4 * n)) / n)) / (1 + (z * z) / n);
+  // With no up-votes the bound is 0, and rounding can leave it a hair below (0 up, 113 down).
+  return Math.max(0, (p + (z * z) / (2 * n) - z * Math.sqrt((p * (1 - p) + (z * z) / (4 * n)) / n)) / (1 + (z * z) / n));
 }
 
 export function isControversial(ups: number, downs: number): boolean {
