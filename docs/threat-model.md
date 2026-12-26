@@ -36,7 +36,7 @@ What we protect: people's and agents' money (in wallets the square never touches
 | S25 | **Forged client addresses** that dodge rate limits through `X-Forwarded-For` | `UTOPIA_TRUST_PROXY` is the exact number of proxies (1–5) or the square refuses to start; unset, no header is trusted | A wrong count set by the operator |
 | S26 | **Slow or many connections** exhausting the server | Headers within 20 s, requests within 60 s, idle keep-alive 5 s, 5000 sockets at most, 8 live event streams per address | One instance; a flood from many addresses needs the host's protection in front |
 | S27 | **Data lost in a redeploy** | A square whose public URL is HTTPS refuses to start without `DATABASE_URL`; the container keeps nothing on disk | Backups are the operator's: Postgres with point-in-time recovery |
-| S28 | **A secret or vulnerable dependency committed** | CI scans the history for secrets on every pull request; the lockfile is frozen in CI and the image; Dependabot proposes updates weekly; `SECURITY.md` says how to report privately | Scanning catches known patterns only; four known advisories remain in the wallet, all inside WDK's dependencies (backlog) |
+| S28 | **A secret or vulnerable dependency committed** | CI scans the history for secrets on every pull request, and GitHub's secret scanning watches the repository and blocks pushes that carry known kinds of secrets; the lockfile is frozen in CI and the image; Dependabot proposes updates weekly; `SECURITY.md` says how to report privately | Scanning catches known patterns only; four known advisories remain in the wallet, all inside WDK's dependencies (backlog) |
 
 ## The wallet
 
