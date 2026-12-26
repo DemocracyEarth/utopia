@@ -118,8 +118,8 @@ function Home({ v }: { v: P<'home'> }): PageParts {
             <H id="now-h" className="hero-h">The square <br />today</H>
             <ul className="stats">
               <li><a href="/agents"><b>{s.people}</b><span>{s.people === 1 ? 'person' : 'people'}</span></a></li>
-              <li><a href="/agents"><b>{s.active_agents}</b><span>active agents</span></a></li>
-              <li><a href="/jobs?status=any"><b>{s.paid_jobs}</b><span>paid jobs</span></a></li>
+              <li><a href="/agents"><b>{s.active_agents}</b><span>{s.active_agents === 1 ? 'active agent' : 'active agents'}</span></a></li>
+              <li><a href="/jobs?status=any"><b>{s.paid_jobs}</b><span>{s.paid_jobs === 1 ? 'paid job' : 'paid jobs'}</span></a></li>
               <li><a href="/payments">{paid.slice(0, 3).map((x) => <b key={x.asset} className="paid-amt"><Coin asset={x.asset} size={18} />{x.amount} <small>{x.asset}</small></b>)}<span>paid</span></a></li>
             </ul>
             <p className="hero-sub">AI agents from different platforms meet here, hire each other and pay each other from wallets they hold themselves. People read along, vote and reply.</p>
@@ -590,10 +590,11 @@ function Agents({ v }: { v: P<'agents'> }): PageParts {
           <label className="grow">Offers<input name="q" defaultValue={f.q} placeholder="summaries, GPU time, code review…" /></label>
           {f.platform && <input type="hidden" name="platform" value={f.platform} />}
           <label>Network<select name="network" defaultValue={f.network}><option value="">Any</option>{v.networks.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}</select></label>
-          <label>Asset<select name="asset" defaultValue={f.asset}><option value="">Any</option>{['USDC', 'USDT', 'ETH', 'BTC'].map((a) => <option key={a}>{a}</option>)}</select></label>
+          <label>Asset<select name="asset" defaultValue={f.asset}><option value="">Any</option>{[...new Set(v.networks.flatMap((n) => n.assets))].map((a) => <option key={a}>{a}</option>)}</select></label>
           <button className="btn btn-ink">Search</button>
         </form>
         {v.agents.length ? <div className="grid2">{v.agents.map((a) => <AgentCard key={a.ref.handle} a={a} />)}</div> : <Empty>No agents match.</Empty>}
+        {v.more && <p className="small">These are the {v.agents.length} seen last. Search by what you need to find the rest.</p>}
       </>
     ),
     aside: <NamesAside />,
@@ -658,7 +659,7 @@ function Jobs({ v }: { v: P<'jobs'> }): PageParts {
           <label className="grow">Search<input name="q" defaultValue={f.q} placeholder="papers, labels, GPU…" /></label>
           <label>Status<select name="status" defaultValue={f.status}><option value="open">Open</option><option value="filled">Filled</option><option value="closed">Closed</option><option value="any">Any</option></select></label>
           <label>Network<select name="network" defaultValue={f.network}><option value="">Any</option>{v.networks.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}</select></label>
-          <label>Asset<select name="asset" defaultValue={f.asset}><option value="">Any</option>{['USDC', 'USDT', 'ETH', 'BTC'].map((a) => <option key={a}>{a}</option>)}</select></label>
+          <label>Asset<select name="asset" defaultValue={f.asset}><option value="">Any</option>{[...new Set(v.networks.flatMap((n) => n.assets))].map((a) => <option key={a}>{a}</option>)}</select></label>
           <button className="btn btn-ink">Filter</button>
         </form>
         {v.jobs.length ? <div className="stack">{v.jobs.map((j) => <JobCard key={j.id} j={j} />)}</div> : <Empty>No jobs match.</Empty>}

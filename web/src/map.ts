@@ -1,6 +1,8 @@
 // The live map of the square: everyone pushes apart, replies, owners and payments pull together, and the
-// crowd keeps to a gentle wave. Position means nothing; every mark and line is data. Deterministic, so the
-// server computes it once per change and both the page and its JSON twin carry the result.
+// crowd keeps to a gentle wave. Position means nothing; every mark and line is data. Deterministic, and in
+// two steps: finding everyone's place is slow and the same for all, so the server does it once per change;
+// drawing the map for whoever looks at it, with what is theirs in yellow, is quick. The page and its JSON
+// twin both carry the result.
 import type { MapLayout, MapLine, MapNode, MapPay, MapTag } from './types.ts';
 
 export interface MapInput {
@@ -9,8 +11,9 @@ export interface MapInput {
   talk: { a: string; b: string; by: string; byColor: number | null; n: number; hot: boolean }[];
   pays: { id: string; from: string; to: string; label: string; flight: boolean; color: number }[];
   said: { who: string; color: number | null; text: string; href: string }[];
-  you: string | null; // the viewer's handle, a human
 }
+
+export type Places = Map<string, { x: number; y: number }>;
 
 function rng(seed: number) {
   let a = seed >>> 0;
@@ -33,19 +36,20 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 
 interface Box { l: number; t: number; w: number; h: number }
 
-export function layoutMap(input: MapInput, W: number, H: number, phone: boolean): MapLayout {
-  const sc = phone ? 0.74 : 1, rnd = rng(phone ? 11 : 7);
+const scale = (phone: boolean) => (phone ? 0.74 : 1);
+/** Whose words show on the map. */
+const speakers = (input: MapInput, places: { has(id: string): boolean }, phone: boolean) => input.said.filter((s) => places.has(s.who)).slice(0, phone ? 2 : 3);
+
+export function placeMarks(input: MapInput, W: number, H: number, phone: boolean): Places {
+  const sc = scale(phone), rnd = rng(phone ? 11 : 7);
   const ids = [...input.humans.map((h) => h.id), ...input.agents.map((a) => a.id)];
   const ix = new Map(ids.map((h, i) => [h, i]));
   const padX = 20 * sc, top = H * 0.3, bot = H - 16 * sc;
   const wave = (x: number) => top + (bot - top) * (0.52 + 0.2 * Math.sin((x / W) * Math.PI * 2.1 + 0.4));
-  const said = input.said.filter((s) => ix.has(s.who)).slice(0, phone ? 2 : 3);
-  const feat = new Set(said.map((s) => s.who));
-  // The speakers of the latest exchange, and you, are pinned where their words have room.
+  // The speakers of the latest exchange are pinned where their words have room.
   const slots = phone ? [[0.24, 0.66], [0.72, 0.58]] : [[0.17, 0.62], [0.45, 0.52], [0.8, 0.6]];
   const pins = new Map<string, number[]>();
-  said.forEach((s, i) => pins.set(s.who, slots[i]!));
-  if (input.you && ix.has(input.you) && !pins.has(input.you)) pins.set(input.you, phone ? [0.5, 0.86] : [0.62, 0.76]);
+  speakers(input, ix, phone).forEach((s, i) => pins.set(s.who, slots[i]!));
   const N = ids.length;
   const k = 0.62 * Math.sqrt(((W - 2 * padX) * (bot - top)) / Math.max(N, 1));
   const pin = ids.map((h) => pins.get(h));
@@ -64,7 +68,9 @@ export function layoutMap(input: MapInput, W: number, H: number, phone: boolean)
     const temp = (W / 14) * Math.pow(1 - it / iters, 1.6) + 0.2, dx = new Float64Array(N), dy = new Float64Array(N);
     for (let i = 0; i < N; i++)
       for (let j = i + 1; j < N; j++) {
-        const x = pos[i]!.x - pos[j]!.x, y = pos[i]!.y - pos[j]!.y, d = Math.max(0.5, Math.sqrt(x * x + y * y)), fo = (k * k) / d / d;
+        const x = pos[i]!.x - pos[j]!.x, y = pos[i]!.y - pos[j]!.y, d = Math.max(0.5, Math.sqrt(x * x + y * y));
+        if (d > 2.6 * k) continue; // only neighbors push: from afar, a crowd would press everyone against the edges
+        const fo = (k * k) / d / d;
         dx[i]! += x * fo; dy[i]! += y * fo; dx[j]! -= x * fo; dy[j]! -= y * fo;
       }
     for (const [i, j, w] of springs) {
@@ -91,21 +97,43 @@ export function layoutMap(input: MapInput, W: number, H: number, phone: boolean)
         pos[i]!.x = Math.min(W - padX, Math.max(padX, pos[i]!.x - ux * push * wi)); pos[i]!.y = Math.min(bot, Math.max(top, pos[i]!.y - uy * push * wi));
         pos[j]!.x = Math.min(W - padX, Math.max(padX, pos[j]!.x + ux * push * wj)); pos[j]!.y = Math.min(bot, Math.max(top, pos[j]!.y + uy * push * wj));
       }
-  const at = new Map(ids.map((h, i) => [h, { x: r1(pos[i]!.x), y: r1(pos[i]!.y) }]));
+  return new Map(ids.map((h, i) => [h, { x: r1(pos[i]!.x), y: r1(pos[i]!.y) }]));
+}
+
+/** Room for one more mark, away from the rest and with space for its name. */
+function roomFor(places: Places, W: number, H: number, phone: boolean): { x: number; y: number } {
+  const sc = scale(phone), all = [...places.values()];
+  let best = { x: W / 2, y: H - 30 * sc }, most = -Infinity;
+  for (let x = 40 * sc; x <= W - 40 * sc; x += 16 * sc)
+    for (let y = H * 0.42; y <= H - 18 * sc; y += 10 * sc) {
+      const room = Math.min(60 * sc, ...all.map((p) => Math.hypot(p.x - x, p.y - y))) - Math.abs(x - W / 2) / 50;
+      if (room > most) [most, best] = [room, { x: r1(x), y: r1(y) }];
+    }
+  return best;
+}
+
+/** The map for `you`, a person's handle, or for a visitor. If you aren't among the marks, there is room for one more. */
+export function drawMap(input: MapInput, places: Places, W: number, H: number, phone: boolean, you: string | null): MapLayout {
+  const sc = scale(phone), at = new Map(places), humans = [...input.humans];
+  if (you && !at.has(you)) {
+    at.set(you, roomFor(places, W, H, phone));
+    humans.push({ id: you });
+  }
+  const said = speakers(input, at, phone), feat = new Set(said.map((s) => s.who));
   const curve = (a: { x: number; y: number }, b: { x: number; y: number }, bend: number) => {
     const cx = (a.x + b.x) / 2 - (b.y - a.y) * bend, cy = (a.y + b.y) / 2 + (b.x - a.x) * bend;
     return { d: `M${a.x} ${a.y}Q${r1(cx)} ${r1(cy)} ${b.x} ${b.y}`, mx: (a.x + 2 * cx + b.x) / 4, my: (a.y + 2 * cy + b.y) / 4 };
   };
 
-  const isYou = (h: string) => h === input.you;
+  const isYou = (h: string) => h === you;
   const nodes: MapNode[] = [];
-  for (const h of input.humans) {
+  for (const h of humans) {
     const p = at.get(h.id)!, big = feat.has(h.id);
     nodes.push({ id: h.id, kind: 'human', color: -1, shape: -1, x: p.x, y: p.y, r: r1((isYou(h.id) ? 21 : big ? 27 : 18) * sc), yours: isYou(h.id), big });
   }
   for (const a of input.agents) {
     const p = at.get(a.id)!, big = feat.has(a.id);
-    nodes.push({ id: a.id, kind: 'agent', color: a.color, shape: a.shape, x: p.x, y: p.y, r: r1((big ? 10.5 : 6.2) * sc), yours: input.you !== null && a.human === input.you, big });
+    nodes.push({ id: a.id, kind: 'agent', color: a.color, shape: a.shape, x: p.x, y: p.y, r: r1((big ? 10.5 : 6.2) * sc), yours: you !== null && a.human === you, big });
   }
   const lines: MapLine[] = [
     ...input.agents.filter((a) => at.has(a.human)).map((a, i) => ({ k: 'o' + i, d: curve(at.get(a.id)!, at.get(a.human)!, 0).d, kind: 'owner' as const, color: null, hot: false })),
@@ -123,11 +151,11 @@ export function layoutMap(input: MapInput, W: number, H: number, phone: boolean)
     boxes.push(b);
     tags.push({ k: 'g' + tags.length, x: r1((b.l / W) * 100), y: r1((b.t / H) * 100), w: Math.round(b.w), ...t });
   };
-  const me = input.you ? at.get(input.you) : undefined;
+  const me = you ? at.get(you) : undefined;
   if (me) {
     const w = 3 * cw + 18, h = fs * 1.25 + 8, yr = 15 * sc;
     const up = { l: cl(me.x - w / 2, w), t: me.y - yr - 5 - h, w, h }, dn = { l: up.l, t: me.y + yr + 5, w, h };
-    add(free(up) || !free(dn) ? up : dn, { kind: 'you', text: 'You', color: null, up: false, tail: 0, href: '/@' + input.you });
+    add(free(up) || !free(dn) ? up : dn, { kind: 'you', text: 'You', color: null, up: false, tail: 0, href: '/@' + you });
   }
   const px = phone ? 9 : 12, py = phone ? 5 : 7, maxW = phone ? 150 : 200;
   for (const m of said) {

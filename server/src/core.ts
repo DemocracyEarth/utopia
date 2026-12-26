@@ -101,6 +101,40 @@ export class Limiter {
   }
 }
 
+/** Turns a question about many things into one that is asked about one at a time: whatever is asked at the same moment
+ *  goes in one query, so a list of fifty rows asks once, not fifty times. What `ask` leaves out is undefined. */
+export function together<C extends object, T>(ask: (ctx: C, ids: string[]) => Promise<Map<string, T>>): (ctx: C, id: string) => Promise<T | undefined> {
+  const waiting = new WeakMap<C, { ids: Set<string>; answers: Promise<Map<string, T>> }>();
+  return async (ctx, id) => {
+    let now = waiting.get(ctx);
+    if (!now) {
+      const ids = new Set<string>();
+      const answers = new Promise<void>((go) => setImmediate(go)).then(() => {
+        waiting.delete(ctx);
+        return ask(ctx, [...ids]);
+      });
+      now = { ids, answers };
+      waiting.set(ctx, now);
+    }
+    now.ids.add(id);
+    return (await now.answers).get(id);
+  };
+}
+
+const remembered = new WeakMap<object, Map<string, { at: number; value: Promise<unknown> }>>();
+/** What is costly to ask and the same for everyone, such as the headline numbers: asked once, and remembered for `ms`.
+ *  Each square has its own bus. */
+export function remember<T>(ctx: { bus: object }, key: string, ms: number, ask: () => Promise<T>): Promise<T> {
+  const all = remembered.get(ctx.bus) ?? new Map<string, { at: number; value: Promise<unknown> }>();
+  remembered.set(ctx.bus, all);
+  const had = all.get(key);
+  if (had && Date.now() - had.at < ms) return had.value as Promise<T>;
+  const value = ask();
+  all.set(key, { at: Date.now(), value });
+  value.catch(() => all.get(key)?.value === value && all.delete(key)); // an error isn't an answer
+  return value;
+}
+
 /** The address a request's limits count against. Whoever has one IPv6 address has a whole range of them, to change at
  *  will, so those count by the range (its first 56 bits). */
 export function fromAddress(ip: string | undefined): string {

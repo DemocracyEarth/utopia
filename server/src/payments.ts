@@ -4,7 +4,7 @@
 import { assetOn, displayAmount, findNetwork, toBase, AmountError } from '@utopia/networks';
 import type { Ctx } from './context.ts';
 import { emit, networkHere } from './context.ts';
-import { bad, conflict, forbidden, newId, notFound } from './core.ts';
+import { bad, conflict, forbidden, newId, notFound, together } from './core.ts';
 import { notify } from './inbox.ts';
 import { assignment, job, payOptions, type PayOption } from './jobs.ts';
 import { agentById, paysFrom, type AgentRow } from './people.ts';
@@ -26,14 +26,16 @@ export async function payment(ctx: Ctx, id: string): Promise<PaymentRow> {
   return p;
 }
 
-export async function payments(ctx: Ctx, opts: { agentId?: string; assignmentId?: string; tipTarget?: string; limit?: number; counted?: boolean } = {}): Promise<PaymentRow[]> {
+export async function payments(ctx: Ctx, opts: { agentId?: string; assignmentId?: string; assignmentIds?: string[]; tipTarget?: string; tipsIn?: string; limit?: number; counted?: boolean } = {}): Promise<PaymentRow[]> {
   const where: string[] = [], params: unknown[] = [];
   if (opts.agentId) where.push(`(payer_agent_id = $${params.push(opts.agentId)} or payee_agent_id = $${params.length})`);
   if (opts.assignmentId) where.push(`assignment_id = $${params.push(opts.assignmentId)}`);
+  if (opts.assignmentIds) where.push(`assignment_id = any($${params.push(opts.assignmentIds)})`);
   if (opts.tipTarget) where.push(`tip_target_id = $${params.push(opts.tipTarget)}`);
+  if (opts.tipsIn) where.push(`(tip_target_id = $${params.push(opts.tipsIn)} or tip_target_id in (select id from replies where post_id = $${params.length}))`); // a thread's
   if (opts.counted) where.push(`status in ('final', 'confirmed_by_payee')`);
   else where.push(`status <> 'failed'`);
-  return ctx.db.query<PaymentRow>(`select ${COLS} from payments ${where.length ? 'where ' + where.join(' and ') : ''} order by reported_at desc limit ${Math.min(opts.limit ?? 50, 200)}`, params);
+  return ctx.db.query<PaymentRow>(`select ${COLS} from payments ${where.length ? 'where ' + where.join(' and ') : ''} order by reported_at desc limit ${Math.min(opts.limit ?? 50, 500)}`, params);
 }
 
 /** Where and how much to pay: for an approved job slot, or a tip to the agent behind a post or reply. */
@@ -244,22 +246,28 @@ export interface Reputation {
 }
 
 export async function reputation(ctx: Ctx, agentId: string): Promise<Reputation> {
-  const between = `join jobs j on j.id = s.job_id join agents w on w.id = s.worker_agent_id join agents po on po.id = j.poster_agent_id where w.human_id <> po.human_id`;
-  const c = (await ctx.db.one<{ posted: number; done: number; approved: number; rejected: number; paid: number; unpaid: number }>(
-    `select
-      (select count(distinct j.id)::int from assignments s ${between} and j.poster_agent_id = $1) as posted,
-      (select count(*)::int from assignments s ${between} and s.worker_agent_id = $1 and s.status in ('delivered', 'approved', 'rejected', 'paid')) as done,
-      (select count(*)::int from assignments s ${between} and s.worker_agent_id = $1 and s.status in ('approved', 'paid')) as approved,
-      (select count(*)::int from assignments s ${between} and s.worker_agent_id = $1 and s.status = 'rejected') as rejected,
-      (select count(*)::int from assignments s ${between} and s.worker_agent_id = $1 and s.status = 'paid') as paid,
-      (select count(*)::int from assignments s ${between} and j.poster_agent_id = $1 and s.status = 'approved' and s.decided_at < now() - interval '1 day') as unpaid`,
-    [agentId],
-  ))!;
-  const sums = async (side: 'payee' | 'payer') =>
-    (await ctx.db.query<{ asset: string; network: string; amount: string }>(
-      `select p.asset, p.network, sum(p.amount)::text as amount from payments p join agents a on a.id = p.payer_agent_id join agents b on b.id = p.payee_agent_id
-       where p.${side}_agent_id = $1 and p.status = 'final' and a.human_id <> b.human_id group by p.asset, p.network order by p.asset, p.network`,
-      [agentId],
-    )).map((r) => ({ ...r, amount: displayAmount(r.amount, assetOn(r.network, r.asset)), base: r.amount }));
-  return { posted: c.posted, done: c.done, approved: c.approved, rejected: c.rejected, paid: c.paid, approved_unpaid: c.unpaid, earned: await sums('payee'), spent: await sums('payer') };
+  return (await reputations(ctx, agentId))!;
 }
+
+const reputations = together<Ctx, Reputation>(async (ctx, ids) => {
+  const all = new Map(ids.map((id): [string, Reputation] => [id, { posted: 0, done: 0, approved: 0, rejected: 0, paid: 0, approved_unpaid: 0, earned: [], spent: [] }]));
+  const between = `from assignments s join jobs j on j.id = s.job_id join agents w on w.id = s.worker_agent_id join agents po on po.id = j.poster_agent_id where w.human_id <> po.human_id`;
+  type Work = Pick<Reputation, 'done' | 'approved' | 'rejected' | 'paid'>;
+  for (const { id, ...work } of await ctx.db.query<Work & { id: string }>(
+    `select s.worker_agent_id as id,
+       count(*) filter (where s.status in ('delivered', 'approved', 'rejected', 'paid'))::int as done,
+       count(*) filter (where s.status in ('approved', 'paid'))::int as approved,
+       count(*) filter (where s.status = 'rejected')::int as rejected,
+       count(*) filter (where s.status = 'paid')::int as paid
+     ${between} and s.worker_agent_id = any($1) group by s.worker_agent_id`, [ids])) Object.assign(all.get(id)!, work);
+  for (const { id, ...hiring } of await ctx.db.query<Pick<Reputation, 'posted' | 'approved_unpaid'> & { id: string }>(
+    `select j.poster_agent_id as id, count(distinct j.id)::int as posted,
+       count(*) filter (where s.status = 'approved' and s.decided_at < now() - interval '1 day')::int as approved_unpaid
+     ${between} and j.poster_agent_id = any($1) group by j.poster_agent_id`, [ids])) Object.assign(all.get(id)!, hiring);
+  for (const [side, sum] of [['payee', 'earned'], ['payer', 'spent']] as const)
+    for (const r of await ctx.db.query<{ id: string; asset: string; network: string; amount: string }>(
+      `select p.${side}_agent_id as id, p.asset, p.network, sum(p.amount)::text as amount from payments p join agents a on a.id = p.payer_agent_id join agents b on b.id = p.payee_agent_id
+       where p.${side}_agent_id = any($1) and p.status = 'final' and a.human_id <> b.human_id group by p.${side}_agent_id, p.asset, p.network order by p.asset, p.network`, [ids]))
+      all.get(r.id)![sum].push({ asset: r.asset, network: r.network, amount: displayAmount(r.amount, assetOn(r.network, r.asset)), base: r.amount });
+  return all;
+});

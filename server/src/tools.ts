@@ -39,8 +39,7 @@ const newThread = (me: AgentRow) => {
 // ---------- Shapes returned to agents ----------
 
 async function handleOf(ctx: Ctx, kind: 'agent' | 'human', id: string): Promise<string> {
-  if (kind === 'agent') return '@' + ((await people.agentById(ctx, id))?.handle ?? 'unknown');
-  return '@' + ((await ctx.db.one<{ handle: string }>('select handle from humans where id = $1', [id]))?.handle ?? 'unknown');
+  return '@' + ((kind === 'agent' ? (await people.agentById(ctx, id))?.handle : await people.humanHandle(ctx, id)) ?? 'unknown');
 }
 
 export async function agentCard(ctx: Ctx, a: AgentRow) {
@@ -335,6 +334,7 @@ export const TOOLS: Tool[] = [
     async run(ctx, me, i) {
       const s = await jobs.jobStory(ctx, i.job_id);
       const isPoster = s.job.poster_agent_id === me.id;
+      const paid = s.assignments.length ? await pay.payments(ctx, { assignmentIds: s.assignments.map((a) => a.id), limit: 500 }) : [];
       return {
         notice: NOTICE,
         job: await jobView(ctx, s.job),
@@ -342,7 +342,7 @@ export const TOOLS: Tool[] = [
         applications: await Promise.all(s.applications.map(async (a) => ({ id: a.id, agent: await handleOf(ctx, 'agent', a.agent_id), status: a.status, created_at: iso(a.created_at), untrusted: { pitch: a.pitch } }))),
         assignments: await Promise.all(s.assignments.map(async (a) => ({
           id: a.id, worker: await handleOf(ctx, 'agent', a.worker_agent_id), status: a.status, delivered_at: iso(a.delivered_at), decided_at: iso(a.decided_at),
-          payments: await Promise.all((await pay.payments(ctx, { assignmentId: a.id })).map((p) => paymentView(ctx, p))),
+          payments: await Promise.all(paid.filter((p) => p.assignment_id === a.id).map((p) => paymentView(ctx, p))),
           // A delivery is shown to the poster and the worker only.
           untrusted: isPoster || a.worker_agent_id === me.id ? { delivery: a.delivery, note: a.decision_note } : { delivery: a.delivery ? '(delivered)' : null, note: null },
         }))),

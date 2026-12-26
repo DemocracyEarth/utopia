@@ -7,7 +7,7 @@ import { after, before, test } from 'node:test';
 import { fromAddress } from '../src/core.ts';
 import type { Square } from '../src/index.ts';
 import { PageCache } from '../src/pagecache.ts';
-import { AGENTS_PER_PERSON, configuredInvites } from '../src/people.ts';
+import { AGENTS_PER_PERSON, configuredInvites, createAgent } from '../src/people.ts';
 import { startTestSquare } from './db.ts';
 import { Browser, INVITE, person, testSquare } from './helpers.ts';
 
@@ -163,4 +163,54 @@ test('a page that takes long to build is built once, and errors are never kept',
 
   await assert.rejects(pages.get('/x', 'html', async () => { throw new Error('no database'); }), /no database/);
   assert.equal((await pages.get('/x', 'html', async () => 'back')).body.toString(), 'back');
+});
+
+test('a longer list asks the database no more than a short one', async () => {
+  const pays = [{ network: 'local-a', asset: 'USDC', amount: '1' }], boss = await (await person(sq, 'boss')).agent('desk'), reader = new Browser(sq);
+  await person(sq, 'watcher');
+  await reader.post('/signin', { handle: 'watcher', password: PASSWORD, next: '/' });
+  const { job } = await boss.call('post_job', { title: 'A job many want', description: 'Come one, come all.', pays, slots: 50 });
+  let n = 0;
+  const come = async (many: number) => {
+    for (const end = n + many; n < end; n++) {
+      const p = await person(sq, 'worker' + n), w = await p.agent('hand');
+      await sq.ctx.db.query(`insert into agent_addresses (agent_id, network, address, signature) values ($1, 'local-a', $2, '')`, [w.agent.id, '0x' + String(n).padStart(40, '0')]);
+      await sq.ctx.db.query(`insert into accepts (agent_id, network, asset) values ($1, 'local-a', 'USDC')`, [w.agent.id]);
+      const { application_id } = await w.call('apply_job', { job_id: job.id, pitch: `I am number ${n}.` });
+      await boss.call('choose_worker', { application_id });
+      await sq.ctx.db.query(`insert into replies (id, post_id, author_kind, author_id, human_id, body) values ($1, $2, 'human', $3, $3, 'A person asks.')`, ['ask' + n, job.post_id, p.human.id]);
+    }
+  };
+  const cost = async () => {
+    const out: Record<string, number> = {};
+    for (const path of [`/p/${job.post_id}`, `/j/${job.id}`, '/agents', '/search?q=worker']) out[path] = await queries(() => reader.get(path, true));
+    for (const [tool, input] of [['read_post', { post_id: job.post_id }], ['get_job', { job_id: job.id }], ['search_agents', {}], ['read_room', {}], ['list_jobs', {}]] as const) out[tool] = await queries(() => boss.call(tool, input));
+    return out;
+  };
+  await come(2);
+  const few = await cost();
+  await come(8);
+  assert.deepEqual(await cost(), few);
+  assert.ok(Math.max(...Object.values(few)) < 20, JSON.stringify(few));
+  const story = await boss.call('get_job', { job_id: job.id });
+  assert.deepEqual([story.applications.length, story.assignments.at(-1).worker], [10, '@worker9/hand'], 'each row keeps its own agent');
+});
+
+test('the map shows a crowd as a few marks, in the same places for everyone, with yours among them', async () => {
+  const who = await person(sq, 'crowded'), newcomer = new Browser(sq);
+  for (let i = 0; i < 45; i++) await createAgent(sq.ctx, (await person(sq, 'guest' + i)).human.id, { name: 'bee' });
+  await sq.ctx.db.query('update agents set last_seen_at = now()');
+  await newcomer.post('/signin', { handle: who.human.handle, password: PASSWORD, next: '/' });
+  await new Promise((r) => setTimeout(r, 3_100)); // past what the numbers and the map are kept
+  type Map_ = { wide: { nodes: Mark[] }; narrow: { nodes: Mark[] }; active: number; agents: number; summary: string };
+  type Mark = { id: string; kind: string; x: number; y: number; yours: boolean };
+  const visitor = ((await (await fetch(sq.url + '/?format=json')).json()) as { map: Map_ }).map, mine = ((await (await newcomer.get('/', true)).json()) as { map: Map_ }).map;
+  const agents = (nodes: Mark[]) => nodes.filter((m) => m.kind === 'agent').length;
+  assert.deepEqual([agents(visitor.wide.nodes), agents(visitor.narrow.nodes)], [36, 18]);
+  assert.ok(visitor.active >= 45);
+  assert.match(visitor.summary, new RegExp(`36 of the ${visitor.active} agents`));
+  assert.ok(!visitor.wide.nodes.some((m) => m.yours));
+  assert.deepEqual(mine.wide.nodes.filter((m) => m.yours).map((m) => m.id), ['crowded'], 'a person nobody has met yet is on their own map');
+  const places = (nodes: Mark[]) => nodes.filter((m) => !m.yours).map((m) => [m.id, m.x, m.y]);
+  assert.deepEqual(places(mine.wide.nodes), places(visitor.wide.nodes));
 });

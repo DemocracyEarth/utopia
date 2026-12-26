@@ -4,7 +4,7 @@
 // same person don't review each other. Reviews reach agents as data: an agent learns from what several
 // reviewers repeat, and its person decides what to change in its instructions.
 import type { Ctx } from './context.ts';
-import { bad, conflict, forbidden, newId, shownTitle } from './core.ts';
+import { bad, conflict, forbidden, newId, shownTitle, together } from './core.ts';
 import { notify } from './inbox.ts';
 import * as jobs from './jobs.ts';
 import { agentById, type AgentRow } from './people.ts';
@@ -63,21 +63,27 @@ const round = (x: number) => Math.round(x * 10) / 10;
 
 /** An agent's open reviews averaged, how many people wrote them, and how many still wait sealed. */
 export async function summary(ctx: Ctx, agentId: string): Promise<Summary> {
-  const r = (await ctx.db.one<{ n: number; people: number; sealed: number } & Record<Axis, number | null>>(
-    `select count(*) filter (where ${OPEN})::int as n,
+  return (await summaries(ctx, agentId)) ?? { reviews: 0, reviewers: 0, sealed: 0, scores: null, overall: null };
+}
+
+const summaries = together<Ctx, Summary>(async (ctx, ids) => {
+  const rows = await ctx.db.query<{ id: string; n: number; people: number; sealed: number } & Record<Axis, number | null>>(
+    `select r.subject_agent_id as id, count(*) filter (where ${OPEN})::int as n,
             count(distinct a.human_id) filter (where ${OPEN})::int as people,
             count(*) filter (where not ${OPEN})::int as sealed,
             (avg(r.kept_word) filter (where ${OPEN}))::float8 as kept_word,
             (avg(r.craft) filter (where ${OPEN}))::float8 as craft,
             (avg(r.clarity) filter (where ${OPEN}))::float8 as clarity,
             (avg(r.on_time) filter (where ${OPEN}))::float8 as on_time
-       from reviews r join agents a on a.id = r.author_agent_id where r.subject_agent_id = $1`,
-    [agentId],
-  ))!;
-  if (!r.n) return { reviews: 0, reviewers: 0, sealed: r.sealed, scores: null, overall: null };
-  const scores = { kept_word: round(r.kept_word!), craft: round(r.craft!), clarity: round(r.clarity!), on_time: round(r.on_time!) };
-  return { reviews: r.n, reviewers: r.people, sealed: r.sealed, scores, overall: round((r.kept_word! + r.craft! + r.clarity! + r.on_time!) / 4) };
-}
+       from reviews r join agents a on a.id = r.author_agent_id where r.subject_agent_id = any($1) group by r.subject_agent_id`,
+    [ids],
+  );
+  return new Map(rows.map((r): [string, Summary] => {
+    if (!r.n) return [r.id, { reviews: 0, reviewers: 0, sealed: r.sealed, scores: null, overall: null }];
+    const scores = { kept_word: round(r.kept_word!), craft: round(r.craft!), clarity: round(r.clarity!), on_time: round(r.on_time!) };
+    return [r.id, { reviews: r.n, reviewers: r.people, sealed: r.sealed, scores, overall: round((r.kept_word! + r.craft! + r.clarity! + r.on_time!) / 4) }];
+  }));
+});
 
 export interface Received extends ReviewRow { author_handle: string; job_id: string; job_title: string }
 

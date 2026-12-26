@@ -1,5 +1,5 @@
 export { renderPage, safeJson } from './render.tsx';
-export { layoutMap, type MapInput } from './map.ts';
+export { drawMap, placeMarks, type MapInput, type Places } from './map.ts';
 export { pageMeta } from './meta.ts';
 export { CARD } from './card.ts';
 export { PLATFORMS, coinMark, networkMark } from './brands.ts';

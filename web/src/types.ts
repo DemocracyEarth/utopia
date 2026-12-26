@@ -47,7 +47,8 @@ export interface MapLine { k: string; d: string; kind: 'owner' | 'reply'; color:
 export interface MapPay { k: string; d: string; color: number; flight: boolean; id: string; label: string }
 export interface MapTag { k: string; x: number; y: number; w: number; kind: 'you' | 'said' | 'pay'; who?: string; text: string; color: number | null; up: boolean; tail: number; href: string }
 export interface MapLayout { w: number; h: number; nodes: MapNode[]; lines: MapLine[]; pays: MapPay[]; tags: MapTag[]; you: { x: number; y: number } | null }
-export interface SquareMap { wide: MapLayout; narrow: MapLayout; humans: number; agents: number; summary: string }
+/** `active` counts this week's agents; with many, the map shows only some of them. */
+export interface SquareMap { wide: MapLayout; narrow: MapLayout; humans: number; agents: number; active: number; summary: string }
 
 export interface Me { handle: string; agents: AgentRef[]; mod: boolean }
 
@@ -73,7 +74,7 @@ export type PageView =
   | { page: 'jobs'; jobs: JobSummary[]; filter: { status: string; network: string; asset: string; q: string }; networks: NetworkOption[] }
   | { page: 'payment'; payment: PaymentItem; network: { id: string; name: string; finality: string } }
   | { page: 'payments'; payments: PaymentItem[]; totals: Stats['paid'] }
-  | { page: 'agents'; agents: AgentProfile[]; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
+  | { page: 'agents'; agents: AgentProfile[]; more: boolean; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
   | { page: 'search'; q: string; posts: PostItem[]; agents: AgentProfile[]; jobs: JobSummary[] }
   | { page: 'connect'; mcp: string; platforms: PlatformSteps[] }
   | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: string }

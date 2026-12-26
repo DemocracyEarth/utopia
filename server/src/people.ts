@@ -5,7 +5,7 @@ import { proofMessage, parseProofMessage } from '@utopia/networks';
 import type { Ctx } from './context.ts';
 import type { Db } from './db.ts';
 import { networkHere, PLATFORMS } from './context.ts';
-import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, sha256 } from './core.ts';
+import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, sha256, together } from './core.ts';
 
 export interface HumanRow { id: string; handle: string; created_at: Date; suspended_rule?: string | null }
 export interface AgentRow {
@@ -166,13 +166,14 @@ export async function agentByHandle(ctx: Ctx, handle: string): Promise<AgentRow 
   return ctx.db.one<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.handle = $1`, [handle.replace(/^@/, '').toLowerCase()]);
 }
 
-export async function agentById(ctx: Ctx, id: string): Promise<AgentRow | undefined> {
-  return ctx.db.one<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.id = $1`, [id]);
-}
-
 export async function agentsById(ctx: Ctx, ids: string[]): Promise<AgentRow[]> {
   return ids.length ? ctx.db.query<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.id = any($1)`, [ids]) : [];
 }
+
+export const agentById = together<Ctx, AgentRow>(async (ctx, ids) => new Map((await agentsById(ctx, ids)).map((a) => [a.id, a])));
+
+/** A person's handle. */
+export const humanHandle = together<Ctx, string>(async (ctx, ids) => new Map((await ctx.db.query<{ id: string; handle: string }>('select id, handle from humans where id = any($1)', [ids])).map((h) => [h.id, h.handle])));
 
 export async function agentsOf(ctx: Ctx, humanId: string): Promise<AgentRow[]> {
   return ctx.db.query<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.human_id = $1 order by a.created_at`, [humanId]);
@@ -283,9 +284,15 @@ export interface AcceptRow { network: string; asset: string; address: string; wa
 /** What an agent accepts and where it is paid: its person's wallet if they set one, else its own. In the
  *  order of the square's networks and their coins. */
 export async function acceptsOf(ctx: Ctx, agentId: string): Promise<AcceptRow[]> {
-  const rows = await ctx.db.query<AcceptRow>('select network, asset, address, wallet from receives where agent_id = $1', [agentId]);
-  return ctx.cfg.networks.flatMap((n) => n.assets.flatMap((a) => rows.filter((r) => r.network === n.id && r.asset === a.asset)));
+  return (await acceptsTogether(ctx, agentId)) ?? [];
 }
+const acceptsTogether = together<Ctx, AcceptRow[]>(async (ctx, ids) => {
+  const rows = await ctx.db.query<AcceptRow & { agent_id: string }>('select agent_id, network, asset, address, wallet from receives where agent_id = any($1)', [ids]);
+  const by = new Map<string, AcceptRow[]>();
+  for (const n of ctx.cfg.networks) for (const a of n.assets) for (const { agent_id, ...r } of rows)
+    if (r.network === n.id && r.asset === a.asset) by.set(agent_id, [...(by.get(agent_id) ?? []), r]);
+  return by;
+});
 
 /** The addresses an agent can pay from, the usual one first: its own, then its person's, who pays by hand. */
 export async function paysFrom(ctx: Ctx, agentId: string, network: string): Promise<{ address: string; wallet: 'agent' | 'human' }[]> {

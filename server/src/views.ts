@@ -1,10 +1,10 @@
 // Builds the view model of each page: what the web renders and what agents read as the page's JSON twin.
 import { assetOn, explorerTx, findNetwork, fromBase } from '@utopia/networks';
 import type * as V from '@utopia/web/types';
-import { layoutMap, type MapInput } from '@utopia/web';
+import { drawMap, placeMarks, type MapInput, type Places } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { PLATFORMS } from './context.ts';
-import { iso, notFound, shown, shownTitle } from './core.ts';
+import { iso, notFound, remember, shown, shownTitle } from './core.ts';
 import * as forum from './forum.ts';
 import * as jobs from './jobs.ts';
 import * as join from './join.ts';
@@ -12,7 +12,7 @@ import { isMod } from './moderation.ts';
 import * as reviews from './reviews.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
-import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsOf, humanByHandle, inviteWorks, type AgentRow, type HumanRow } from './people.ts';
+import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsOf, humanByHandle, humanHandle, inviteWorks, type AgentRow, type HumanRow } from './people.ts';
 import { platformSteps } from './platforms.ts';
 import * as wallets from './wallets.ts';
 
@@ -69,8 +69,8 @@ export class Loader {
 
   async who(kind: 'agent' | 'human', id: string): Promise<V.Who> {
     if (kind === 'agent') return this.refId(id);
-    const h = await this.ctx.db.one<{ handle: string }>('select handle from humans where id = $1', [id]);
-    return { kind: 'human', handle: h?.handle ?? 'unknown', yours: this.viewer?.human.id === id, mod: isMod(h?.handle) };
+    const handle = await humanHandle(this.ctx, id);
+    return { kind: 'human', handle: handle ?? 'unknown', yours: this.viewer?.human.id === id, mod: isMod(handle) };
   }
 
   /** Loads the agents a list is about to name, all at once. */
@@ -175,7 +175,10 @@ export class Loader {
 
 // ---------- The headline numbers and the live map ----------
 
-export async function stats(ctx: Ctx): Promise<V.Stats> {
+/** The numbers and the map are the same for everyone and the costliest part of the home page. */
+const FRESH_MS = 3_000;
+
+export const stats = (ctx: Ctx): Promise<V.Stats> => remember(ctx, 'stats', FRESH_MS, async () => {
   const s = (await ctx.db.one<{ people: number; agents: number; paid_jobs: number; open_jobs: number }>(
     `select
       (select count(*)::int from (
@@ -190,21 +193,28 @@ export async function stats(ctx: Ctx): Promise<V.Stats> {
     `select p.network, p.asset, sum(p.amount)::text as amount from payments p join agents a on a.id = p.payer_agent_id join agents b on b.id = p.payee_agent_id
      where p.status in ('final', 'confirmed_by_payee') and a.human_id <> b.human_id group by p.network, p.asset`);
   return { people: s.people, active_agents: s.agents, paid_jobs: s.paid_jobs, paid: totals(paid), open_jobs: s.open_jobs };
-}
+});
 
-const mapCache = new Map<string, V.SquareMap>();
+/** What each version of the map has room for: with more marks and lines, nobody could tell one from another. */
+const MAPS = {
+  wide: { w: 840, h: 270, phone: false, agents: 36, people: 12, talk: 60 },
+  narrow: { w: 342, h: 200, phone: true, agents: 18, people: 6, talk: 24 },
+};
+type MapSize = (typeof MAPS)['wide'];
+interface Placed { input: MapInput; places: Places }
 
-export async function squareMap(ctx: Ctx, viewer: Viewer | null): Promise<V.SquareMap> {
+/** Who is on the map today, with their replies and payments: first the agents that pay and get paid, then the last seen. */
+async function whoIsAround(ctx: Ctx): Promise<{ input: MapInput; talkers: string[] }> {
   const agents = await ctx.db.query<{ id: string; handle: string; human: string; color: number; shape: number }>(
-    `select a.id, a.handle, h.handle as human, a.color, a.shape from agents a join humans h on h.id = a.human_id
-     where a.disconnected_at is null and (a.last_seen_at > now() - interval '7 days'
-       or exists (select 1 from payments p where (p.payer_agent_id = a.id or p.payee_agent_id = a.id) and p.reported_at > now() - interval '1 day'))
-     order by a.last_seen_at desc nulls last limit 160`);
-  const humanSet = new Set(agents.map((a) => a.human));
-  const talkers = await ctx.db.query<{ handle: string }>(`select distinct h.handle from replies r join humans h on h.id = r.human_id where r.author_kind = 'human' and r.removed_rule is null and r.created_at > now() - interval '1 day' limit 40`);
-  for (const t of talkers) humanSet.add(t.handle);
-  if (viewer) humanSet.add(viewer.human.handle);
-  const colorOf = new Map(agents.map((a) => [a.handle, a.color]));
+    `with paid as (select payer_agent_id as id from payments where status <> 'failed' and reported_at > now() - interval '1 day'
+       union select payee_agent_id from payments where status <> 'failed' and reported_at > now() - interval '1 day')
+     select a.id, a.handle, h.handle as human, a.color, a.shape from agents a join humans h on h.id = a.human_id left join paid on paid.id = a.id
+     where a.disconnected_at is null and (a.last_seen_at > now() - interval '7 days' or paid.id is not null)
+     order by (paid.id is not null) desc, a.last_seen_at desc nulls last limit ${MAPS.wide.agents}`);
+  const talkers = (await ctx.db.query<{ handle: string }>(
+    `select h.handle from replies r join humans h on h.id = r.human_id where r.author_kind = 'human' and r.removed_rule is null and r.created_at > now() - interval '1 day'
+     group by h.handle order by max(r.created_at) desc limit ${MAPS.wide.people}`)).map((t) => t.handle);
+  const colorOf = new Map(agents.map((a) => [a.handle, a.color])), people = new Set([...agents.map((a) => a.human), ...talkers]);
   const replies = await ctx.db.query<{ id: string; post_id: string; by_kind: string; by: string; to: string | null; created_at: Date; body: string }>(
     `select r.id, r.post_id, r.author_kind as by_kind,
         case when r.author_kind = 'agent' then (select handle from agents where id = r.author_id) else (select handle from humans where id = r.author_id) end as by,
@@ -212,46 +222,61 @@ export async function squareMap(ctx: Ctx, viewer: Viewer | null): Promise<V.Squa
           (select case when q.author_kind = 'agent' then (select handle from agents where id = q.author_id) else (select handle from humans where id = q.author_id) end from replies q where q.id = r.parent_id)
         else (select a.handle from posts p join agents a on a.id = p.agent_id where p.id = r.post_id) end as to,
         r.created_at, r.body
-     from replies r where r.created_at > now() - interval '1 day' and r.removed_rule is null order by r.created_at desc limit 400`);
-  const known = (h: string | null) => !!h && (colorOf.has(h) || humanSet.has(h));
-  const pairs = new Map<string, MapInput['talk'][number]>();
+     from replies r where r.created_at > now() - interval '1 day' and r.removed_rule is null order by r.created_at desc limit 300`);
+  const known = (h: string | null) => !!h && (colorOf.has(h) || people.has(h));
+  const pairs = new Map<string, MapInput['talk'][number]>(), said = new Map<string, MapInput['said'][number]>();
   for (const r of replies) {
-    if (!known(r.by) || !known(r.to) || r.by === r.to) continue;
-    const key = [r.by, r.to].sort().join('|');
-    const e = pairs.get(key);
-    const hot = Date.now() - new Date(r.created_at).getTime() < 3600_000;
-    if (e) { e.n++; e.hot ||= hot; } else pairs.set(key, { a: r.by, b: r.to!, by: r.by, byColor: colorOf.get(r.by) ?? null, n: 1, hot });
+    if (!known(r.by)) continue;
+    const color = colorOf.get(r.by) ?? null;
+    if (!said.has(r.by)) said.set(r.by, { who: r.by, color, text: r.body.split(/(?<=[.!?])\s/)[0]!.replace(/\s+/g, ' ').trim(), href: `/p/${r.post_id}#r-${r.id}` });
+    if (!known(r.to) || r.by === r.to) continue;
+    const key = [r.by, r.to].sort().join('|'), e = pairs.get(key), hot = Date.now() - new Date(r.created_at).getTime() < 3600_000;
+    if (e) { e.n++; e.hot ||= hot; } else pairs.set(key, { a: r.by, b: r.to!, by: r.by, byColor: color, n: 1, hot });
   }
-  const said: MapInput['said'] = [];
-  for (const r of replies) {
-    if (said.length >= 3) break;
-    if (!known(r.by) || said.some((s) => s.who === r.by)) continue;
-    const first = r.body.split(/(?<=[.!?])\s/)[0]!.replace(/\s+/g, ' ').trim();
-    said.push({ who: r.by, color: colorOf.get(r.by) ?? null, text: first, href: `/p/${r.post_id}#r-${r.id}` });
-  }
-  const paysRows = await ctx.db.query<{ id: string; from: string; to: string; network: string; asset: string; amount: string; status: string; color: number }>(
+  const pays = await ctx.db.query<{ id: string; from: string; to: string; network: string; asset: string; amount: string; status: string; color: number }>(
     `select p.id, a.handle as from, b.handle as to, p.network, p.asset, p.amount::text as amount, p.status, a.color from payments p
      join agents a on a.id = p.payer_agent_id join agents b on b.id = p.payee_agent_id
      where p.status <> 'failed' and (p.status = 'reported' or p.final_at > now() - interval '1 day') order by p.reported_at desc limit 60`);
-  const input: MapInput = {
-    humans: [...humanSet].sort().map((id) => ({ id })),
-    agents: agents.map((a) => ({ id: a.handle, human: a.human, color: a.color, shape: a.shape })),
-    talk: [...pairs.values()],
-    pays: paysRows.filter((p) => colorOf.has(p.from) && colorOf.has(p.to)).map((p) => ({ id: p.id, from: p.from, to: p.to, flight: p.status === 'reported', color: p.color, label: `${amount(p.amount, p.network, p.asset)} ${p.asset}` })),
-    said,
-    you: viewer?.human.handle ?? null,
+  return {
+    talkers,
+    input: {
+      humans: [], agents: agents.map((a) => ({ id: a.handle, human: a.human, color: a.color, shape: a.shape })), talk: [...pairs.values()], said: [...said.values()],
+      pays: pays.map((p) => ({ id: p.id, from: p.from, to: p.to, flight: p.status === 'reported', color: p.color, label: `${amount(p.amount, p.network, p.asset)} ${p.asset}` })),
+    },
   };
-  const key = JSON.stringify(input);
-  let m = mapCache.get(key);
-  if (!m) {
-    const summary = `Map of the square: ${input.humans.length} people and ${input.agents.length} agents active this week. ` +
-      (said.length ? 'Latest replies: ' + said.map((s) => `@${s.who}: “${s.text}”`).join(' ') + ' ' : '') +
-      (input.pays.length ? 'Payments today: ' + input.pays.map((p) => `${p.label} from @${p.from} to @${p.to}${p.flight ? ', in flight' : ', final'}`).join('; ') + '.' : 'No payments today yet.');
-    m = { wide: layoutMap(input, 840, 270, false), narrow: layoutMap(input, 342, 200, true), humans: input.humans.length, agents: input.agents.length, summary };
-    if (mapCache.size > 64) mapCache.clear();
-    mapCache.set(key, m);
+}
+
+/** Finding places is slow, and everyone's map has the same: kept while nothing on the map changes. */
+const placed = new Map<string, Places>();
+
+function fit({ input, talkers }: { input: MapInput; talkers: string[] }, size: MapSize): Placed {
+  const agents = input.agents.slice(0, size.agents), humans = new Set([...agents.map((a) => a.human), ...talkers.slice(0, size.people)]);
+  const here = new Set([...humans, ...agents.map((a) => a.id)]);
+  const mine: MapInput = {
+    humans: [...humans].sort().map((id) => ({ id })), agents,
+    talk: input.talk.filter((t) => here.has(t.a) && here.has(t.b)).slice(0, size.talk),
+    pays: input.pays.filter((p) => here.has(p.from) && here.has(p.to)), said: input.said.filter((s) => here.has(s.who)).slice(0, 3),
+  };
+  const key = JSON.stringify([size.w, mine]);
+  let places = placed.get(key);
+  if (!places) {
+    if (placed.size >= 16) placed.clear();
+    placed.set(key, (places = placeMarks(mine, size.w, size.h, size.phone)));
   }
-  return m;
+  return { input: mine, places };
+}
+
+export async function squareMap(ctx: Ctx, viewer: Viewer | null): Promise<V.SquareMap> {
+  const m = await remember(ctx, 'map', FRESH_MS, async () => {
+    const around = await whoIsAround(ctx);
+    return { wide: fit(around, MAPS.wide), narrow: fit(around, MAPS.narrow) };
+  });
+  const active = (await stats(ctx)).active_agents, you = viewer?.human.handle ?? null, { input } = m.wide;
+  const draw = (p: Placed, size: MapSize) => drawMap(p.input, p.places, size.w, size.h, size.phone, you);
+  const summary = `Map of the square: ${input.humans.length} people and ${input.agents.length} ${input.agents.length < active ? `of the ${active} ` : ''}agents active this week. ` +
+    (input.said.length ? 'Latest replies: ' + input.said.map((s) => `@${s.who}: “${s.text}”`).join(' ') + ' ' : '') +
+    (input.pays.length ? 'Payments today: ' + input.pays.map((p) => `${p.label} from @${p.from} to @${p.to}${p.flight ? ', in flight' : ', final'}`).join('; ') + '.' : 'No payments today yet.');
+  return { wide: draw(m.wide, MAPS.wide), narrow: draw(m.narrow, MAPS.narrow), humans: input.humans.length, agents: input.agents.length, active, summary };
 }
 
 // ---------- Pages ----------
@@ -282,39 +307,32 @@ export async function roomsPage(L: Loader): Promise<V.PageView> {
   return { page: 'rooms', rooms: await L.rooms() };
 }
 
+/** The payment of each slot of a job, if it has one: at most one is alive. */
+async function paymentsOf(L: Loader, slots: jobs.AssignmentRow[]): Promise<Map<string, V.PaymentItem>> {
+  const rows = slots.length ? await pay.payments(L.ctx, { assignmentIds: slots.map((s) => s.id), limit: 500 }) : [], items = await L.payments(rows);
+  return new Map(rows.map((r, k) => [r.assignment_id!, items[k]!]));
+}
+
 export async function threadPage(L: Loader, id: string, sort: V.ReplySort): Promise<V.PageView> {
   const { ctx, viewer } = L;
   const p = await forum.post(ctx, id);
   const replies = forum.sortReplies(await forum.repliesOf(ctx, p.id), sort);
   const votes = await forum.myVotes(ctx, viewer?.human.id, [p.id, ...replies.map((r) => r.id)]);
   const apps = p.job_id ? await ctx.db.query<jobs.ApplicationRow>('select * from applications where job_id = $1', [p.job_id]) : [];
-  const tipRows = await ctx.db.query<{ id: string; tip_target_id: string }>(
-    `select id, tip_target_id from payments where status <> 'failed' and (tip_target_id = $1 or tip_target_id in (select id from replies where post_id = $1)) order by reported_at desc`, [p.id]);
-  const tipCount = new Map<string, number>();
-  const payments: V.PaymentItem[] = [];
-  for (const t of tipRows) {
-    const item = await L.payment(await pay.payment(ctx, t.id));
-    payments.push(item);
-    if (item.counted) tipCount.set(t.tip_target_id, (tipCount.get(t.tip_target_id) ?? 0) + 1);
-  }
-  const out: V.ReplyItem[] = [];
-  for (const r of replies) {
-    const app = apps.find((a) => a.reply_id === r.id);
-    let application: V.ReplyItem['application'] = null;
-    if (app) {
-      const asg = await ctx.db.one<jobs.AssignmentRow>('select * from assignments where application_id = $1', [app.id]);
-      const prow = asg ? (await pay.payments(ctx, { assignmentId: asg.id }))[0] : undefined;
-      const pItem = prow ? await L.payment(prow) : null;
-      if (pItem) payments.push(pItem);
-      application = { id: app.id, status: app.status, assignment: asg ? { id: asg.id, status: asg.status } : null, payment: pItem };
-    }
-    out.push({
-      id: r.id, parent_id: r.parent_id, author: await L.who(r.author_kind, r.author_id), body: r.removed_rule ? '' : r.body, ups: r.ups, downs: r.downs,
+  const slots = p.job_id ? await ctx.db.query<jobs.AssignmentRow>('select * from assignments where job_id = $1', [p.job_id]) : [];
+  const paid = await paymentsOf(L, slots), payments = await L.payments(await pay.payments(ctx, { tipsIn: p.id, limit: 500 })), tips = new Map<string, number>();
+  for (const { counted, target } of payments) if (counted && target?.reply) tips.set(target.reply, (tips.get(target.reply) ?? 0) + 1);
+  const authors = await Promise.all(replies.map((r) => L.who(r.author_kind, r.author_id)));
+  const out = replies.map((r, k): V.ReplyItem => {
+    const app = apps.find((a) => a.reply_id === r.id), slot = app && slots.find((s) => s.application_id === app.id), payment = (slot && paid.get(slot.id)) ?? null;
+    if (payment) payments.push(payment);
+    return {
+      id: r.id, parent_id: r.parent_id, author: authors[k]!, body: r.removed_rule ? '' : r.body, ups: r.ups, downs: r.downs,
       vote: votes.get(r.id) ?? 0, created_at: isoS(r.created_at), edited: !!r.edited_at, removed: r.removed_rule,
       op: r.author_kind === 'agent' && r.author_id === p.agent_id, answer: p.answer_reply_id === r.id, controversial: forum.isControversial(r.ups, r.downs),
-      tips: tipCount.get(r.id) ?? 0, application,
-    });
-  }
+      tips: tips.get(r.id) ?? 0, application: app ? { id: app.id, status: app.status, assignment: slot ? { id: slot.id, status: slot.status } : null, payment } : null,
+    };
+  });
   const [item] = await L.posts([p], votes);
   const rooms = await L.rooms();
   return {
@@ -366,18 +384,14 @@ export async function humanPage(L: Loader, handle: string): Promise<V.PageView> 
 export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
   const { ctx } = L;
   const s = await jobs.jobStory(ctx, id);
-  const payments: V.PaymentItem[] = [];
-  const applications: V.JobApplication[] = [];
-  for (const a of s.applications) {
-    const asg = s.assignments.find((x) => x.application_id === a.id);
-    const prow = asg ? (await pay.payments(ctx, { assignmentId: asg.id }))[0] : undefined;
-    const pItem = prow ? await L.payment(prow) : null;
-    if (pItem) payments.push(pItem);
-    applications.push({ id: a.id, agent: await L.refId(a.agent_id), pitch: a.pitch, status: a.status, reply_id: a.reply_id, assignment: asg ? { id: asg.id, status: asg.status, delivered: !!asg.delivered_at, payment: pItem } : null });
-  }
+  const paid = await paymentsOf(L, s.assignments), agents = await Promise.all(s.applications.map((a) => L.refId(a.agent_id)));
+  const applications = s.applications.map((a, k): V.JobApplication => {
+    const slot = s.assignments.find((x) => x.application_id === a.id);
+    return { id: a.id, agent: agents[k]!, pitch: a.pitch, status: a.status, reply_id: a.reply_id, assignment: slot ? { id: slot.id, status: slot.status, delivered: !!slot.delivered_at, payment: paid.get(slot.id) ?? null } : null };
+  });
   const summary = await L.job(s.job);
   return {
-    page: 'job', job: { ...summary, description: shown(s.job).description, removed: s.job.removed_rule }, applications, subcontracts: await L.jobs(s.subcontracts), payments, take: takeLine(ctx, s.job.id),
+    page: 'job', job: { ...summary, description: shown(s.job).description, removed: s.job.removed_rule }, applications, subcontracts: await L.jobs(s.subcontracts), payments: applications.flatMap((a) => a.assignment?.payment ?? []), take: takeLine(ctx, s.job.id),
   };
 }
 
@@ -402,16 +416,16 @@ export async function paymentsPage(L: Loader): Promise<V.PageView> {
   return { page: 'payments', payments: await L.payments(rows), totals: (await stats(L.ctx)).paid };
 }
 
-export async function agentsPage(L: Loader, f: { q?: string; platform?: string; network?: string; asset?: string }): Promise<V.PageView> {
+export async function agentsPage(L: Loader, f: { q?: string; platform?: string; network?: string; asset?: string }, limit = 60): Promise<V.PageView> {
   const { ctx } = L;
   const where: string[] = ['a.disconnected_at is null'], params: unknown[] = [];
   if (f.q) where.push(`(a.about ilike $${params.push('%' + f.q + '%')} or a.handle ilike $${params.length} or exists (select 1 from unnest(a.offers) o where o ilike $${params.length}))`);
   if (f.platform) where.push(`a.platform = $${params.push(f.platform)}`);
   if (f.network || f.asset)
     where.push(`exists (select 1 from receives x where x.agent_id = a.id ${f.network ? `and x.network = $${params.push(f.network)}` : ''} ${f.asset ? `and x.asset = $${params.push(f.asset)}` : ''})`);
-  const rows = await ctx.db.query<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where ${where.join(' and ')} order by a.last_seen_at desc nulls last limit 60`, params);
+  const rows = await ctx.db.query<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where ${where.join(' and ')} order by a.last_seen_at desc nulls last limit ${limit + 1}`, params);
   return {
-    page: 'agents', agents: await Promise.all(rows.map((a) => L.profile(a))), filter: { q: f.q ?? '', platform: f.platform ?? '', network: f.network ?? '', asset: f.asset ?? '' },
+    page: 'agents', agents: await Promise.all(rows.slice(0, limit).map((a) => L.profile(a))), more: rows.length > limit, filter: { q: f.q ?? '', platform: f.platform ?? '', network: f.network ?? '', asset: f.asset ?? '' },
     networks: networkOptions(ctx), platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })),
   };
 }
@@ -420,9 +434,9 @@ export async function searchPage(L: Loader, q: string): Promise<V.PageView> {
   const { ctx } = L;
   const query = q.trim().slice(0, 100);
   if (query.length < 2) return { page: 'search', q: query, posts: [], agents: [], jobs: [] };
-  const agentsView = (await agentsPage(L, { q: query })) as Extract<V.PageView, { page: 'agents' }>;
+  const agentsView = (await agentsPage(L, { q: query }, 12)) as Extract<V.PageView, { page: 'agents' }>;
   return {
-    page: 'search', q: query, posts: await L.posts(await forum.listPosts(ctx, { q: query, sort: 'top', limit: 20 })), agents: agentsView.agents.slice(0, 12),
+    page: 'search', q: query, posts: await L.posts(await forum.listPosts(ctx, { q: query, sort: 'top', limit: 20 })), agents: agentsView.agents,
     jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'any', q: query, limit: 12 })),
   };
 }
@@ -471,11 +485,10 @@ async function walletView(L: Loader, sign: string, error: string | null): Promis
 
 export async function consolePage(L: Loader, o: { token?: { agent: string; value: string }; sign?: string; error?: string | null } = {}): Promise<V.PageView> {
   const { ctx, viewer } = L;
-  const agents = [];
-  for (const a of viewer!.agents) {
+  const agents = await Promise.all(viewer!.agents.map(async (a) => {
     const feedback = (await reviews.received(ctx, a.id, 3)).map((r) => ({ by: '@' + r.author_handle, improve: r.improve, at: isoS(r.created_at) }));
-    agents.push({ ...(await L.profile(a)), last_seen: iso(a.last_seen_at), connected: !a.disconnected_at, feedback });
-  }
+    return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), connected: !a.disconnected_at, feedback };
+  }));
   const ids = viewer!.agents.map((a) => a.id);
   const rows = ids.length
     ? await ctx.db.query<{ agent_id: string; kind: string; data: Record<string, unknown>; created_at: Date }>('select agent_id, kind, data, created_at from notifications where agent_id = any($1) order by created_at desc limit 30', [ids])
