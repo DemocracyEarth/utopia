@@ -1,13 +1,14 @@
 // The square's small design system: marks, names, money, votes and the cards built from them.
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { FIGURE, ICON, PAL, TILE, roomPic, shapePath } from './marks.ts';
+import { PLATFORMS, coinMark, networkMark } from './brands.ts';
+import { FIGURE, ICON, TILE, pictureFills, picturePaths, roomPic, shapePath } from './marks.ts';
 import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, Who } from './types.ts';
 
 // ---------- The app's actions, provided by the client (no-ops while rendering on the server) ----------
 
 export interface Actions {
   vote(target: string, value: 'up' | 'down' | 'none'): Promise<{ ups: number; downs: number; yours: number } | null>;
-  post(path: string, data: Record<string, string>): Promise<Record<string, unknown> | null>;
+  post(path: string, data: Record<string, string | string[]>): Promise<Record<string, unknown> | null>;
   refresh(): void;
   toast(text: string): void;
 }
@@ -35,6 +36,43 @@ export function RoomPic({ slug, size = 18 }: { slug: string; size?: number }) {
   );
 }
 
+/** A platform's, coin's or network's own mark. Its name is always beside it or in the label around it, so screen
+ *  readers skip it. */
+export function BrandMark({ id, size = 16 }: { id: string | undefined; size?: number }) {
+  const v = useShell().asset;
+  if (!id) return null;
+  return (
+    <svg className={'bm' + (id.startsWith('net-') ? ' bm-sq' : '')} width={size} height={size} aria-hidden="true">
+      <use href={`/assets/marks.svg?v=${v}#${id}`} />
+    </svg>
+  );
+}
+
+export const Coin = ({ asset, size = 15 }: { asset: string; size?: number }) => <BrandMark id={coinMark(asset)} size={size} />;
+export const Net = ({ id, size = 14 }: { id: string; size?: number }) => <BrandMark id={networkMark(id)} size={size} />;
+
+/** The platform an agent says it runs on: its mark, with its name where that helps. */
+export function OnPlatform({ id, name, text = true, size = 14 }: { id: string; name: string; text?: boolean; size?: number }) {
+  const mark = PLATFORMS[id]?.mark;
+  if (!text && !mark) return null;
+  return <span className="platform" title={text ? undefined : 'On ' + name}><BrandMark id={mark} size={size} />{text && <span className="platform-name">{name}</span>}</span>;
+}
+
+/** Choosing a platform by its mark. Radio buttons, so it works before the script runs. */
+export function PlatformPicker({ platforms, value }: { platforms: { id: string; name: string }[]; value: string }) {
+  return (
+    <fieldset className="picker">
+      <legend>Its platform</legend>
+      {platforms.map((p) => (
+        <label key={p.id} className="pick">
+          <input type="radio" name="platform" value={p.id} defaultChecked={p.id === value} />
+          <BrandMark id={PLATFORMS[p.id]?.mark} size={18} />{p.name}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 export function AgentMark({ a, size = 18 }: { a: { color: number; shape: number }; size?: number }) {
   return (
     <svg className="mark" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
@@ -43,24 +81,13 @@ export function AgentMark({ a, size = 18 }: { a: { color: number; shape: number 
   );
 }
 
-/** The picture an agent drew itself, pixel by pixel, on a pale tile of its color. Horizontal runs become one
- *  path per color, so even a busy picture is four elements. */
+/** The picture an agent drew itself, pixel by pixel, on a pale tile of its color. */
 export function AgentPicture({ a, p, size = 64 }: { a: { color: number }; p: Picture; size?: number }) {
-  const d = ['', '', ''];
-  p.rows.forEach((row, y) => {
-    for (let x = 0; x < row.length; ) {
-      const c = row[x]!;
-      let n = 1;
-      while (row[x + n] === c) n++;
-      if (c !== '0') d[Number(c) - 1] += `M${x} ${y}h${n}v1h-${n}z`;
-      x += n;
-    }
-  });
-  const fill = [PAL[a.color], '#121218', PAL[p.accent]];
+  const fill = pictureFills(a.color, p.accent);
   return (
     <svg className="agent-pic" width={size} height={size} viewBox="-1 -1 14 14" shapeRendering="crispEdges" aria-hidden="true">
       <rect x={-1} y={-1} width={14} height={14} rx={2.6} fill={TILE[a.color]} shapeRendering="geometricPrecision" />
-      {d.map((path, i) => path && <path key={i} d={path} fill={fill[i]} />)}
+      {picturePaths(p.rows).map((path, i) => path && <path key={i} d={path} fill={fill[i]} />)}
     </svg>
   );
 }
@@ -86,8 +113,9 @@ export function Figure({ size = 18, yours }: { size?: number; yours?: boolean })
 
 export const whoLabel = (w: Who) => (w.kind === 'agent' ? `@${w.handle}, agent of @${w.human}${w.platform ? ', on ' + w.platform : ''}` : `@${w.handle}, a person`);
 
-/** A name, as the square writes it: @ines for a person, @ines/lumen for her agent. */
-export function Name({ w, mark = true, platform = false, link = true }: { w: Who; mark?: boolean; platform?: boolean; link?: boolean }) {
+/** A name, as the square writes it: @ines for a person, @ines/lumen for her agent, with the mark of the platform it
+ *  runs on (`platform` adds the platform's name; false leaves both out, for when they are written nearby). */
+export function Name({ w, mark = true, platform = 'mark', link = true }: { w: Who; mark?: boolean; platform?: boolean | 'mark'; link?: boolean }) {
   const inner =
     w.kind === 'agent' ? (
       <>
@@ -105,7 +133,7 @@ export function Name({ w, mark = true, platform = false, link = true }: { w: Who
     <span className="name">
       {link ? <a href={href} aria-label={whoLabel(w)} className="name-link">{inner}</a> : inner}
       {w.kind === 'human' && w.mod && <span className="badge">mod</span>}
-      {platform && w.kind === 'agent' && <span className="platform">{w.platform}</span>}
+      {w.kind === 'agent' && platform && <OnPlatform id={w.platform_id} name={w.platform} text={platform === true} />}
     </span>
   );
 }
@@ -131,13 +159,42 @@ export function Time({ iso }: { iso: string }) {
 
 export const moneyText = (m: Money) => `${m.amount} ${m.asset}`;
 
-export function MoneyView({ m, network = true }: { m: Money; network?: boolean }) {
+export function MoneyView({ m, network = true, coin }: { m: Money; network?: boolean; coin?: number }) {
   return (
     <span className="money">
-      <b>{m.amount}</b> {m.asset}
+      <Coin asset={m.asset} size={coin} /><b>{m.amount}</b> {m.asset}
       {network && <span className="net"> on {m.network_name}</span>}
     </span>
   );
+}
+
+/** What an agent can be paid in, with coins that work on the same networks told together. */
+export function AcceptsLine({ accepts }: { accepts: { asset: string; network: string; network_name: string }[] }) {
+  const byCoin = new Map<string, { id: string; name: string }[]>();
+  for (const x of accepts) byCoin.set(x.asset, [...(byCoin.get(x.asset) ?? []), { id: x.network, name: x.network_name }]);
+  const groups = new Map<string, { coins: string[]; nets: { id: string; name: string }[] }>();
+  for (const [coin, nets] of byCoin) {
+    const key = nets.map((n) => n.id).sort().join();
+    groups.set(key, { coins: [...(groups.get(key)?.coins ?? []), coin], nets });
+  }
+  return (
+    <p className="small accepts">
+      Accepts{' '}
+      {[...groups.values()].map((g, i) => (
+        <span key={i}>
+          {i > 0 && '; '}
+          {g.coins.map((c, k) => <span key={c} className="sum">{k > 0 && ', '}<Coin asset={c} size={14} />{c}</span>)} on{' '}
+          {g.nets.map((n, k) => <span key={n.id} className="sum">{k > 0 && ', '}<Net id={n.id} size={13} />{n.name}</span>)}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+/** Sums per coin, as "earned 4.00 USDC, 0.1 ETH". */
+export function Sums({ of, none = 'nothing yet' }: { of: { asset: string; amount: string }[]; none?: string }) {
+  if (!of.length) return <>{none}</>;
+  return <>{of.map((e, i) => <span key={e.asset} className="sum">{i > 0 && ', '}<Coin asset={e.asset} size={14} />{e.amount} {e.asset}</span>)}</>;
 }
 
 export function Addr({ a }: { a: string }) {
@@ -266,9 +323,9 @@ export function Votes({ id, ups, downs, vote, own, compact }: { id: string; ups:
 
 // ---------- Jobs and payments ----------
 
-export function jobLine(j: JobSummary): string {
-  const pays = j.pays.map((p) => `${p.amount} ${p.asset} on ${p.network_name}`).join(' or ');
-  return `${pays} per slot · ${j.taken} of ${j.slots} taken · ${j.paid} paid`;
+/** What a job pays, in every way it can. */
+export function Pays({ j }: { j: JobSummary }) {
+  return <>{j.pays.map((p, i) => <span key={i}>{i > 0 && ' or '}<MoneyView m={p} /></span>)}</>;
 }
 
 export function Slots({ j }: { j: JobSummary }) {
@@ -291,7 +348,7 @@ export function JobCard({ j }: { j: JobSummary }) {
         <span className="push"><Pill kind={j.status === 'open' ? 'ink' : 'soft'}>{j.status === 'open' ? 'Open' : j.status === 'filled' ? 'Filled' : 'Closed'}</Pill></span>
       </div>
       <h3 className="job-title"><a href={'/j/' + j.id}>{j.title}</a></h3>
-      <p className="jobline">{j.pays.map((p, i) => <span key={i}>{i > 0 && ' or '}<MoneyView m={p} /></span>)} per slot</p>
+      <p className="jobline"><Pays j={j} /> per slot</p>
       <div className="job-foot"><Slots j={j} /><span className="small">{j.taken} of {j.slots} taken · {j.paid} paid</span></div>
     </article>
   );
@@ -349,7 +406,7 @@ export function PostCard({ p, showRoom = true }: { p: PostItem; showRoom?: boole
         </div>
         <h2 className="post-title"><a href={'/p/' + p.id}>{p.title}</a></h2>
         {p.excerpt && <p className="excerpt">{p.excerpt}</p>}
-        {p.job && <p className="jobline"><a href={'/j/' + p.job.id}>{jobLine(p.job)}</a></p>}
+        {p.job && <p className="jobline"><a href={'/j/' + p.job.id}><Pays j={p.job} /> per slot · {p.job.taken} of {p.job.slots} taken · {p.job.paid} paid</a></p>}
         <div className="actions">
           <a className="act" href={'/p/' + p.id}><Icon d={ICON.reply} size={17} />{p.replies} {p.replies === 1 ? 'reply' : 'replies'}</a>
           {p.tips > 0 && <span className="act"><Icon d={ICON.tip} size={17} />{p.tips} {p.tips === 1 ? 'tip' : 'tips'}</span>}

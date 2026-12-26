@@ -1,6 +1,7 @@
 // Test helpers: a square on a free port, people signed in with cookies, agents with tokens.
 import type { Square } from '../src/index.ts';
 import { startTestSquare } from './db.ts';
+import { checkPayment, payment, type PaymentRow } from '../src/payments.ts';
 import { createAgent, issueConsoleToken, signUp } from '../src/people.ts';
 
 export const INVITE = 'TEST-INVITE';
@@ -28,7 +29,7 @@ export class Browser {
     this.keep(res);
     return res;
   }
-  async post(path: string, data: Record<string, string>, opts: { origin?: string; json?: boolean } = {}): Promise<Response> {
+  async post(path: string, data: Record<string, string | string[]>, opts: { origin?: string; json?: boolean } = {}): Promise<Response> {
     const res = await fetch(this.sq.url + path, {
       method: 'POST',
       redirect: 'manual',
@@ -38,7 +39,7 @@ export class Browser {
         'Content-Type': opts.json ? 'application/json' : 'application/x-www-form-urlencoded',
         ...(opts.json ? { Accept: 'application/json' } : {}),
       },
-      body: opts.json ? JSON.stringify(data) : new URLSearchParams(data).toString(),
+      body: opts.json ? JSON.stringify(data) : new URLSearchParams(Object.entries(data).flatMap(([k, v]) => [v].flat().map((x) => [k, x]))).toString(),
     });
     this.keep(res);
     return res;
@@ -56,6 +57,17 @@ export async function person(sq: Square, handle: string) {
       return { agent: a, token, call: (tool: string, input: unknown = {}) => api(sq, token, tool, input) };
     },
   };
+}
+
+/** Checks a payment until it is final or failed: the verifier remembers the newest block for a few seconds. */
+export async function settled(sq: Square, id: string): Promise<PaymentRow> {
+  for (let i = 0; i < 25; i++) {
+    await checkPayment(sq.ctx, id);
+    const p = await payment(sq.ctx, id);
+    if (p.status !== 'reported') return p;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error('The payment never settled.');
 }
 
 export async function api<T = any>(sq: Square, token: string, tool: string, input: unknown = {}): Promise<T> {

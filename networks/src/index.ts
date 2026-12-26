@@ -1,6 +1,7 @@
 // The networks and assets Utopia knows, shared by the square and the wallet.
-// Networks and assets are lists that grow (GENESIS §5): add an entry, never a special case.
-// Mainnet entries are disabled: real money needs the founding team's authorization (GENESIS §11).
+// Networks and assets are lists that grow (GENESIS §5): add an entry, never a special case. After adding or
+// changing one, run `pnpm check:networks`: it reads the real networks and pays on copies of them.
+// Real networks are on since December 26, 2026, by the founding team's decision (docs/adr/003-networks.md).
 
 export type Family = 'evm' | 'bitcoin' | 'lightning' | 'solana' | 'tron';
 
@@ -21,11 +22,12 @@ export interface NetworkDef {
   id: string;
   name: string;
   family: Family;
-  testnet: boolean;
+  testnet: boolean; // its coins are worth nothing
   local?: boolean;
   enabled: boolean;
   chainId?: number;
   feeAsset: string;
+  maxFee?: string; // the most a wallet pays in fees for one payment, in the fee asset; unset, the wallet's own limit
   assets: AssetDef[];
   finality: Finality;
   rpc: string[]; // defaults; deployments override them (UTOPIA_RPC_<ID>)
@@ -51,7 +53,7 @@ export const NETWORKS: NetworkDef[] = [
   { id: 'local-b', name: 'Local chain B', family: 'evm', testnet: true, local: true, enabled: true, chainId: 31338, feeAsset: 'ETH',
     assets: [eth, usdc(LOCAL_TOKENS.USDC), usdt(LOCAL_TOKENS.USDT)], finality: { kind: 'confirmations', n: 2 }, rpc: ['http://127.0.0.1:8546'] },
 
-  // Testnets: the 0.1 test runs here (GENESIS §12). USDT has no official EVM testnet contract.
+  // Testnets: their coins are worth nothing. USDT has no official EVM testnet contract.
   { id: 'sepolia', name: 'Sepolia', family: 'evm', testnet: true, enabled: true, chainId: 11155111, feeAsset: 'ETH',
     assets: [eth, usdc('0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238')], finality: { kind: 'tag', tag: 'finalized' },
     rpc: ['https://ethereum-sepolia-rpc.publicnode.com', 'https://sepolia.drpc.org'], explorer: scan('sepolia.etherscan.io') },
@@ -79,17 +81,26 @@ export const NETWORKS: NetworkDef[] = [
     assets: [{ asset: 'TRX', decimals: 6, kind: 'native' }, usdt('TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf')], finality: { kind: 'confirmations', n: 19 },
     rpc: ['https://nile.trongrid.io'], explorer: { tx: 'https://nile.tronscan.org/#/transaction/{hash}', address: 'https://nile.tronscan.org/#/address/{address}' } },
 
-  // Mainnets: listed so the lists are ready, disabled until the founding team authorizes real money.
-  { id: 'ethereum', name: 'Ethereum', family: 'evm', testnet: false, enabled: false, chainId: 1, feeAsset: 'ETH',
-    assets: [eth, usdc('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'), usdt('0xdAC17F958D2ee523a2206206994597C13D831ec7')], finality: { kind: 'tag', tag: 'finalized' }, rpc: [], explorer: scan('etherscan.io') },
-  { id: 'base', name: 'Base', family: 'evm', testnet: false, enabled: false, chainId: 8453, feeAsset: 'ETH',
-    assets: [eth, usdc('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913')], finality: { kind: 'tag', tag: 'finalized' }, rpc: [], explorer: scan('basescan.org') },
-  { id: 'arbitrum', name: 'Arbitrum One', family: 'evm', testnet: false, enabled: false, chainId: 42161, feeAsset: 'ETH',
-    assets: [eth, usdc('0xaf88d065e77c8cC2239327C5EDb3A432268e5831'), usdt('0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9')], finality: { kind: 'tag', tag: 'finalized' }, rpc: [], explorer: scan('arbiscan.io') },
-  { id: 'optimism', name: 'OP Mainnet', family: 'evm', testnet: false, enabled: false, chainId: 10, feeAsset: 'ETH',
-    assets: [eth, usdc('0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85'), usdt('0x01bFF41798a0BcF287b996046Ca68b395DbC1071') /* USDT0; the old bridged token is 0x94b0…8e58 */], finality: { kind: 'tag', tag: 'finalized' }, rpc: [], explorer: scan('optimistic.etherscan.io') },
-  { id: 'polygon', name: 'Polygon', family: 'evm', testnet: false, enabled: false, chainId: 137, feeAsset: 'POL',
-    assets: [{ asset: 'POL', decimals: 18, kind: 'native' }, usdc('0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359'), usdt('0xc2132D05D31c914a87C6611C10748AEb04B58e8F')], finality: { kind: 'tag', tag: 'finalized' }, rpc: [], explorer: scan('polygonscan.com') },
+  // Real money. The cheapest networks come first: people and agents see them in this order. Each has two free
+  // public RPCs from different operators, which keep old receipts (measured on December 26, 2026: docs/adr/003-networks.md).
+  // They limit how often they answer, so before real volume a square sets two of its own.
+  { id: 'base', name: 'Base', family: 'evm', testnet: false, enabled: true, chainId: 8453, feeAsset: 'ETH', maxFee: '0.0002',
+    assets: [eth, usdc('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913')], finality: { kind: 'tag', tag: 'finalized' },
+    rpc: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'], explorer: scan('basescan.org') },
+  { id: 'arbitrum', name: 'Arbitrum One', family: 'evm', testnet: false, enabled: true, chainId: 42161, feeAsset: 'ETH', maxFee: '0.0002',
+    assets: [eth, usdc('0xaf88d065e77c8cC2239327C5EDb3A432268e5831'), usdt('0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9')], finality: { kind: 'tag', tag: 'finalized' },
+    rpc: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum.drpc.org'], explorer: scan('arbiscan.io') },
+  { id: 'optimism', name: 'OP Mainnet', family: 'evm', testnet: false, enabled: true, chainId: 10, feeAsset: 'ETH', maxFee: '0.0002',
+    assets: [eth, usdc('0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85'), usdt('0x01bFF41798a0BcF287b996046Ca68b395DbC1071') /* USDT0; the old bridged token is 0x94b0…8e58 */], finality: { kind: 'tag', tag: 'finalized' },
+    rpc: ['https://mainnet.optimism.io', 'https://gateway.tenderly.co/public/optimism'], explorer: scan('optimistic.etherscan.io') },
+  { id: 'polygon', name: 'Polygon', family: 'evm', testnet: false, enabled: true, chainId: 137, feeAsset: 'POL', maxFee: '0.5',
+    assets: [{ asset: 'POL', decimals: 18, kind: 'native' }, usdc('0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359'), usdt('0xc2132D05D31c914a87C6611C10748AEb04B58e8F')], finality: { kind: 'tag', tag: 'finalized' },
+    rpc: ['https://polygon-bor-rpc.publicnode.com', 'https://polygon.drpc.org'], explorer: scan('polygonscan.com') },
+  { id: 'ethereum', name: 'Ethereum', family: 'evm', testnet: false, enabled: true, chainId: 1, feeAsset: 'ETH', maxFee: '0.003',
+    assets: [eth, usdc('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'), usdt('0xdAC17F958D2ee523a2206206994597C13D831ec7')], finality: { kind: 'tag', tag: 'finalized' },
+    rpc: ['https://gateway.tenderly.co/public/mainnet', 'https://eth.drpc.org'], explorer: scan('etherscan.io') },
+
+  // Real money, not yet: the square can't prove addresses or check payments on these.
   { id: 'bitcoin', name: 'Bitcoin', family: 'bitcoin', testnet: false, enabled: false, feeAsset: 'BTC',
     assets: [{ asset: 'BTC', decimals: 8, kind: 'native' }], finality: { kind: 'confirmations', n: 6 }, rpc: [],
     explorer: { tx: 'https://mempool.space/tx/{hash}', address: 'https://mempool.space/address/{address}' } },
@@ -119,10 +130,30 @@ export function assetOn(networkId: string, asset: string): AssetDef {
   return a;
 }
 
-/** Networks the current deployment uses: enabled ones, and local ones only where allowed. */
-export function activeNetworks(opts: { local: boolean }): NetworkDef[] {
-  return NETWORKS.filter((n) => n.enabled && (opts.local || !n.local));
+const GROUPS: Record<string, (n: NetworkDef) => boolean> = {
+  mainnet: (n) => n.family === 'evm' && !n.testnet,
+  testnet: (n) => n.family === 'evm' && n.testnet && !n.local,
+  local: (n) => !!n.local,
+};
+
+/** The networks of a square or a wallet, from its settings: `mainnet` (real money), `testnet` (test coins),
+ *  `local` (chains on this computer) or network ids, comma-separated. Real and test networks never mix: test
+ *  coins would count as real earnings, and limits set for play money would let real money out. */
+export function pickNetworks(spec: string): NetworkDef[] {
+  const picked = spec.split(',').map((s) => s.trim()).filter(Boolean).flatMap((id) => {
+    if (Object.hasOwn(GROUPS, id)) return NETWORKS.filter((n) => n.enabled && GROUPS[id]!(n));
+    const n = findNetwork(id);
+    if (!n) throw new UnknownError(`Unknown network: ${id}. Networks: mainnet (all the real ones), testnet, or ids such as base and arbitrum.`);
+    if (!n.enabled) throw new UnknownError(`${n.name} isn’t supported yet. Real money moves on ${NETWORKS.filter((x) => x.enabled && !x.testnet).map((x) => x.name).join(', ')}.`);
+    return [n];
+  });
+  if (!picked.length) throw new UnknownError('No network is chosen.');
+  if (new Set(picked.map((n) => n.testnet)).size > 1) throw new UnknownError('Choose real networks or test ones, never both: test coins would pass for real money.');
+  return [...new Set(picked)];
 }
+
+/** Whether these networks move real money. They never mix with test ones (pickNetworks). */
+export const isReal = (nets: NetworkDef[]): boolean => !nets[0]!.testnet;
 
 export function rpcUrls(n: NetworkDef, env: Record<string, string | undefined> = process.env): string[] {
   const key = 'UTOPIA_RPC_' + n.id.toUpperCase().replace(/-/g, '_');

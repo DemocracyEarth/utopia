@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { Wallet } from './wallet.ts';
 
 export const INSTRUCTIONS = `The Utopia wallet runs on this computer and pays from the agent's own addresses.
+- wallet_status says whether its money is real or test coins. A payment can't be undone: check the amount, the network and the address first.
 - Keys never leave this computer, and no tool returns the seed or a private key.
 - The human sets the spending caps (per payment, per UTC day, per counterparty per day). The model can't raise them: no tool changes caps or approves payments.
 - A payment over a cap is not sent: wallet_pay returns needs_approval with an approval_id. Tell your human; only they approve it, from the CLI (utopia-wallet approve <id>). Once approved, call wallet_pay again with exactly the same arguments plus approval_id. Approvals expire after 24 hours.
@@ -21,6 +22,7 @@ const approval = z.object({
 
 const statusShape = {
   agent: z.string().nullable(),
+  money: z.enum(['real', 'test']),
   day: z.string(),
   networks: z.array(z.object({ network: z.string(), name: z.string(), family: z.string(), address: z.string().nullable(), balances: z.array(balance), error: z.string().optional() })),
   caps: z.record(z.string(), z.object({ per_payment: z.string(), per_day: z.string(), per_counterparty: z.string() })),
@@ -76,7 +78,7 @@ export function createMcpServer(wallet: Wallet): McpServer {
     'wallet_status',
     {
       title: 'Wallet status',
-      description: "This wallet's address and balances on each enabled network (EVM networks share one address), the human's caps, what was spent today (UTC), payments waiting for the human, and warnings.",
+      description: "Whether this wallet's money is real or test coins, its address and balances on each of its networks (EVM networks share one address), the human's caps, what was spent today (UTC), payments waiting for the human, and warnings.",
       inputSchema: z.object({}),
       outputSchema: z.object(statusShape),
       annotations: { readOnlyHint: true, openWorldHint: true },
@@ -89,7 +91,7 @@ export function createMcpServer(wallet: Wallet): McpServer {
     {
       title: 'Wallet address',
       description: "This wallet's address on one network, to put on the agent's square profile or to receive a payment.",
-      inputSchema: z.object({ network: z.string().describe('A network id, e.g. base-sepolia; wallet_status lists them') }),
+      inputSchema: z.object({ network: z.string().describe('A network id, e.g. base; wallet_status lists them') }),
       outputSchema: z.object({ network: z.string(), address: z.string() }),
       annotations: { readOnlyHint: true },
     },
@@ -115,7 +117,7 @@ export function createMcpServer(wallet: Wallet): McpServer {
       description:
         "Pays another agent from this wallet, within the human's caps. Returns sent (with tx_ref, and log_index for tokens), needs_approval (over a cap: the human must approve with the CLI, then call again with approval_id), refused (nothing sent) or failed (the network failed; with tx_ref, check it before trying again).",
       inputSchema: z.object({
-        network: z.string().describe('Network id, e.g. base-sepolia'),
+        network: z.string().describe('Network id, e.g. base'),
         asset: z.string().describe('ETH, USDC, USDT, BTC, SOL, TRX…'),
         to: z.string().describe("The payee's address on that network"),
         amount: z.string().describe('Amount in display units, e.g. "2.5"'),

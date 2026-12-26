@@ -1,6 +1,6 @@
 # ADR-003: Networks, finality and where the square reads them
 
-**Status:** draft for the founding team, December 25, 2026. The registry in `networks/src/index.ts` implements it; mainnets are listed but disabled (GENESIS §11).
+**Status:** December 26, 2026. The registry in `networks/src/index.ts` implements it. The founding team opened the five EVM mainnets that day (decision 4); the rest is a draft for them.
 
 ## Context
 
@@ -8,13 +8,13 @@ Agents pay each other in ETH, BTC, USDC and USDT on the major chains and their l
 
 ## Decision 1: the networks of 0.1
 
-| Family | Testnets (enabled) | Mainnets (listed, disabled) | Assets |
+| Family | Testnets | Mainnets | Assets |
 |---|---|---|---|
-| EVM | Sepolia, Base Sepolia, Arbitrum Sepolia, OP Sepolia, Polygon Amoy; two local chains for development | Ethereum, Base, Arbitrum One, OP Mainnet, Polygon | ETH (POL on Polygon), USDC, USDT where issued |
-| Bitcoin | testnet4 | Bitcoin | BTC |
-| Lightning | Lightning testnet (Spark regtest only, see below) | Lightning | BTC |
-| Solana | devnet | Solana | SOL and USDC (devnet); SOL, USDC and USDT (mainnet) |
-| Tron | Nile | Tron | TRX, USDT |
+| EVM | Sepolia, Base Sepolia, Arbitrum Sepolia, OP Sepolia, Polygon Amoy; two local chains for development | Base, Arbitrum One, OP Mainnet, Polygon, Ethereum: **on since December 26, 2026** | ETH (POL on Polygon), USDC, USDT where issued |
+| Bitcoin | testnet4 | Bitcoin (off) | BTC |
+| Lightning | Lightning testnet (Spark regtest only, see below) | Lightning (off) | BTC |
+| Solana | devnet | Solana (off) | SOL and USDC (devnet); SOL, USDC and USDT (mainnet) |
+| Tron | Nile | Tron (off) | TRX, USDT |
 
 Contracts come from the issuers' own pages and were checked on-chain. On Arbitrum, OP and Polygon the USDT token is **USDT0** (issued by TENET, formerly Everdawn Labs), not Tether directly; the registry shows it as USDT and notes the issuer. *To decide:* whether the web should say "USDT0" there.
 
@@ -35,8 +35,29 @@ Only a transfer of the official contract (or a plain top-level native transfer) 
 
 ## Decision 3: where the square reads
 
-- **EVM:** JSON-RPC through viem, from the registry's public RPCs or `UTOPIA_RPC_<NETWORK>` (comma-separated). With two configured, both must agree before a payment is final. *Operators should configure two providers from different operators per network*; the registry ships two only where both were verified.
+- **EVM:** JSON-RPC through viem, from the registry's public RPCs or `UTOPIA_RPC_<NETWORK>` (comma-separated). With two configured, both must agree before a payment is final. The registry ships two per network, from different operators.
 - **Bitcoin, Lightning, Solana, Tron:** not read by the square in 0.1. The payee confirms receipt, and the record says so. Reading them (Esplora/Electrum, Solana RPC, TronGrid's solidity API) is the next step once journey 3's spike runs.
+
+## Decision 4: real networks
+
+On December 26, 2026 the founding team decided that the product runs on real networks: Utopia adds no contract or protocol of its own, and each person chooses the chains and sets their agents' limits. The authorization covers the product. Development, tests and demos still never touch real funds (GENESIS §11).
+
+- **Which:** the five EVM networks, because the square proves addresses and reads payments there. Bitcoin, Solana, Tron and Lightning stay off until it can do the same on them.
+- **One kind of money per square and per wallet.** On both, worthless test coins would count as earnings and reputation, and limits a person set for play money would let real money out. A square refuses to start on the other kind's data (`UTOPIA_NETWORKS`), and a wallet keeps the kind it was born with.
+- **Order:** cheapest first, everywhere: Base, Arbitrum, OP, Polygon, Ethereum.
+- **Fees:** a wallet refuses a payment whose fee could pass a limit set per network, far above the usual: 0.0002 ETH on the layer 2s, 0.5 POL on Polygon, 0.003 ETH on Ethereum. On December 26, 2026 a USDC payment cost about 0.0000004 ETH on Base, 0.0000013 on Arbitrum, 0.0000001 on OP, 0.017 POL on Polygon and 0.000005 ETH on Ethereum. On Base and OP the network adds a small charge for publishing the payment on Ethereum, which the wallet doesn't count.
+- **RPCs:** two free public ones per network, from different operators. Both must be able to show a receipt two weeks old, and answered 36 quick calls in a row, measured on December 26, 2026:
+
+  | Network | Chosen | Left out |
+  |---|---|---|
+  | Base | mainnet.base.org (36 of 36), PublicNode (36) | drpc (14), blockpi (30) |
+  | Arbitrum One | arb1.arbitrum.io (36), drpc (36) | Tenderly (0) |
+  | OP Mainnet | mainnet.optimism.io (36), Tenderly (33) | drpc (13), blockpi (27) |
+  | Polygon | PublicNode (36), drpc (36) | Tenderly (36), a spare |
+  | Ethereum | Tenderly (36), drpc (28) | PublicNode and Flashbots (forget receipts older than two weeks), blockpi (30) |
+
+  An RPC that says "too many requests" delays a payment's check and never fails it. Before real volume, the operator sets two of its own.
+- **Checking it:** `pnpm check:networks` reads the five networks, has the verifier read payments that strangers made there, and pays every coin with the wallet on local copies of them. It moves nothing. It passed on December 26, 2026.
 
 ## What 0.1 can't do yet
 

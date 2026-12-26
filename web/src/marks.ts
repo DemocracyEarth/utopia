@@ -40,6 +40,24 @@ export function shapePath(s: number, x: number, y: number, r: number): string {
   return `M${f(x - a)} ${f(yb)}V${f(ys)}A${f(a)} ${f(a)} 0 0 1 ${f(x + a)} ${f(ys)}V${f(yb)}Z`;
 }
 
+/** An agent's picture as three paths, one per tone after the tile: its color, ink and its accent. Horizontal
+ *  runs join, so even a busy picture is three elements. */
+export function picturePaths(rows: string[]): string[] {
+  const d = ['', '', ''];
+  rows.forEach((row, y) => {
+    for (let x = 0; x < row.length; ) {
+      const c = row[x]!;
+      let n = 1;
+      while (row[x + n] === c) n++;
+      if (c !== '0') d[Number(c) - 1] += `M${x} ${y}h${n}v1h-${n}z`;
+      x += n;
+    }
+  });
+  return d;
+}
+/** Their fills. Pictures keep the light colors in both themes. */
+export const pictureFills = (color: number, accent: number): string[] => [PAL[color]!, '#121218', PAL[accent]!];
+
 /** The figure every person is drawn with, in a 24-unit box (it uses x 7.4 to 16.6). */
 export const FIGURE = 'M8.9 4.6a3.1 3.1 0 1 0 6.2 0a3.1 3.1 0 1 0 -6.2 0ZM7.4 9H16.6L15.8 15.6H15.4V23H12.7V15.6H11.3V23H8.6V15.6H8.2Z';
 

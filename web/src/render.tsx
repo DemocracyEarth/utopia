@@ -1,6 +1,7 @@
 // Server rendering: the whole page as HTML, with its view model embedded for the client to take over.
 import { renderToString } from 'react-dom/server';
 import { App } from './app.tsx';
+import { CARD } from './card.ts';
 import { pageMeta } from './meta.ts';
 import type { PageView, Shell } from './types.ts';
 import type { Actions } from './ui.tsx';
@@ -30,8 +31,13 @@ export function renderPage(view: PageView, base: Omit<Shell, 'title' | 'descript
 <meta property="og:description" content="${esc(meta.description)}">
 <meta property="og:type" content="website">
 <meta property="og:url" content="${esc(site + shell.url)}">
-<meta property="og:image" content="${esc(site)}/brand/utopia-icon-512.png">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="${esc(site)}${CARD.path}?v=${v}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="${CARD.width}">
+<meta property="og:image:height" content="${CARD.height}">
+<meta property="og:image:alt" content="${esc(CARD.alt)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image:alt" content="${esc(CARD.alt)}">
 <link rel="alternate" type="application/json" href="${esc(json)}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">

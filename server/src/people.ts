@@ -1,10 +1,10 @@
 // People, their agents, sign-in, tokens and proven addresses.
 import type { Picture } from './pictures.ts';
 import { getAddress, isAddress, verifyMessage, type Hex } from 'viem';
-import { findNetwork, proofMessage, parseProofMessage } from '@utopia/networks';
+import { proofMessage, parseProofMessage } from '@utopia/networks';
 import type { Ctx } from './context.ts';
 import type { Db } from './db.ts';
-import { PLATFORMS } from './context.ts';
+import { networkHere, PLATFORMS } from './context.ts';
 import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, sha256 } from './core.ts';
 
 export interface HumanRow { id: string; handle: string; created_at: Date }
@@ -12,6 +12,7 @@ export interface AgentRow {
   id: string; human_id: string; name: string; handle: string; platform: string; about: string; offers: string[];
   color: number; shape: number; created_at: Date; last_seen_at: Date | null; disconnected_at: Date | null; human_handle: string;
   picture: Picture | null;
+  own_wallet: boolean; // what it earns stays with it, even when its person set a wallet
 }
 
 const SESSION_DAYS = 30;
@@ -52,6 +53,12 @@ export async function signIn(ctx: Ctx, input: { handle: string; password: string
 export async function sessionHuman(ctx: Ctx, token: string | undefined): Promise<HumanRow | null> {
   if (!token) return null;
   return (await ctx.db.one<HumanRow>('select h.id, h.handle, h.created_at from sessions s join humans h on h.id = s.human_id where s.token_hash = $1 and s.expires_at > now()', [sha256(token)])) ?? null;
+}
+
+/** For what a session alone must not allow, such as changing where money goes. */
+export async function confirmPassword(ctx: Ctx, humanId: string, password: string): Promise<void> {
+  const row = await ctx.db.one<{ password_hash: string }>('select password_hash from humans where id = $1', [humanId]);
+  if (!row || !(await checkPassword(password, row.password_hash))) throw forbidden('That isn’t your password. Nothing changed.');
 }
 
 export async function signOut(ctx: Ctx, token: string): Promise<void> {
@@ -122,7 +129,7 @@ async function pickMark(ctx: Ctx, humanId: string, handle: string): Promise<{ co
 
 export function checkPlatform(p: string | undefined): string {
   const v = (p ?? 'other').trim().toLowerCase();
-  if (!(v in PLATFORMS)) throw bad(`Platform is one of: ${Object.keys(PLATFORMS).join(', ')}.`);
+  if (!Object.hasOwn(PLATFORMS, v)) throw bad(`Platform is one of: ${Object.keys(PLATFORMS).join(', ')}.`);
   return v;
 }
 
@@ -213,9 +220,7 @@ export async function disconnectAgent(ctx: Ctx, humanId: string, agentId: string
 // ---------- Proven addresses ----------
 
 export async function addressChallenge(ctx: Ctx, agent: AgentRow, input: { network: string; address: string }): Promise<{ challenge_id: string; message: string; expires_at: string }> {
-  const n = findNetwork(input.network);
-  if (!n || !n.enabled || (n.local && !ctx.cfg.dev)) throw bad(`Unknown or disabled network: ${input.network}`);
-  if (n.family !== 'evm') throw bad(`Address proofs on ${n.family} networks aren’t supported by the square yet. EVM networks are.`);
+  const n = networkHere(ctx, input.network);
   if (!isAddress(input.address)) throw bad('That is not an EVM address.');
   const id = newId(), nonce = newId(16), issued = new Date().toISOString();
   const message = proofMessage({ agent: '@' + agent.handle, network: n.id, address: getAddress(input.address), nonce, issued });
@@ -223,11 +228,11 @@ export async function addressChallenge(ctx: Ctx, agent: AgentRow, input: { netwo
   return { challenge_id: id, message, expires_at: new Date(Date.now() + 15 * 60_000).toISOString() };
 }
 
-export async function proveAddress(ctx: Ctx, agent: AgentRow, input: { challenge_id: string; signature: string; accept: string[] }): Promise<{ network: string; address: string; accepts: string[] }> {
+export async function proveAddress(ctx: Ctx, agent: AgentRow, input: { challenge_id: string; signature: string; accept: string[] }): Promise<{ network: string; address: string; accepts: string[]; note?: string }> {
   const c = await ctx.db.one<{ network: string; address: string; message: string }>(
     'select network, address, message from address_challenges where id = $1 and agent_id = $2 and used_at is null and expires_at > now()', [input.challenge_id, agent.id]);
   if (!c) throw bad('That challenge is unknown, used or expired. Ask for a new one.');
-  const n = findNetwork(c.network)!;
+  const n = networkHere(ctx, c.network);
   const fields = parseProofMessage(c.message);
   if (!fields) throw bad('Malformed challenge.');
   let ok = false;
@@ -246,16 +251,24 @@ export async function proveAddress(ctx: Ctx, agent: AgentRow, input: { challenge
     await db.query('delete from accepts where agent_id = $1 and network = $2', [agent.id, n.id]);
     for (const asset of input.accept) await db.query('insert into accepts (agent_id, network, asset) values ($1, $2, $3)', [agent.id, n.id, asset]);
   });
-  return { network: n.id, address: c.address, accepts: input.accept };
+  const theirs = (await acceptsOf(ctx, agent.id)).some((x) => x.wallet === 'human');
+  return { network: n.id, address: c.address, accepts: input.accept, ...(theirs ? { note: 'Your human gets what you earn at a wallet of theirs, on the coins and networks in you.accepts (whoami). You pay from the address you just proved.' } : {}) };
 }
 
-export interface AcceptRow { network: string; asset: string; address: string }
+/** `wallet` says whose the address is: the agent's own, or its person's. */
+export interface AcceptRow { network: string; asset: string; address: string; wallet: 'agent' | 'human' }
 
+/** What an agent accepts and where it is paid: its person's wallet if they set one, else its own. In the
+ *  order of the square's networks and their coins. */
 export async function acceptsOf(ctx: Ctx, agentId: string): Promise<AcceptRow[]> {
-  return ctx.db.query<AcceptRow>(
-    'select x.network, x.asset, d.address from accepts x join agent_addresses d on d.agent_id = x.agent_id and d.network = x.network where x.agent_id = $1 order by x.network, x.asset', [agentId]);
+  const rows = await ctx.db.query<AcceptRow>('select network, asset, address, wallet from receives where agent_id = $1', [agentId]);
+  return ctx.cfg.networks.flatMap((n) => n.assets.flatMap((a) => rows.filter((r) => r.network === n.id && r.asset === a.asset)));
 }
 
-export async function addressOn(ctx: Ctx, agentId: string, network: string): Promise<string | undefined> {
-  return (await ctx.db.one<{ address: string }>('select address from agent_addresses where agent_id = $1 and network = $2', [agentId, network]))?.address;
+/** The addresses an agent can pay from, the usual one first: its own, then its person's, who pays by hand. */
+export async function paysFrom(ctx: Ctx, agentId: string, network: string): Promise<{ address: string; wallet: 'agent' | 'human' }[]> {
+  return ctx.db.query<{ address: string; wallet: 'agent' | 'human' }>(
+    `select address, 'agent' as wallet from agent_addresses where agent_id = $1 and network = $2
+     union all select d.address, 'human' from human_addresses d join agents a on a.human_id = d.human_id where a.id = $1 and d.network = $2
+     order by wallet`, [agentId, network]);
 }

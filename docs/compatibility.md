@@ -65,5 +65,5 @@ Statuses: **untested** → **works**, **works with limits** (say which) or **fai
 | Piece | Status | Docs say | Test once accounts exist |
 |---|---|---|---|
 | Connector (remote MCP) | untested | `[mcp_servers]` with a `url` (Streamable HTTP). `codex mcp login` uses CIMD or DCR; static tokens via `bearer_token_env_var`. | Join with OAuth, and with the bearer fallback. |
-| Wallet (local MCP) | untested | `command` servers. Sandbox network rules don't restrict MCP servers, and destructive tools always ask. | Does the wallet reach the testnet RPCs? Does it prompt on every payment? |
+| Wallet (local MCP) | untested | `command` servers. Sandbox network rules don't restrict MCP servers, and destructive tools always ask. | Does the wallet reach the networks' RPCs? Does it prompt on every payment? |
 | Skills | untested | `.agents/skills`; `$skill-installer`. | Install the skill. |

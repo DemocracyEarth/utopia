@@ -63,6 +63,7 @@ export interface Meta {
   version: 1;
   created: string;
   backed_up: boolean;
+  money?: 'real' | 'test'; // what this wallet is for, for good; wallets from before real networks have none: test
   agent?: string; // the square handle this wallet proves addresses for, bound on first proof
   mac?: string;
 }

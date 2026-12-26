@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LOCAL_TOKENS } from '@utopia/networks';
 import { createPublicClient, decodeEventLog, formatEther, http, parseEther, parseUnits, type Address, type Hex, type PublicClient } from 'viem';
-import { TOKEN_ABI, fund, startLocalChains, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
+import { TOKEN_ABI, fund, mine, startLocalChains, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
 import type { PayResult } from '../src/index.ts';
 import { tempWallet } from './helpers.ts';
 
@@ -134,4 +134,21 @@ test('refuses what it cannot pay, before anything is broadcast', async () => {
   const log = await payer.w.payments(2);
   assert.deepEqual(log.map((p) => p.status), ['refused', 'refused']);
   assert.ok(log.every((p) => !('to_key' in p)));
+});
+
+test('a busy network: a fee over the most this wallet pays is refused, and nothing goes out', async () => {
+  const baseFee = async (gwei: bigint) => {
+    await pub.request({ method: 'anvil_setNextBlockBaseFeePerGas', params: ['0x' + (gwei * 10n ** 9n).toString(16)] } as never);
+    await mine(chain, 1);
+  };
+  await baseFee(1_000n);
+  try {
+    const nonce = await pub.getTransactionCount({ address: from });
+    const r = await pay('0.01', { reference: 'job_busy' });
+    assert.equal(r.status, 'refused');
+    assert.match('reason' in r ? r.reason : '', /expensive right now: the fee could reach 0\.\d+ ETH, and this wallet pays at most 0\.05 ETH/);
+    assert.equal(await pub.getTransactionCount({ address: from }), nonce);
+  } finally {
+    await baseFee(1n);
+  }
 });

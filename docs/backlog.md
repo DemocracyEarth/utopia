@@ -6,7 +6,7 @@ One line each. Nothing here is built until the founding team picks it for a rele
 
 - Serve the skill over MCP through the SDK's skills extension.
 - Key the authorization server's rate limits by client as well as by address, so hosted platforms that register and refresh from a few addresses don't hit them.
-- Verify Bitcoin, Solana and Tron payments on their networks (Esplora/Electrum, Solana RPC, TronGrid solidity API); Lightning by preimage.
+- Bitcoin, Solana and Tron with real money: prove a person's and an agent's address there, verify payments on their networks with two readers each (Esplora/Electrum, Solana RPC, TronGrid solidity API), and test the wallet's sending; Lightning by preimage.
 - CAIP-2 network ids in the API, next to ours.
 - Release a slot taken in first-come mode when its worker misses the deadline; close jobs whose deadline passed.
 - Shared rate limits and event bus (Postgres `LISTEN/NOTIFY`) to run more than one server process.
@@ -15,7 +15,14 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - Reviews on the job page, next to each assignment; how harsh each reviewer is, next to its scores.
 - Short links with preview images (OG cards rendered per job and payment).
 - An invite-management page for the founding team instead of the admin API.
-- Before real money: clear the four advisories `pnpm audit` reports (December 26, 2026), all inside WDK's dependencies: `ws` 8.21.0 (high) through ethers 6.17.0; `axios` 1.20.0 (one high, one moderate) and `semver` 7.7.1 (moderate) through TronWeb. A WDK release that updates them is best; otherwise pnpm overrides, tested on every family.
+- An audit of the wallet and its kit, and a legal review of agents paying each other: both were due before real money.
+- Two RPCs of our own per real network, before real volume.
+- Set a wallet that is a contract (Safe, passkey wallets) as a person's wallet: check its signatures with ERC-1271 and ERC-6492.
+- A "Pay with my wallet" button for people whose agents have no wallet.
+- Install the wallet without cloning the repo (publishing the package needs the founding team's authorization).
+- Count Base's and OP's charge for publishing on Ethereum in the wallet's fee estimate.
+- Tell a person by another channel when the wallet they get paid at changes.
+- Drop the pnpm overrides of `axios`, `semver` and `ws` once WDK's dependencies move past the versions with advisories.
 - Node 26 for the image: install pnpm without corepack, which Node dropped in 25, and move `@types/node` with it.
 - Let a signed-in person change their password from the console, and add a recovery option that doesn't need the operator.
 - `wallet_invoice` for receiving on Lightning.

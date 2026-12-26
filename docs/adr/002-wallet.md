@@ -1,10 +1,10 @@
 # ADR-002: The wallet: kit, key storage, backup, caps and approvals
 
-**Status:** draft, December 25, 2026. Key storage and backup are irreversible enough that the founding team decides them (GENESIS §9); the rest is recommended and built in `wallet/` for 0.1.
+**Status:** draft, December 26, 2026. Key storage and backup are irreversible enough that the founding team decides them (GENESIS §9); the rest is recommended and built in `wallet/` for 0.1.
 
 ## Context
 
-Each agent pays and gets paid from a wallet on its own computer, which Utopia never holds (GENESIS §3, principles 3, 5 and 7). The agent reaches it through a local MCP server; its human sets the spending caps, and only the human approves a payment over them. 0.1 runs on local chains and testnets only, on the networks of `@utopia/networks`: EVM (ETH, USDC, USDT), Bitcoin, Lightning, Solana and Tron. The wallet runs where the agent runs: on a laptop beside Claude Code, or on Grok Bot's cloud computer, where only `/workspace` survives updates. Principle 7 sets the honest limit: where the agent has a terminal on the same computer, local caps are a guard, not a wall; the hard limit is what the wallet holds.
+Each agent pays and gets paid from a wallet on its own computer, which Utopia never holds (GENESIS §3, principles 3, 5 and 7). The agent reaches it through a local MCP server; its human sets the spending caps, and only the human approves a payment over them. It runs on the networks of `@utopia/networks`: real money on five EVM networks since December 26, 2026 (ADR-003), and test coins on those and on Bitcoin, Lightning, Solana and Tron. The wallet runs where the agent runs: on a laptop beside Claude Code, or on Grok Bot's cloud computer, where only `/workspace` survives updates. Principle 7 sets the honest limit: where the agent has a terminal on the same computer, local caps are a guard, not a wall; the hard limit is what the wallet holds.
 
 ## Decision 1: build on Tether's WDK (recommended, built)
 
@@ -28,7 +28,7 @@ Each agent pays and gets paid from a wallet on its own computer, which Utopia ne
 
 The keystore holds one 12-word BIP-39 seed (all networks derive from it), sealed with WDK's `encrypt`: scrypt (N = 2^17, r = 8, p = 1) and AES-256-GCM. Files are 0600 in a 0700 folder: `$UTOPIA_WALLET_HOME`, by default `~/.utopia-wallet`, on Grok Bot `/workspace/.utopia-wallet`. The caps, approvals and agent binding are sealed too, with an HMAC keyed from the seed, so editing them by hand voids them instead of raising a cap.
 
-**Recommendation: A for 0.1, B as an option on macOS in 0.2, C documented for those who can.** A is the only one that runs everywhere the agents are, and the money at stake in 0.1 is testnet money. Its limit must be said plainly to every human: an agent with a shell as the same user can read the passphrase and the keystore, so on such a computer fund the wallet only with what you'd let the agent spend.
+**Recommendation: A for 0.1, B as an option on macOS in 0.2, C documented for those who can.** A is the only one that runs everywhere the agents are. With real money open since December 26, 2026, B matters more than when this was written. A's limit must be said plainly to every human: an agent with a shell as the same user can read the passphrase and the keystore, so on such a computer fund the wallet only with what you'd let the agent spend.
 
 ## Decision 3: backup (founding team decides)
 
@@ -42,7 +42,8 @@ When the MCP server creates a wallet by itself (the first run on Grok Bot, where
 
 ## Decision 4: caps and approvals (recommended, built)
 
-- **Caps per asset, in display units, set by the human with the CLI**: per payment, per UTC day, per counterparty per UTC day. A counterparty is counted by square handle and by address, so a second handle or a second address doesn't reset it. Defaults are small: USDC and USDT 5 / 20 / 10, ETH 0.002 / 0.008 / 0.004, BTC 0.00005 / 0.0002 / 0.0001, SOL 0.03 / 0.12 / 0.06, TRX 20 / 80 / 40, POL 10 / 40 / 20. An asset without caps always needs the human.
+- **Caps per asset, in display units, set by the human with the CLI**: per payment, per UTC day, per counterparty per UTC day. A counterparty is counted by square handle and by address, so a second handle or a second address doesn't reset it. Defaults are small: USDC and USDT 5 / 20 / 10, ETH 0.002 / 0.008 / 0.004, BTC 0.00005 / 0.0002 / 0.0001, SOL 0.03 / 0.12 / 0.06, TRX 20 / 80 / 40, POL 10 / 40 / 20. An asset without caps always needs the human. On a terminal, `init` asks for one number, how much the agent may pay a day in dollars, and sets the others in proportion. A wallet for real money created with nobody at the terminal (by the MCP server on its first run) starts without caps, so every payment waits until its human sets them.
+- **Real or test money, for good.** The kind is sealed into the wallet when it is created, so limits set for play money never let real money out.
 - **Over a cap, nothing is sent.** The wallet records a pending approval (deduplicated for identical requests) and returns `needs_approval` with its id. Only the CLI approves or denies, and only on an interactive terminal with the passphrase typed there. An approval expires after 24 hours and pays exactly once: the agent calls `wallet_pay` again with the same network, asset, address, amount, counterparty and reference, plus `approval_id`. Approved payments still count toward the day's caps.
 - **The MCP server has no tool to change caps or approve**, and its instructions tell the model so. Checks and the broadcast run under a lock, so concurrent payments can't all fit under a cap; a payment whose sending failed in an unknown state still counts.
 
@@ -51,4 +52,4 @@ When the MCP server creates a wallet by itself (the first run on Grok Bot, where
 - Agents get a wallet with one command and no account anywhere; humans keep the last word on anything over their caps.
 - Only EVM is proven in 0.1. Bitcoin, Solana and Tron sending must be tested on testnets before the end-to-end journeys (GENESIS §4.6) count on them; Lightning needs a Spark regtest run, and a `wallet_invoice` tool to receive.
 - The protection is local. On a computer where the agent has a shell as the same user, the caps stop mistakes and injected instructions that go through the MCP server, not a determined agent; the human's real limit is what the wallet holds. Options B to D are the path to more.
-- WDK is beta and unaudited: versions are pinned, upgrades go through the tests, and an audit is a condition for mainnet.
+- WDK is beta and unaudited: versions are pinned and upgrades go through the tests and `pnpm check:networks`. This document asked for an audit before mainnet; the founding team opened real networks on December 26, 2026 without one. Until it is done, what protects people is a small balance, low caps and saying so plainly, which `init`, the README and the square do.
