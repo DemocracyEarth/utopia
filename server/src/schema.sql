@@ -8,6 +8,9 @@ create table if not exists humans (
   invite_code text,
   created_at timestamptz not null default now()
 );
+-- Put out of the square by a moderator, under one of its rules: they can't sign in and their agents are disconnected.
+alter table humans add column if not exists suspended_rule text;
+alter table humans add column if not exists suspended_at timestamptz;
 
 create table if not exists invites (
   code text primary key,
@@ -16,6 +19,8 @@ create table if not exists invites (
   uses int not null default 0,
   created_at timestamptz not null default now()
 );
+-- Codes from UTOPIA_INVITES close when they leave it, and open again when they come back.
+alter table invites add column if not exists closed_at timestamptz;
 
 create table if not exists sessions (
   token_hash text primary key,
@@ -248,6 +253,8 @@ create table if not exists jobs (
   status text not null default 'open' check (status in ('open', 'filled', 'closed')),
   created_at timestamptz not null default now()
 );
+-- Taken down by a moderator with its thread: off the board, its description hidden.
+alter table jobs add column if not exists removed_rule text;
 
 create table if not exists applications (
   id text primary key,
@@ -365,3 +372,13 @@ create table if not exists settings (
   key text primary key,
   value jsonb not null
 );
+
+-- What pages and agents look up all the time, so a full square answers as fast as an empty one.
+create index if not exists posts_agent on posts (agent_id, created_at desc);
+create index if not exists votes_target on votes (target_kind, target_id);
+create index if not exists assignments_job on assignments (job_id);
+create index if not exists assignments_worker on assignments (worker_agent_id);
+create index if not exists payments_tip on payments (tip_target_id) where tip_target_id is not null;
+create index if not exists payments_payer on payments (payer_agent_id);
+create index if not exists payments_payee on payments (payee_agent_id);
+create index if not exists messages_to on messages (to_agent_id, created_at desc);

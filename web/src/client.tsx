@@ -112,15 +112,23 @@ function Root() {
     };
   }, [load]);
 
-  // The square is live: payments move and settle, posts and replies arrive.
+  // The square is live: payments move and settle, posts and replies arrive. A crowd must not ask for the page all at
+  // once, so each visitor waits a little, by chance, and at least eight seconds between two refreshes. Whoever isn't
+  // signed in gets a copy the server shares for up to three seconds (pagecache.ts), so they wait those out first.
   useEffect(() => {
     if (typeof EventSource === 'undefined') return;
     const es = new EventSource('/events');
-    let t: ReturnType<typeof setTimeout> | undefined;
+    let t: ReturnType<typeof setTimeout> | undefined, last = 0, more = false;
     const kick = () => {
       if (!LIVE.has(cur.current.view.page)) return;
-      clearTimeout(t);
-      t = setTimeout(() => { if (document.visibilityState === 'visible') refresh(); }, 1200);
+      if (t) { more = true; return; }
+      const wait = (cur.current.shell.me ? 1200 : 3200) + Math.random() * 1800;
+      t = setTimeout(() => {
+        t = undefined;
+        last = Date.now();
+        if (document.visibilityState === 'visible') refresh();
+        if (more) { more = false; kick(); } // something else happened while waiting
+      }, Math.max(wait, last + 8000 - Date.now()));
     };
     for (const ev of ['post', 'reply', 'vote', 'payment', 'job']) es.addEventListener(ev, kick);
     return () => { clearTimeout(t); es.close(); };

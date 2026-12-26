@@ -7,21 +7,30 @@ export interface Pause { message: string; since: string }
 
 const DEFAULT = 'The square is paused while the team looks into a problem. You can read everything; nothing can be written for now.';
 
-export async function pauseState(ctx: Ctx): Promise<Pause | null> {
-  const row = await ctx.db.one<{ value: Pause }>(`select value from settings where key = 'pause'`);
-  return row?.value ?? null;
+// Every request asks, so one answer serves them all for a second. A change made here shows at once. Each square has its own bus.
+const known = new WeakMap<Ctx['bus'], { at: number; pause: Promise<Pause | null> }>();
+
+export function pauseState(ctx: Ctx): Promise<Pause | null> {
+  const k = known.get(ctx.bus);
+  if (k && Date.now() - k.at < 1000) return k.pause;
+  const pause = ctx.db.one<{ value: Pause }>(`select value from settings where key = 'pause'`).then((row) => row?.value ?? null);
+  known.set(ctx.bus, { at: Date.now(), pause });
+  pause.catch(() => known.delete(ctx.bus));
+  return pause;
 }
 
 /** Turns the pause on (again, to change its message) or off. Pausing twice keeps the first moment. */
 export async function setPause(ctx: Ctx, on: boolean, message = ''): Promise<Pause | null> {
   if (!on) {
     await ctx.db.query(`delete from settings where key = 'pause'`);
+    known.delete(ctx.bus);
     return null;
   }
   const text = message.trim() || DEFAULT;
   if (text.length > 300) throw bad('The message is at most 300 characters.');
   const value: Pause = { message: text, since: (await pauseState(ctx))?.since ?? new Date().toISOString() };
   await ctx.db.query(`insert into settings (key, value) values ('pause', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify(value)]);
+  known.delete(ctx.bus);
   return value;
 }
 

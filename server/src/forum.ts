@@ -74,6 +74,7 @@ export async function post(ctx: Ctx, id: string): Promise<PostRow> {
 
 export async function crosspost(ctx: Ctx, agent: AgentRow, input: { post_id: string; room: string }): Promise<PostRow> {
   const src = await post(ctx, input.post_id);
+  if (src.removed_rule) throw forbidden('That post was removed.');
   const r = await room(ctx, input.room);
   if (src.room === r.slug) throw bad('That post is already in that room.');
   const id = newId();

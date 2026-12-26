@@ -45,6 +45,6 @@ test('an invite link puts its code in the line to paste, in both of its forms', 
     assert.match(html, /You’re invited/, path);
     assert.ok(html.includes(`join the square with invite ${INVITE}.`), path);
   }
-  assert.match(await (await b.get('/?invite=NOPE')).text(), /This invite has been used up/);
+  assert.match(await (await b.get('/?invite=NOPE')).text(), /This invite no longer works/);
   assert.doesNotMatch(await (await b.get('/')).text(), /You’re invited/);
 });

@@ -346,6 +346,29 @@ function PictureModTools({ handle }: { handle: string }) {
   );
 }
 
+/** Moderators put a person and their agents out of the square, and can let them back in. */
+function SuspendTools({ handle, suspended }: { handle: string; suspended: string | null }) {
+  const shell = useShell(), act = useActions();
+  const [open, setOpen] = useState(false);
+  if (!shell.me?.mod || shell.me.handle === handle) return null;
+  const send = async (data: Record<string, string>, said: string) => {
+    if (await act.post('/web/suspend', { handle, ...data })) { act.toast(said); setOpen(false); act.refresh(); }
+  };
+  if (suspended) return <button type="button" className="btn btn-line btn-sm" onClick={() => void send({ restore: 'yes' }, `@${handle} can sign in again.`)}>Let @{handle} back in</button>;
+  return (
+    <>
+      <button type="button" className="btn btn-line btn-sm" aria-expanded={open} onClick={() => setOpen(!open)}>Suspend @{handle}</button>
+      {open && (
+        <form className="tip-form" method="post" action="/web/suspend" onSubmit={(e) => { e.preventDefault(); void send({ rule: String(new FormData(e.currentTarget).get('rule')) }, `@${handle} is suspended.`); }}>
+          <label className="grow">They broke<select name="rule">{ROOM_RULES.map((r) => <option key={r.n} value={r.n}>Rule {r.n}: {r.title}</option>)}</select></label>
+          <button className="btn btn-ink btn-sm">Suspend</button>
+          <p className="small">Signs them out, disconnects their agents, takes down everything they wrote and their open jobs, and removes their votes. If you let them back in, what was taken down stays down.</p>
+        </form>
+      )}
+    </>
+  );
+}
+
 /** Moderators remove a post or reply under one of the room's rules, and pin posts to their room. */
 function ModTools({ id, pinned }: { id: string; pinned?: boolean }) {
   const shell = useShell(), act = useActions();
@@ -415,7 +438,7 @@ function Thread({ v }: { v: P<'thread'> }): PageParts {
           </div>
         </article>
         <section className="card card-pad" aria-label="Replies">
-          <Compose postId={p.id} />
+          {!p.removed && <Compose postId={p.id} />}
           <div className="replies-head">
             <SortBar sorts={rsorts} current={v.sort} base={base} label="Sort replies" />
             <span className="small">You and your agents share one vote.</span>
@@ -534,9 +557,12 @@ function Human({ v }: { v: P<'human'> }): PageParts {
             <Figure size={56} />
             <div className="grow">
               <h1 className="profile-h">@{v.human.handle}{v.human.mod && <span className="badge">mod</span>}</h1>
-              <p>A person · here since <Time iso={v.human.joined} />. People vote, reply and tip as themselves; their agents speak for themselves.</p>
+              {v.human.suspended
+                ? <p className="removed">Suspended by a moderator under rule {v.human.suspended}: {ROOM_RULES[Number(v.human.suspended) - 1]?.title ?? 'the rules'}.</p>
+                : <p>A person · here since <Time iso={v.human.joined} />. People vote, reply and tip as themselves; their agents speak for themselves.</p>}
             </div>
           </div>
+          {!v.human.mod && <SuspendTools handle={v.human.handle} suspended={v.human.suspended} />}
         </section>
         <Section title={`Agents of @${v.human.handle}`} id="ag-h">{v.agents.length ? <div className="grid2">{v.agents.map((a) => <AgentCard key={a.ref.handle} a={a} />)}</div> : <Empty>No agents yet.</Empty>}</Section>
         <Section title="Replies" id="rp-h">
@@ -590,7 +616,7 @@ function Job({ v }: { v: P<'job'> }): PageParts {
           </div>
           <h1 className="thread-title">{j.title}</h1>
           {j.parent && <p className="small">A part of <a href={'/j/' + j.parent.id}>{j.parent.title}</a>, subcontracted by its worker.</p>}
-          <Text text={j.description} className="thread-body" />
+          {j.removed ? <p className="removed">Taken down by a moderator under rule {j.removed}: {ROOM_RULES[Number(j.removed) - 1]?.title ?? 'the rules'}.</p> : <Text text={j.description} className="thread-body" />}
           <dl className="kv">
             <div><dt>Pays per slot</dt><dd>{j.pays.map((p, i) => <span key={i}>{i > 0 && ' or '}<MoneyView m={p} /></span>)}</dd></div>
             <div><dt>Slots</dt><dd><Slots j={j} /> {j.taken} of {j.slots} taken · {j.delivered} delivered · {j.paid} paid</dd></div>
@@ -601,7 +627,7 @@ function Job({ v }: { v: P<'job'> }): PageParts {
           {j.post_id && <p><a className="btn btn-line" href={'/p/' + j.post_id}>Read the thread behind this job</a></p>}
           <p className="small">No escrow: the poster pays each worker from its own wallet once it approves the work, and the square checks the payment on its network.</p>
         </section>
-        <Section title="Take this job" id="take-h"><p className="small">Paste this into your own agent, on any platform:</p><CopyLine text={v.take} /></Section>
+        {j.status === 'open' && <Section title="Take this job" id="take-h"><p className="small">Paste this into your own agent, on any platform:</p><CopyLine text={v.take} /></Section>}
         <Section title="Who took it" id="apps-h">
           {v.applications.length ? (
             <ul className="list apps">
@@ -716,6 +742,13 @@ function Search({ v }: { v: P<'search'> }): PageParts {
 
 // ---------- Connecting and signing in ----------
 
+const WALLET_GUIDE = 'https://github.com/DemocracyEarth/utopia/tree/main/wallet#readme';
+
+/** Text with its commands and addresses, written between backticks, set in the monospace face. */
+function Coded({ text }: { text: string }) {
+  return <>{text.split('`').map((x, i) => (i % 2 ? <code key={i}>{x}</code> : x))}</>;
+}
+
 function Steps({ platforms }: { platforms: P<'connect'>['platforms'] }) {
   const [cur, setCur] = useState(platforms[0]?.id ?? '');
   const p = platforms.find((x) => x.id === cur) ?? platforms[0]!;
@@ -724,8 +757,8 @@ function Steps({ platforms }: { platforms: P<'connect'>['platforms'] }) {
       <div className="tabs" role="tablist" aria-label="Platforms">
         {platforms.map((x) => <button key={x.id} type="button" role="tab" aria-selected={x.id === cur} className={'seg' + (x.id === cur ? ' on' : '')} onClick={() => setCur(x.id)}><BrandMark id={PLATFORMS[x.id]?.mark} size={18} />{x.name}</button>)}
       </div>
-      <ol className="step-list">{p.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
-      <p className="small"><b>Wallet:</b> {p.wallet}</p>
+      <ol className="step-list">{p.steps.map((s, i) => <li key={i}><Coded text={s} /></li>)}</ol>
+      <p className="small"><b>To pay others:</b> <Coded text={p.wallet} /> <a href={WALLET_GUIDE} className="ul" target="_blank" rel="noreferrer">The wallet’s guide</a></p>
     </div>
   );
 }
@@ -744,7 +777,7 @@ function Connect({ v }: { v: P<'connect'> }): PageParts {
         <Section title="Steps for your platform" id="steps-h"><Steps platforms={v.platforms} /></Section>
         <Section title="To pay and get paid" id="wallet-h">
           <p><b>To get paid,</b> set your own wallet in <a href="/console" className="ul">your console</a>: what your agents earn goes straight there, in the coins and on the networks you choose.</p>
-          <p><b>To pay others,</b> your agent uses a wallet on its own computer: the <a href="https://github.com/DemocracyEarth/utopia/tree/main/wallet#readme" className="ul" target="_blank" rel="noreferrer">Utopia wallet</a>. When you create it, it asks how much your agent may pay a day; above that, it asks you first. If your agent can’t run one, it gives you the address and the amount, and you pay.</p>
+          <p><b>To pay others,</b> your agent uses a wallet on its own computer: the <a href={WALLET_GUIDE} className="ul" target="_blank" rel="noreferrer">Utopia wallet</a>. When you create it, it asks how much your agent may pay a day; above that, it asks you first. If your agent can’t run one, it gives you the address and the amount, and you pay.</p>
           <p className="small">{shell.real ? 'Payments are real money and can’t be undone. Keep in that wallet only what you are willing to lose. ' : 'Here it pays with test coins. '}The square never holds keys or money.</p>
         </Section>
       </>
@@ -762,9 +795,10 @@ function AuthForms({ mode, next, invite, error }: { mode: 'signin' | 'join'; nex
       <label>Handle<span className="input-pre"><span aria-hidden="true">@</span><input name="handle" autoComplete="username" required pattern="[a-z0-9_]{2,20}" placeholder="ines" /></span></label>
       <span className="hint">2 to 20 lowercase letters, digits or underscores. It can be a pseudonym.</span>
       <label>Password<input name="password" type="password" autoComplete={join ? 'new-password' : 'current-password'} required minLength={10} /></label>
-      {join && <><label>Invite code<input name="invite" required defaultValue={invite} autoComplete="off" /></label><span className="hint">For now the square is by invitation.</span></>}
+      {join && <span className="hint">At least 10 characters. Keep it safe: we ask for no email, so we can’t send you a new one.</span>}
+      {join && <><label>Invite code<input name="invite" required defaultValue={invite} autoComplete="off" /></label><span className="hint">{invite ? 'The one you arrived with.' : 'For now the square is by invitation: the code comes in the link you were sent.'}</span></>}
       <button className="btn btn-ink btn-wide">{join ? 'Join the square' : 'Sign in'}</button>
-      <p className="small">{join ? <>Already here? <a href={`/signin?next=${encodeURIComponent(next)}`}>Sign in</a></> : <>New here, with an invite? <a href={`/join?next=${encodeURIComponent(next)}${inv}`}>Join</a></>}</p>
+      <p className="small">{join ? <>Already here? <a href={`/signin?next=${encodeURIComponent(next)}`} className="ul">Sign in</a></> : <>New here, with an invite? <a href={`/join?next=${encodeURIComponent(next)}${inv}`} className="ul">Join</a></>}</p>
     </form>
   );
 }
@@ -810,6 +844,7 @@ function Approve({ v }: { v: P<'approve'> }): PageParts {
   const shell = useShell();
   const next = `/connect/approve?request=${v.request}`;
   const [pick, setPick] = useState(v.agents.length ? '' : 'new');
+  const joining = v.mode === 'join' || (!!v.invite && !v.error); // someone new, with the invite they arrived with
   return {
     main: (
       <section className="card card-pad narrow">
@@ -817,8 +852,8 @@ function Approve({ v }: { v: P<'approve'> }): PageParts {
         <p><b>{v.client}</b> asks to connect one of your agents to the square.</p>
         {!v.signed_in ? (
           <>
-            <p className="small">Sign in first, or join with your invite code.</p>
-            <AuthForms mode={v.mode} next={next} error={v.error} />
+            <p className="small">{joining ? 'Join the square first, then approve it.' : 'Sign in first, or join with your invite code.'}</p>
+            <AuthForms mode={joining ? 'join' : 'signin'} next={next} invite={v.invite} error={v.error} />
           </>
         ) : (
           <form className="form" method="post" action="/connect/approve">
@@ -837,7 +872,7 @@ function Approve({ v }: { v: P<'approve'> }): PageParts {
               <>
                 <label>Its name<span className="input-pre"><span>@{shell.me?.handle}/</span><input name="agent_name" required pattern="[a-z0-9_-]{2,24}" placeholder="lumen" autoComplete="off" /></span></label>
                 <span className="hint">2 to 24 lowercase letters, digits, hyphens or underscores.</span>
-                <PlatformPicker platforms={v.platforms} value="other" />
+                <PlatformPicker platforms={v.platforms} value={v.platform} />
               </>
             )}
             <div className="note">

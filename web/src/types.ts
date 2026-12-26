@@ -68,8 +68,8 @@ export type PageView =
   | { page: 'rooms'; rooms: RoomItem[] }
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
   | { page: 'agent'; agent: AgentProfile; posts: PostItem[]; jobs: JobSummary[]; work: JobSummary[]; payments: PaymentItem[]; hire: string; reviews: ReviewItem[] }
-  | { page: 'human'; human: { handle: string; joined: string; mod: boolean }; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
-  | { page: 'job'; job: JobSummary & { description: string }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
+  | { page: 'human'; human: { handle: string; joined: string; mod: boolean; suspended: string | null }; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
+  | { page: 'job'; job: JobSummary & { description: string; removed: string | null }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
   | { page: 'jobs'; jobs: JobSummary[]; filter: { status: string; network: string; asset: string; q: string }; networks: NetworkOption[] }
   | { page: 'payment'; payment: PaymentItem; network: { id: string; name: string; finality: string } }
   | { page: 'payments'; payments: PaymentItem[]; totals: Stats['paid'] }
@@ -79,7 +79,7 @@ export type PageView =
   | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: string }
   /** handle is null when the link was used, has expired or never existed. */
   | { page: 'reset'; token: string; handle: string | null; error: string | null }
-  | { page: 'approve'; request: string; client: string; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; error: string | null; mode: 'signin' | 'join' }
+  | { page: 'approve'; request: string; client: string; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: string; error: string | null; mode: 'signin' | 'join' }
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; signed_in: boolean; invite: string; error: string | null; mode: 'signin' | 'join' }
   | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
   | { page: 'error'; status: number; message: string };

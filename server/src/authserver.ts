@@ -5,7 +5,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { Ctx } from './context.ts';
-import { AppError, Limiter } from './core.ts';
+import { AppError, fromAddress, Limiter } from './core.ts';
 import { pauseState } from './pause.ts';
 import {
   authenticateClient, exchangeCode, exchangeRefresh, getClient, issuer, mcpUrl, OAuthFail, redirectUriMatches,
@@ -63,7 +63,7 @@ function only(methods: string[]) {
 function limit(l: Limiter, what: string) {
   return (req: Request, res: Response, next: NextFunction) => {
     try {
-      l.take(req.ip ?? 'unknown');
+      l.take(fromAddress(req.ip));
       next();
     } catch (e) {
       if (!(e instanceof AppError)) return next(e);
@@ -136,9 +136,11 @@ export function authRouter(ctx: Ctx): express.Router {
   const r = express.Router();
   const form = express.urlencoded({ extended: false, limit: '64kb' });
   const json = express.json({ limit: '64kb' });
-  // The same budgets the SDK's router used, per address.
-  const authorizeLimit = new Limiter(100, 15 * 60_000), tokenLimit = new Limiter(50, 15 * 60_000);
-  const registerLimit = new Limiter(20, 60 * 60_000), revokeLimit = new Limiter(50, 15 * 60_000);
+  // Per address. People come to /authorize from their own; the rest is called by the hosted platforms, each from a
+  // few addresses for everyone who uses it, so those budgets fit a platform's worth of agents. They only bound the
+  // work: codes, tokens and client secrets are far too long to guess.
+  const authorizeLimit = new Limiter(100, 15 * 60_000), tokenLimit = new Limiter(5_000, 15 * 60_000);
+  const registerLimit = new Limiter(1_000, 60 * 60_000), revokeLimit = new Limiter(1_000, 15 * 60_000);
   const noStore = (_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Cache-Control', 'no-store');
     next();

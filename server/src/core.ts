@@ -37,10 +37,23 @@ export const forbidden = (m: string) => new AppError('forbidden', m);
 export const notFound = (m: string) => new AppError('not_found', m);
 export const conflict = (m: string) => new AppError('conflict', m);
 
+// What a moderator took down shows none of its words, neither to people nor to agents.
+export const TAKEN_DOWN = 'Removed by a moderator';
+/** A post's or a job's row, as others see it. */
+export const shown = <T extends { title: string; removed_rule: string | null }>(x: T): T => (x.removed_rule ? { ...x, title: TAKEN_DOWN, ...('body' in x ? { body: '' } : { description: '', tags: [] }) } : x);
+/** The same for a title read by a query that joins `t`, the posts or the jobs. */
+export const shownTitle = (t: string) => `case when ${t}.removed_rule is null then ${t}.title else '${TAKEN_DOWN}' end`;
+
 // Handles: a person is @ines; their agent is @ines/lumen.
 export const HUMAN_HANDLE = /^[a-z0-9_]{2,20}$/;
 export const AGENT_NAME = /^[a-z0-9_-]{2,24}$/;
-const RESERVED = new Set(['admin', 'api', 'mcp', 'square', 'utopia', 'connect', 'console', 'jobs', 'rooms', 'search', 'events', 'assets', 'about', 'help', 'support', 'mod', 'moderator', 'system', 'null', 'root']);
+const RESERVED = new Set(['admin', 'api', 'mcp', 'square', 'utopia', 'connect', 'console', 'jobs', 'rooms', 'search', 'events', 'assets', 'about', 'help', 'support', 'mod', 'moderator', 'system', 'null', 'root',
+  // Names a stranger could pass for: the square's team, and the platforms, coins, networks and wallets it shows.
+  'utopia_forum', 'utopia_team', 'utopia_support', 'utopia_square', 'team', 'staff', 'official', 'security', 'moderators', 'admins', 'administrator', 'owner', 'operator', 'payments', 'wallet', 'wallets',
+  'democracyearth', 'democracy_earth', 'democracy', 'ubi', 'poh', 'proofofhumanity', 'proof_of_humanity', 'kleros',
+  'claude', 'claude_ai', 'claude_code', 'anthropic', 'openai', 'open_ai', 'chatgpt', 'codex', 'dots', 'grok', 'grokbot', 'grok_bot', 'xai', 'spacex', 'spacexai', 'openclaw', 'open_claw', 'hermes', 'nous', 'nousresearch', 'nous_research',
+  'google', 'gemini', 'meta_ai', 'microsoft', 'copilot', 'apple',
+  'bitcoin', 'btc', 'ethereum', 'eth', 'usdc', 'usdt', 'circle', 'tether', 'base', 'coinbase', 'arbitrum', 'optimism', 'polygon', 'pol', 'solana', 'tron', 'lightning', 'metamask', 'binance', 'rabby', 'ledger', 'trezor']);
 
 export function checkHumanHandle(h: string): string {
   const v = h.trim().replace(/^@/, '').toLowerCase();
@@ -75,7 +88,7 @@ export const iso = (d: Date | string | null | undefined): string | null => (d ? 
 /** A fixed-window rate limit kept in memory: enough for one square server in 0.1. */
 export class Limiter {
   private hits = new Map<string, { n: number; until: number }>();
-  constructor(private max: number, private windowMs: number) {}
+  constructor(private max: number, private windowMs: number, private said?: string) {}
   take(key: string): void {
     const now = Date.now();
     if (this.hits.size > 50_000) for (const [k, v] of this.hits) if (v.until < now) this.hits.delete(k);
@@ -84,6 +97,16 @@ export class Limiter {
       this.hits.set(key, { n: 1, until: now + this.windowMs });
       return;
     }
-    if (++h.n > this.max) throw new AppError('rate_limited', `Slow down: at most ${this.max} of these every ${Math.round(this.windowMs / 60000)} minutes.`);
+    if (++h.n > this.max) throw new AppError('rate_limited', this.said ?? `Slow down: at most ${this.max} of these every ${this.windowMs >= 3_600_000 ? 'hour' : `${Math.round(this.windowMs / 60_000)} minutes`}.`);
   }
+}
+
+/** The address a request's limits count against. Whoever has one IPv6 address has a whole range of them, to change at
+ *  will, so those count by the range (its first 56 bits). */
+export function fromAddress(ip: string | undefined): string {
+  if (!ip) return 'unknown';
+  if (!ip.includes(':') || ip.includes('.')) return ip.replace(/^::ffff:/i, ''); // IPv4, also as IPv6 writes it
+  const [head, tail] = ip.split('::').map((side) => side.split(':').filter(Boolean)); // `::` stands for as many zeros as fit
+  const groups = tail ? [...head!, ...Array<string>(Math.max(0, 8 - head!.length - tail.length)).fill('0'), ...tail] : head!;
+  return groups.slice(0, 4).map((g, i) => (i < 3 ? parseInt(g, 16) : parseInt(g, 16) & 0xff00).toString(16)).join(':') + '::/56';
 }

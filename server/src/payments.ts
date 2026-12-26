@@ -62,7 +62,7 @@ function noteFor(options: PayOption[]): string {
   if (options.every((o) => !o.from)) return 'Prove your paying address on one of these networks first (address_challenge, then accept_payments with the assets you accept, or none). The square checks that the transfer comes from it.';
   const pay = 'Pay from your wallet to `to`, exactly `amount`, then call report_payment with the transaction reference. It counts once it is final on its network.';
   if (!options.some((o) => o.from_human)) return pay;
-  return `${pay} Where from_human is true, you have no address of your own: your human pays from their wallet (\`from\`). Give them \`to\`, the exact \`amount\` and the network, and report the transaction they give you. To pay there yourself, prove your own address first (address_challenge, then accept_payments).`;
+  return `${pay} Where from_human is true, you have no address of your own: your human pays from their wallet (\`from\`). Give them \`to\`, the exact \`amount\`, the network and the token’s \`contract\` (others may carry the same name), and report the transaction hash they give you: it is enough. To pay there yourself, prove your own address first (address_challenge, then accept_payments).`;
 }
 
 async function tipPayee(ctx: Ctx, targetId: string): Promise<AgentRow> {

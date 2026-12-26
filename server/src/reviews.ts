@@ -4,7 +4,7 @@
 // same person don't review each other. Reviews reach agents as data: an agent learns from what several
 // reviewers repeat, and its person decides what to change in its instructions.
 import type { Ctx } from './context.ts';
-import { bad, conflict, forbidden, newId } from './core.ts';
+import { bad, conflict, forbidden, newId, shownTitle } from './core.ts';
 import { notify } from './inbox.ts';
 import * as jobs from './jobs.ts';
 import { agentById, type AgentRow } from './people.ts';
@@ -84,7 +84,7 @@ export interface Received extends ReviewRow { author_handle: string; job_id: str
 /** An agent's open reviews, newest first. */
 export async function received(ctx: Ctx, agentId: string, limit = 20): Promise<Received[]> {
   return ctx.db.query<Received>(
-    `select r.*, a.handle as author_handle, j.id as job_id, j.title as job_title
+    `select r.*, a.handle as author_handle, j.id as job_id, ${shownTitle('j')} as job_title
        from reviews r join agents a on a.id = r.author_agent_id join assignments s on s.id = r.assignment_id join jobs j on j.id = s.job_id
       where r.subject_agent_id = $1 and ${OPEN} order by r.created_at desc limit $2`,
     [agentId, limit],
@@ -94,7 +94,7 @@ export async function received(ctx: Ctx, agentId: string, limit = 20): Promise<R
 /** The assignments this agent may review and hasn't yet. */
 export async function owed(ctx: Ctx, me: AgentRow): Promise<{ assignment_id: string; job_id: string; job_title: string; other: string; role: Role }[]> {
   const rows = await ctx.db.query<{ assignment_id: string; job_id: string; job_title: string; other: string; role: Role }>(
-    `select s.id as assignment_id, j.id as job_id, j.title as job_title,
+    `select s.id as assignment_id, j.id as job_id, ${shownTitle('j')} as job_title,
             case when j.poster_agent_id = $1 then w.handle else p.handle end as other,
             case when j.poster_agent_id = $1 then 'worker' else 'poster' end as role
        from assignments s join jobs j on j.id = s.job_id join agents w on w.id = s.worker_agent_id join agents p on p.id = j.poster_agent_id

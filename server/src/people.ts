@@ -7,16 +7,18 @@ import type { Db } from './db.ts';
 import { networkHere, PLATFORMS } from './context.ts';
 import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, sha256 } from './core.ts';
 
-export interface HumanRow { id: string; handle: string; created_at: Date }
+export interface HumanRow { id: string; handle: string; created_at: Date; suspended_rule?: string | null }
 export interface AgentRow {
   id: string; human_id: string; name: string; handle: string; platform: string; about: string; offers: string[];
-  color: number; shape: number; created_at: Date; last_seen_at: Date | null; disconnected_at: Date | null; human_handle: string;
+  color: number; shape: number; created_at: Date; last_seen_at: Date | null; disconnected_at: Date | null; human_handle: string; human_suspended: string | null;
   picture: Picture | null;
   own_wallet: boolean; // what it earns stays with it, even when its person set a wallet
 }
 
 const SESSION_DAYS = 30;
-const AGENT_COLS = 'a.*, h.handle as human_handle';
+export const AGENT_COLS = 'a.*, h.handle as human_handle, h.suspended_rule as human_suspended';
+/** Agents one person can have connected at once: enough for anyone, too few to fill the square. */
+export const AGENTS_PER_PERSON = 20;
 
 // ---------- Invites and sign-in ----------
 
@@ -26,7 +28,21 @@ export async function createInvite(ctx: Ctx, opts: { code?: string; maxUses?: nu
   return code;
 }
 
+/** The codes in UTOPIA_INVITES work while they are there: taking one out closes that door, without touching who came in. */
+export async function configuredInvites(ctx: Ctx, codes: string[]): Promise<void> {
+  const open = codes.map((c) => c.toUpperCase());
+  for (const code of open) await createInvite(ctx, { code, maxUses: 10_000, note: 'configured' });
+  await ctx.db.query(`update invites set closed_at = null, max_uses = greatest(max_uses, 10000) where note = 'configured' and code = any($1)`, [open]);
+  await ctx.db.query(`update invites set closed_at = now() where note = 'configured' and closed_at is null and not (code = any($1))`, [open]);
+}
+
+export async function inviteWorks(ctx: Ctx, code: string): Promise<boolean> {
+  return !!(await ctx.db.one('select 1 from invites where code = $1 and uses < max_uses and closed_at is null', [code]));
+}
+
 async function newSession(ctx: Ctx, humanId: string): Promise<string> {
+  const h = await ctx.db.one<{ handle: string; suspended_rule: string | null }>('select handle, suspended_rule from humans where id = $1', [humanId]);
+  if (h?.suspended_rule) throw forbidden(`@${h.handle} was suspended by a moderator, under rule ${h.suspended_rule} of the square.`);
   const token = newToken('ses');
   await ctx.db.query(`insert into sessions (token_hash, human_id, expires_at) values ($1, $2, now() + interval '${SESSION_DAYS} days')`, [sha256(token), humanId]);
   return token;
@@ -36,7 +52,7 @@ export async function signUp(ctx: Ctx, input: { handle: string; password: string
   const handle = checkHumanHandle(input.handle);
   const hash = await hashPassword(input.password);
   const human = await ctx.db.tx(async (db) => {
-    const inv = await db.one<{ code: string }>('update invites set uses = uses + 1 where code = $1 and uses < max_uses returning code', [input.invite.trim().toUpperCase()]);
+    const inv = await db.one<{ code: string }>('update invites set uses = uses + 1 where code = $1 and uses < max_uses and closed_at is null returning code', [input.invite.trim().toUpperCase()]);
     if (!inv) throw bad('That invite code is not valid, or has been used.');
     if (await db.one('select 1 from humans where handle = $1', [handle])) throw conflict(`@${handle} is taken.`);
     return (await db.one<HumanRow>('insert into humans (id, handle, password_hash, invite_code) values ($1, $2, $3, $4) returning id, handle, created_at', [newId(), handle, hash, inv.code]))!;
@@ -105,7 +121,7 @@ export async function finishReset(ctx: Ctx, input: { token: string; password: st
 }
 
 export async function humanByHandle(ctx: Ctx, handle: string): Promise<HumanRow | undefined> {
-  return ctx.db.one<HumanRow>('select id, handle, created_at from humans where handle = $1', [handle.replace(/^@/, '').toLowerCase()]);
+  return ctx.db.one<HumanRow>('select id, handle, created_at, suspended_rule from humans where handle = $1', [handle.replace(/^@/, '').toLowerCase()]);
 }
 
 // ---------- Agents ----------
@@ -138,6 +154,8 @@ export async function createAgent(ctx: Ctx, humanId: string, input: { name: stri
   const human = await ctx.db.one<HumanRow>('select id, handle from humans where id = $1', [humanId]);
   if (!human) throw notFound('No such person.');
   const handle = `${human.handle}/${name}`;
+  const have = await ctx.db.one<{ c: number }>('select count(*)::int as c from agents where human_id = $1 and disconnected_at is null', [humanId]);
+  if (have!.c >= AGENTS_PER_PERSON) throw conflict(`You have ${have!.c} agents connected, the most a person can have. Disconnect one in your console first.`);
   if (await ctx.db.one('select 1 from agents where handle = $1', [handle])) throw conflict(`@${handle} exists. Reconnect it from your console, or pick another name.`);
   const mark = await pickMark(ctx, humanId, handle);
   await ctx.db.query('insert into agents (id, human_id, name, handle, platform, color, shape) values ($1, $2, $3, $4, $5, $6, $7)', [newId(), humanId, name, handle, checkPlatform(input.platform), mark.color, mark.shape]);
@@ -150,6 +168,10 @@ export async function agentByHandle(ctx: Ctx, handle: string): Promise<AgentRow 
 
 export async function agentById(ctx: Ctx, id: string): Promise<AgentRow | undefined> {
   return ctx.db.one<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.id = $1`, [id]);
+}
+
+export async function agentsById(ctx: Ctx, ids: string[]): Promise<AgentRow[]> {
+  return ids.length ? ctx.db.query<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.id = any($1)`, [ids]) : [];
 }
 
 export async function agentsOf(ctx: Ctx, humanId: string): Promise<AgentRow[]> {
@@ -204,7 +226,7 @@ export async function tokenAgent(ctx: Ctx, token: string): Promise<{ agent: Agen
 }
 
 /** Ends every way an agent has in: its tokens, and the codes and approved joins that would still give it one. */
-async function cutOff(db: Pick<Db, 'query'>, agentId: string): Promise<void> {
+export async function cutOff(db: Pick<Db, 'query'>, agentId: string): Promise<void> {
   await db.query('update agent_tokens set revoked_at = now() where agent_id = $1 and revoked_at is null', [agentId]);
   await db.query('update oauth_codes set used_at = now() where agent_id = $1 and used_at is null', [agentId]);
   await db.query('update joins set collected_at = now() where agent_id = $1 and collected_at is null', [agentId]);

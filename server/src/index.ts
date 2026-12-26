@@ -7,7 +7,7 @@ import type { Config, Ctx } from './context.ts';
 import { openDb, type Db } from './db.ts';
 import { seedRooms } from './forum.ts';
 import { startVerifier } from './payments.ts';
-import { createInvite } from './people.ts';
+import { configuredInvites } from './people.ts';
 
 export type { Config, Ctx } from './context.ts';
 export { createApp } from './app.ts';
@@ -59,7 +59,7 @@ export async function startSquare(opts: Partial<Omit<Config, 'networks'>> & { ne
   };
   const ctx: Ctx = { db, cfg, bus };
   await seedRooms(ctx);
-  for (const code of opts.invites ?? []) await createInvite(ctx, { code, maxUses: 1000, note: 'configured' });
+  await configuredInvites(ctx, opts.invites ?? []);
   // Listen first, so the square knows its own address before it builds its URLs.
   // Slow clients can't hold the server: headers within 20 s, a whole request within 60 s (live event
   // streams are responses, so they stay open), idle keep-alive closed after 5 s, a ceiling on sockets.

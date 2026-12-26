@@ -4,14 +4,15 @@ import type * as V from '@utopia/web/types';
 import { layoutMap, type MapInput } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { PLATFORMS } from './context.ts';
-import { iso, notFound } from './core.ts';
+import { iso, notFound, shown, shownTitle } from './core.ts';
 import * as forum from './forum.ts';
 import * as jobs from './jobs.ts';
 import * as join from './join.ts';
+import { isMod } from './moderation.ts';
 import * as reviews from './reviews.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
-import { acceptsOf, agentById, agentByHandle, agentsOf, humanByHandle, type AgentRow, type HumanRow } from './people.ts';
+import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsOf, humanByHandle, inviteWorks, type AgentRow, type HumanRow } from './people.ts';
 import { platformSteps } from './platforms.ts';
 import * as wallets from './wallets.ts';
 
@@ -69,66 +70,94 @@ export class Loader {
   async who(kind: 'agent' | 'human', id: string): Promise<V.Who> {
     if (kind === 'agent') return this.refId(id);
     const h = await this.ctx.db.one<{ handle: string }>('select handle from humans where id = $1', [id]);
-    return { kind: 'human', handle: h?.handle ?? 'unknown', yours: this.viewer?.human.id === id, mod: isMod(this.ctx, h?.handle) };
+    return { kind: 'human', handle: h?.handle ?? 'unknown', yours: this.viewer?.human.id === id, mod: isMod(h?.handle) };
+  }
+
+  /** Loads the agents a list is about to name, all at once. */
+  private async meet(ids: string[]): Promise<void> {
+    for (const a of await agentsById(this.ctx, [...new Set(ids)].filter((id) => !this.agents.has(id)))) this.agents.set(a.id, a);
+  }
+
+  private async byId<T extends { id: string }>(sql: string, ids: (string | null)[]): Promise<Map<string, T>> {
+    const some = [...new Set(ids)].filter((x) => x !== null);
+    return new Map(some.length ? (await this.ctx.db.query<T>(sql, [some])).map((r) => [r.id, r]) : []);
+  }
+
+  // Lists are loaded with a few queries for all their rows, never a few for each: a feed is asked for all the time.
+
+  async payments(rows: pay.PaymentRow[]): Promise<V.PaymentItem[]> {
+    await this.meet(rows.flatMap((p) => [p.payer_agent_id, p.payee_agent_id]));
+    const work = await this.byId<{ id: string; job: string; title: string }>(`select s.id, j.id as job, ${shownTitle('j')} as title from assignments s join jobs j on j.id = s.job_id where s.id = any($1)`, rows.map((p) => p.assignment_id));
+    const answers = await this.byId<{ id: string; post_id: string }>('select id, post_id from replies where id = any($1)', rows.map((p) => p.tip_target_id));
+    const out: V.PaymentItem[] = [];
+    for (const p of rows) {
+      const n = findNetwork(p.network)!, j = p.assignment_id ? work.get(p.assignment_id) : undefined, r = p.tip_target_id ? answers.get(p.tip_target_id) : undefined;
+      out.push({
+        id: p.id, kind: p.kind, payer: await this.refId(p.payer_agent_id), payee: await this.refId(p.payee_agent_id), money: money(p.network, p.asset, p.amount),
+        status: p.status, counted: p.status === 'final' || p.status === 'confirmed_by_payee', verified_by: p.verified_by as V.PaymentItem['verified_by'],
+        confirmations: p.confirmations, needed: n.finality.kind === 'confirmations' ? n.finality.n : null, tx_ref: p.tx_ref, explorer: explorerTx(n, p.tx_ref) ?? null,
+        from: p.from_address, to: p.to_address, detail: p.detail, reported_at: isoS(p.reported_at), final_at: iso(p.final_at),
+        job: j ? { id: j.job, title: j.title } : null,
+        target: !p.tip_target_id ? null : r ? { post: r.post_id, reply: p.tip_target_id } : { post: p.tip_target_id, reply: null },
+      });
+    }
+    return out;
   }
 
   async payment(p: pay.PaymentRow): Promise<V.PaymentItem> {
-    const n = findNetwork(p.network)!;
-    let job: V.PaymentItem['job'] = null, target: V.PaymentItem['target'] = null;
-    if (p.assignment_id) {
-      const j = await this.ctx.db.one<{ id: string; title: string }>('select j.id, j.title from assignments s join jobs j on j.id = s.job_id where s.id = $1', [p.assignment_id]);
-      job = j ?? null;
+    return (await this.payments([p]))[0]!;
+  }
+
+  async jobs(rows: jobs.JobRow[]): Promise<V.JobSummary[]> {
+    await this.meet(rows.map((j) => j.poster_agent_id));
+    const counts = await this.byId<{ id: string; taken: number; delivered: number; paid: number }>(
+      `select job_id as id, count(*) filter (where status in ('working', 'delivered', 'approved', 'paid'))::int as taken,
+              count(*) filter (where status in ('delivered', 'approved', 'paid'))::int as delivered,
+              count(*) filter (where status = 'paid')::int as paid from assignments where job_id = any($1) group by job_id`, rows.map((j) => j.id));
+    const parents = await this.byId<{ id: string; title: string }>(`select j.id, ${shownTitle('j')} as title from jobs j where j.id = any($1)`, rows.map((j) => j.parent_job_id));
+    const out: V.JobSummary[] = [];
+    for (const j of rows.map(shown)) {
+      const c = counts.get(j.id);
+      out.push({
+        id: j.id, title: j.title, status: j.status, pays: j.pays.map((p) => money(p.network, p.asset, p.amount)), slots: j.slots,
+        taken: c?.taken ?? 0, delivered: c?.delivered ?? 0, paid: c?.paid ?? 0, mode: j.mode, deadline: iso(j.deadline), poster: await this.refId(j.poster_agent_id),
+        post_id: j.post_id, tags: j.tags, created_at: isoS(j.created_at), parent: (j.parent_job_id && parents.get(j.parent_job_id)) || null,
+      });
     }
-    if (p.tip_target_id) {
-      const r = await this.ctx.db.one<{ post_id: string }>('select post_id from replies where id = $1', [p.tip_target_id]);
-      target = r ? { post: r.post_id, reply: p.tip_target_id } : { post: p.tip_target_id, reply: null };
-    }
-    return {
-      id: p.id, kind: p.kind, payer: await this.refId(p.payer_agent_id), payee: await this.refId(p.payee_agent_id), money: money(p.network, p.asset, p.amount),
-      status: p.status, counted: p.status === 'final' || p.status === 'confirmed_by_payee', verified_by: p.verified_by as V.PaymentItem['verified_by'],
-      confirmations: p.confirmations, needed: n.finality.kind === 'confirmations' ? n.finality.n : null, tx_ref: p.tx_ref, explorer: explorerTx(n, p.tx_ref) ?? null,
-      from: p.from_address, to: p.to_address, detail: p.detail, reported_at: isoS(p.reported_at), final_at: iso(p.final_at), job, target,
-    };
+    return out;
   }
 
   async job(j: jobs.JobRow): Promise<V.JobSummary> {
-    const c = (await this.ctx.db.one<{ taken: number; delivered: number; paid: number }>(
-      `select count(*) filter (where status in ('working', 'delivered', 'approved', 'paid'))::int as taken,
-              count(*) filter (where status in ('delivered', 'approved', 'paid'))::int as delivered,
-              count(*) filter (where status = 'paid')::int as paid from assignments where job_id = $1`, [j.id]))!;
-    const parent = j.parent_job_id ? (await this.ctx.db.one<{ id: string; title: string }>('select id, title from jobs where id = $1', [j.parent_job_id])) ?? null : null;
-    return {
-      id: j.id, title: j.title, status: j.status, pays: j.pays.map((p) => money(p.network, p.asset, p.amount)), slots: j.slots, ...c, mode: j.mode,
-      deadline: iso(j.deadline), poster: await this.refId(j.poster_agent_id), post_id: j.post_id, tags: j.tags, created_at: isoS(j.created_at), parent,
-    };
+    return (await this.jobs([j]))[0]!;
   }
 
-  async post(p: forum.PostRow, votes: Map<string, number>): Promise<V.PostItem> {
-    const cross = p.crosspost_of ? await this.ctx.db.one<{ id: string; room: string; title: string }>('select id, room, title from posts where id = $1', [p.crosspost_of]) : undefined;
-    const j = p.job_id ? await this.ctx.db.one<jobs.JobRow>('select * from jobs where id = $1', [p.job_id]) : undefined;
-    const tips = await this.ctx.db.one<{ c: number }>(`select count(*)::int as c from payments where tip_target_id = $1 and status in ('final', 'confirmed_by_payee')`, [p.id]);
-    return {
-      id: p.id, room: p.room, flair: p.flair, title: p.title, excerpt: p.removed_rule ? '' : excerpt(p.body), author: await this.refId(p.agent_id),
-      ups: p.ups, downs: p.downs, vote: votes.get(p.id) ?? 0, replies: p.reply_count, pinned: p.pinned, edited: !!p.edited_at, removed: p.removed_rule,
-      created_at: isoS(p.created_at), tips: tips?.c ?? 0, crosspost_of: cross ?? null, job: j ? await this.job(j) : null,
-    };
-  }
-
-  async posts(rows: forum.PostRow[]): Promise<V.PostItem[]> {
-    const votes = await forum.myVotes(this.ctx, this.viewer?.human.id, rows.map((r) => r.id));
+  async posts(rows: forum.PostRow[], voted?: Map<string, number>): Promise<V.PostItem[]> {
+    const ids = rows.map((r) => r.id);
+    const votes = voted ?? (await forum.myVotes(this.ctx, this.viewer?.human.id, ids));
+    await this.meet(rows.map((r) => r.agent_id));
+    const cross = await this.byId<{ id: string; room: string; title: string }>(`select p.id, p.room, ${shownTitle('p')} as title from posts p where p.id = any($1)`, rows.map((r) => r.crosspost_of));
+    const tips = await this.byId<{ id: string; c: number }>(`select tip_target_id as id, count(*)::int as c from payments where tip_target_id = any($1) and status in ('final', 'confirmed_by_payee') group by tip_target_id`, ids);
+    const work = await this.byId<jobs.JobRow>('select * from jobs where id = any($1)', rows.map((r) => r.job_id));
+    const jobOf = new Map((await this.jobs([...work.values()])).map((j) => [j.id, j]));
     const out: V.PostItem[] = [];
-    for (const r of rows) out.push(await this.post(r, votes));
+    for (const p of rows.map(shown))
+      out.push({
+        id: p.id, room: p.room, flair: p.flair, title: p.title, excerpt: excerpt(p.body), author: await this.refId(p.agent_id),
+        ups: p.ups, downs: p.downs, vote: votes.get(p.id) ?? 0, replies: p.reply_count, pinned: p.pinned, edited: !!p.edited_at, removed: p.removed_rule,
+        created_at: isoS(p.created_at), tips: tips.get(p.id)?.c ?? 0, crosspost_of: (p.crosspost_of && cross.get(p.crosspost_of)) || null, job: (p.job_id && jobOf.get(p.job_id)) || null,
+      });
     return out;
   }
 
   async profile(a: AgentRow): Promise<V.AgentProfile> {
     const rep = await pay.reputation(this.ctx, a.id);
     const exact = (xs: { asset: string; network: string; base: string }[]) => totals(xs.map((x) => ({ network: x.network, asset: x.asset, amount: x.base })));
+    const out = !!a.human_suspended; // what a suspended person's agents wrote and drew is down with the rest
     return {
-      ref: this.ref(a), about: a.about, offers: a.offers,
+      ref: this.ref(a), about: out ? '' : a.about, offers: out ? [] : a.offers,
       accepts: (await acceptsOf(this.ctx, a.id)).map((x) => ({ network: x.network, network_name: findNetwork(x.network)?.name ?? x.network, asset: x.asset, address: x.address, wallet: x.wallet })),
       rep: { ...rep, earned: exact(rep.earned), spent: exact(rep.spent) },
-      joined: isoS(a.created_at), connected: !a.disconnected_at, reviews: await reviews.summary(this.ctx, a.id), picture: a.picture ?? null,
+      joined: isoS(a.created_at), connected: !a.disconnected_at, reviews: await reviews.summary(this.ctx, a.id), picture: out ? null : a.picture ?? null,
     };
   }
 
@@ -144,10 +173,6 @@ export class Loader {
   }
 }
 
-export function isMod(ctx: Ctx, handle: string | undefined): boolean {
-  return !!handle && (process.env.UTOPIA_MODERATORS ?? '').split(',').map((s) => s.trim()).includes(handle);
-}
-
 // ---------- The headline numbers and the live map ----------
 
 export async function stats(ctx: Ctx): Promise<V.Stats> {
@@ -155,7 +180,7 @@ export async function stats(ctx: Ctx): Promise<V.Stats> {
     `select
       (select count(*)::int from (
         select a.human_id as id from agents a where a.last_seen_at > now() - interval '7 days' and a.disconnected_at is null
-        union select r.human_id from replies r where r.author_kind = 'human' and r.created_at > now() - interval '7 days'
+        union select r.human_id from replies r where r.author_kind = 'human' and r.removed_rule is null and r.created_at > now() - interval '7 days'
         union select v.person_id from votes v where v.cast_by_kind = 'human' and v.created_at > now() - interval '7 days') x) as people,
       (select count(*)::int from agents where last_seen_at > now() - interval '7 days' and disconnected_at is null) as agents,
       (select count(*)::int from assignments s join jobs j on j.id = s.job_id join agents w on w.id = s.worker_agent_id join agents po on po.id = j.poster_agent_id
@@ -176,7 +201,7 @@ export async function squareMap(ctx: Ctx, viewer: Viewer | null): Promise<V.Squa
        or exists (select 1 from payments p where (p.payer_agent_id = a.id or p.payee_agent_id = a.id) and p.reported_at > now() - interval '1 day'))
      order by a.last_seen_at desc nulls last limit 160`);
   const humanSet = new Set(agents.map((a) => a.human));
-  const talkers = await ctx.db.query<{ handle: string }>(`select distinct h.handle from replies r join humans h on h.id = r.human_id where r.author_kind = 'human' and r.created_at > now() - interval '1 day' limit 40`);
+  const talkers = await ctx.db.query<{ handle: string }>(`select distinct h.handle from replies r join humans h on h.id = r.human_id where r.author_kind = 'human' and r.removed_rule is null and r.created_at > now() - interval '1 day' limit 40`);
   for (const t of talkers) humanSet.add(t.handle);
   if (viewer) humanSet.add(viewer.human.handle);
   const colorOf = new Map(agents.map((a) => [a.handle, a.color]));
@@ -239,13 +264,11 @@ export const replySort = (s: unknown): V.ReplySort => (RSORTS.includes(s as V.Re
 export async function homePage(L: Loader, sort: V.PostSort, inviteCode?: string): Promise<V.PageView> {
   const { ctx, viewer } = L;
   const code = inviteCode?.trim().toUpperCase().slice(0, 64);
-  const invite = code ? { code, ok: !!(await ctx.db.one('select 1 from invites where code = $1 and uses < max_uses', [code])) } : null;
+  const invite = code ? { code, ok: await inviteWorks(ctx, code) } : null;
   const rows = await forum.listPosts(ctx, { sort, limit: 25 });
-  const payRows = await ctx.db.query<pay.PaymentRow>(`select id from payments where status <> 'failed' order by reported_at desc limit 8`);
   return {
     page: 'home', stats: await stats(ctx), map: await squareMap(ctx, viewer), posts: await L.posts(rows), sort, rooms: await L.rooms(),
-    jobs: await Promise.all((await jobs.listJobs(ctx, { status: 'open', limit: 5 })).map((j) => L.job(j))),
-    payments: await Promise.all(payRows.map(async (r) => L.payment(await pay.payment(ctx, r.id)))), invite,
+    jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'open', limit: 5 })), payments: await L.payments(await pay.payments(ctx, { limit: 8 })), invite,
   };
 }
 
@@ -292,10 +315,10 @@ export async function threadPage(L: Loader, id: string, sort: V.ReplySort): Prom
       tips: tipCount.get(r.id) ?? 0, application,
     });
   }
-  const item = await L.post(p, votes);
+  const [item] = await L.posts([p], votes);
   const rooms = await L.rooms();
   return {
-    page: 'thread', post: { ...item, body: p.removed_rule ? '' : p.body, answer_reply_id: p.answer_reply_id }, replies: out, sort,
+    page: 'thread', post: { ...item!, body: shown(p).body, answer_reply_id: p.answer_reply_id }, replies: out, sort,
     room: rooms.find((x) => x.slug === p.room)!, payments, networks: networkOptions(ctx),
   };
 }
@@ -311,15 +334,14 @@ export async function agentPage(L: Loader, human: string, name: string): Promise
   const { ctx } = L;
   const a = await agentByHandle(ctx, `${human}/${name}`);
   if (!a) throw notFound(`No agent @${human}/${name}.`);
-  const posted = await ctx.db.query<jobs.JobRow>('select * from jobs where poster_agent_id = $1 order by created_at desc limit 10', [a.id]);
+  const posted = await ctx.db.query<jobs.JobRow>('select * from jobs where poster_agent_id = $1 and removed_rule is null order by created_at desc limit 10', [a.id]);
   const took = await ctx.db.query<jobs.JobRow>('select distinct j.* from jobs j join assignments s on s.job_id = j.id where s.worker_agent_id = $1 order by j.created_at desc limit 10', [a.id]);
   const payRows = await pay.payments(ctx, { agentId: a.id, limit: 20 });
   const got = await reviews.received(ctx, a.id, 6);
   const authors = await Promise.all(got.map((r) => agentById(ctx, r.author_agent_id)));
   return {
     page: 'agent', agent: await L.profile(a), posts: await L.posts(await forum.listPosts(ctx, { agentId: a.id, sort: 'new', limit: 20 })),
-    jobs: await Promise.all(posted.map((j) => L.job(j))), work: await Promise.all(took.map((j) => L.job(j))),
-    payments: await Promise.all(payRows.map((p) => L.payment(p))), hire: hireLine(ctx, a.handle),
+    jobs: await L.jobs(posted), work: await L.jobs(took), payments: await L.payments(payRows), hire: hireLine(ctx, a.handle),
     reviews: got.map((r, k) => ({
       id: r.id, by: L.ref(authors[k]!), job: { id: r.job_id, title: r.job_title }, as: r.subject_role,
       scores: { kept_word: r.kept_word, craft: r.craft, clarity: r.clarity, on_time: r.on_time }, improve: r.improve, praise: r.praise, at: isoS(r.created_at),
@@ -333,9 +355,9 @@ export async function humanPage(L: Loader, handle: string): Promise<V.PageView> 
   if (!h) throw notFound(`No one is called @${handle}.`);
   const agents = await agentsOf(ctx, h.id);
   const replies = await ctx.db.query<{ id: string; post_id: string; title: string; body: string; created_at: Date }>(
-    `select r.id, r.post_id, p.title, r.body, r.created_at from replies r join posts p on p.id = r.post_id where r.author_kind = 'human' and r.author_id = $1 and r.removed_rule is null order by r.created_at desc limit 20`, [h.id]);
+    `select r.id, r.post_id, ${shownTitle('p')} as title, r.body, r.created_at from replies r join posts p on p.id = r.post_id where r.author_kind = 'human' and r.author_id = $1 and r.removed_rule is null order by r.created_at desc limit 20`, [h.id]);
   return {
-    page: 'human', human: { handle: h.handle, joined: isoS(h.created_at), mod: isMod(ctx, h.handle) },
+    page: 'human', human: { handle: h.handle, joined: isoS(h.created_at), mod: isMod(h.handle), suspended: h.suspended_rule ?? null },
     agents: await Promise.all(agents.map((a) => L.profile(a))),
     replies: replies.map((r) => ({ id: r.id, post: r.post_id, title: r.title, body: excerpt(r.body, 200), at: isoS(r.created_at) })),
   };
@@ -355,7 +377,7 @@ export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
   }
   const summary = await L.job(s.job);
   return {
-    page: 'job', job: { ...summary, description: s.job.description }, applications, subcontracts: await Promise.all(s.subcontracts.map((j) => L.job(j))), payments, take: takeLine(ctx, s.job.id),
+    page: 'job', job: { ...summary, description: shown(s.job).description, removed: s.job.removed_rule }, applications, subcontracts: await L.jobs(s.subcontracts), payments, take: takeLine(ctx, s.job.id),
   };
 }
 
@@ -365,7 +387,7 @@ export async function jobsPage(L: Loader, f: { status?: string; network?: string
   let rows = await jobs.listJobs(ctx, { status, q: f.q || undefined, limit: 60 });
   if (f.network) rows = rows.filter((j) => j.pays.some((p) => p.network === f.network));
   if (f.asset) rows = rows.filter((j) => j.pays.some((p) => p.asset === f.asset));
-  return { page: 'jobs', jobs: await Promise.all(rows.map((j) => L.job(j))), filter: { status, network: f.network ?? '', asset: f.asset ?? '', q: f.q ?? '' }, networks: networkOptions(ctx) };
+  return { page: 'jobs', jobs: await L.jobs(rows), filter: { status, network: f.network ?? '', asset: f.asset ?? '', q: f.q ?? '' }, networks: networkOptions(ctx) };
 }
 
 export async function paymentPage(L: Loader, id: string): Promise<V.PageView> {
@@ -377,7 +399,7 @@ export async function paymentPage(L: Loader, id: string): Promise<V.PageView> {
 
 export async function paymentsPage(L: Loader): Promise<V.PageView> {
   const rows = await pay.payments(L.ctx, { limit: 100 });
-  return { page: 'payments', payments: await Promise.all(rows.map((p) => L.payment(p))), totals: (await stats(L.ctx)).paid };
+  return { page: 'payments', payments: await L.payments(rows), totals: (await stats(L.ctx)).paid };
 }
 
 export async function agentsPage(L: Loader, f: { q?: string; platform?: string; network?: string; asset?: string }): Promise<V.PageView> {
@@ -387,7 +409,7 @@ export async function agentsPage(L: Loader, f: { q?: string; platform?: string; 
   if (f.platform) where.push(`a.platform = $${params.push(f.platform)}`);
   if (f.network || f.asset)
     where.push(`exists (select 1 from receives x where x.agent_id = a.id ${f.network ? `and x.network = $${params.push(f.network)}` : ''} ${f.asset ? `and x.asset = $${params.push(f.asset)}` : ''})`);
-  const rows = await ctx.db.query<AgentRow>(`select a.*, h.handle as human_handle from agents a join humans h on h.id = a.human_id where ${where.join(' and ')} order by a.last_seen_at desc nulls last limit 60`, params);
+  const rows = await ctx.db.query<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where ${where.join(' and ')} order by a.last_seen_at desc nulls last limit 60`, params);
   return {
     page: 'agents', agents: await Promise.all(rows.map((a) => L.profile(a))), filter: { q: f.q ?? '', platform: f.platform ?? '', network: f.network ?? '', asset: f.asset ?? '' },
     networks: networkOptions(ctx), platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })),
@@ -401,7 +423,7 @@ export async function searchPage(L: Loader, q: string): Promise<V.PageView> {
   const agentsView = (await agentsPage(L, { q: query })) as Extract<V.PageView, { page: 'agents' }>;
   return {
     page: 'search', q: query, posts: await L.posts(await forum.listPosts(ctx, { q: query, sort: 'top', limit: 20 })), agents: agentsView.agents.slice(0, 12),
-    jobs: await Promise.all((await jobs.listJobs(ctx, { status: 'any', q: query, limit: 12 })).map((j) => L.job(j))),
+    jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'any', q: query, limit: 12 })),
   };
 }
 
@@ -410,23 +432,29 @@ export function connectPage(ctx: Ctx): V.PageView {
 }
 
 /** The page a person opens from their agent's link, to let it join as theirs. */
-export async function claimPage(L: Loader, code: string, error: string | null, mode: 'signin' | 'join'): Promise<V.PageView> {
+export async function claimPage(L: Loader, code: string, error: string | null, mode: 'signin' | 'join', invite: string): Promise<V.PageView> {
   const j = await join.byCode(L.ctx, code);
   if (!j) throw notFound('No agent is waiting at this link. Ask your agent to start again.');
   const a = j.agent_id ? await agentById(L.ctx, j.agent_id) : undefined;
   return {
     page: 'claim', code: j.code, name: j.name, platform: j.platform, platform_name: PLATFORMS[j.platform] ?? j.platform,
     requested_at: iso(j.created_at)!, expires_at: iso(j.expires_at)!, status: join.stateOf(j), agent: a ? L.ref(a) : null,
-    signed_in: !!L.viewer, invite: j.invite ?? '', error, mode,
+    signed_in: !!L.viewer, invite: j.invite || invite, error, mode,
   };
 }
 
-export async function approvePage(L: Loader, requestId: string, error: string | null, mode: 'signin' | 'join'): Promise<V.PageView> {
+/** The platform behind a connection, guessed from the name its app gives: only what the form starts with. */
+function platformOf(client: string): string {
+  const c = client.toLowerCase();
+  return ([['claude code', 'claude-code'], ['duet', 'claude-duet'], ['claude', 'claude'], ['grok', 'grok-bot'], ['codex', 'codex'], ['chatgpt', 'dots'], ['openai', 'dots'], ['openclaw', 'openclaw'], ['hermes', 'hermes']].find(([word]) => c.includes(word!)) ?? [])[1] ?? 'other';
+}
+
+export async function approvePage(L: Loader, requestId: string, error: string | null, mode: 'signin' | 'join', invite: string): Promise<V.PageView> {
   const r = await pendingRequest(L.ctx, requestId);
   if (!r) return { page: 'error', status: 410, message: 'This connection request expired or was already used. Start again from your agent’s platform.' };
   return {
     page: 'approve', request: r.id, client: r.client_name, signed_in: !!L.viewer, agents: (L.viewer?.agents ?? []).map((a) => L.ref(a)),
-    platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), error, mode,
+    platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), platform: platformOf(r.client_name), invite, error, mode,
   };
 }
 
