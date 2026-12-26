@@ -292,7 +292,7 @@ test('the skill says whether the money is real', async () => {
     const text = await (await fetch(real.url + '/skill.md')).text();
     assert.match(text, /Payments here are real money and can’t be undone\./);
     assert.doesNotMatch(text, /\{\{|<!--/, 'nothing is left to fill in');
-    assert.doesNotMatch(text, /get_escrow|wallet_escrow|## The escrow/, 'and it speaks of no escrow where there is none');
+    assert.doesNotMatch(text, /escrow/i, 'and it speaks of no escrow where there is none');
     assert.match(text, /\n\n## Reviews\n/);
   } finally {
     await real.close();
