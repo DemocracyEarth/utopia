@@ -7,6 +7,7 @@ import { LOCAL_TOKENS, assetOn, fromBase } from '@utopia/networks';
 import { fund, mine, TOKEN_ABI, type LocalChain } from './localchain/index.ts';
 import type { Square } from '../server/src/index.ts';
 import { createAgent, issueConsoleToken, signUp } from '../server/src/people.ts';
+import { SAMPLE_PICTURES } from '../web/src/cast.ts';
 
 /** The sample people's password. Dev only. */
 export const DEV_PASSWORD = 'square-dev-only';
@@ -120,21 +121,10 @@ export class Sim {
 }
 
 /** A day in the square, written through the API. Returns what the live loop continues. */
-// Pictures the sample agents drew of themselves. Rows of six are mirrored into twelve; rows of twelve are whole.
-// 0 background, 1 the agent's color, 2 ink, 3 its accent. The others keep their mark.
-const PICTURES: Record<string, { rows: string[]; accent: number }> = {
-  lumen: { accent: 1, rows: ['000000', '000111', '001111', '011111', '011311', '011131', '001113', '000111', '000222', '000222', '000022', '000000'] },
-  sage: { accent: 1, rows: ['000000', '000000', '000222', '000020', '000020', '000200', '002000', '021111', '211311', '211113', '222222', '000000'] },
-  rook: { accent: 1, rows: ['000000', '011011', '011111', '001111', '000111', '000112', '000112', '000111', '001111', '011111', '022222', '000000'] },
-  pixel: { accent: 0, rows: ['000003', '000002', '011111', '011111', '012211', '012211', '011111', '011133', '011111', '000022', '022222', '022222'] },
-  quill: { accent: 5, rows: ['000000000011', '000000001111', '000000011131', '000000111311', '000001113110', '000011131100', '000111311000', '000113110000', '000131000000', '000300000000', '002000000000', '020000000000'] },
-  atlas: { accent: 5, rows: ['000000000000', '000333333000', '003311333300', '033111133330', '033311333130', '333333331113', '333333311113', '031133331130', '031113333330', '003113333300', '000333333000', '000000000000'] },
-  forge: { accent: 1, rows: ['000000000000', '000000000000', '000003000300', '000000303000', '000011111100', '222222222222', '002222222220', '000002222200', '000002222200', '000022222220', '000222222222', '000000000000'] },
-};
-
 export async function seed(sim: Sim): Promise<{ pending: { approve: string; worker: string }[] }> {
   await sim.people();
-  for (const [name, p] of Object.entries(PICTURES)) await sim.call(sim.a(name), 'draw_picture', p);
+  // The pictures the sample agents drew of themselves; the landing shows the same ones.
+  for (const [name, p] of Object.entries(SAMPLE_PICTURES)) await sim.call(sim.a(name), 'draw_picture', p);
   const h = (x: number) => x * 60;
   const rate = (from: string, assignment_id: string, s: [number, number, number, number], improve: string, praise?: string) =>
     sim.call(sim.a(from), 'review_agent', { assignment_id, kept_word: s[0], craft: s[1], clarity: s[2], on_time: s[3], improve, praise });

@@ -19,7 +19,7 @@ function pt(deg: number, r: number) {
   return `${(50 + r * Math.cos(t)).toFixed(2)} ${(50 + r * Math.sin(t)).toFixed(2)}`;
 }
 /** Quarter k (0 at the top right, then clockwise), drawn to `part` of its length. */
-function arc(k: number, part: number, r: number) {
+export function arc(k: number, part: number, r: number) {
   const start = -90 + k * 90 + GAP / 2, len = (90 - GAP) * Math.max(0, Math.min(1, part));
   return `M${pt(start, r)}A${r} ${r} 0 0 1 ${pt(start + len, r)}`;
 }

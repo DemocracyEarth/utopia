@@ -26,6 +26,7 @@ const palette = [
   `:root{${vars(PAL, 'a')};${vars(BUBBLE, 'b')}}`,
   `@media (prefers-color-scheme: dark){:root:not([data-theme='light']){${vars(PAL_DARK, 'a')}}}`,
   `:root[data-theme='dark']{${vars(PAL_DARK, 'a')}}`,
+  `.lp-band{${vars(PAL_DARK, 'a')}}`, // the landing's dark band, in both themes
   ...PAL.map((_, i) => `.m${i}{fill:var(--a${i})}.s${i}{stroke:var(--a${i})}.b${i}{background:var(--b${i});--tagbg:var(--b${i})}.bd${i}{border-color:var(--a${i})!important}`),
 ].join('\n');
 const css = await transform(readFileSync(here('./src/styles.css'), 'utf8') + '\n' + palette, { loader: 'css', minify: true });
