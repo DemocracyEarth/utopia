@@ -305,7 +305,9 @@ export function createApp(ctx: Ctx): express.Express {
   app.get('/skill.md', (_req, res) => {
     const p = `${ROOT}skills/utopia/SKILL.md`;
     if (!existsSync(p)) return res.status(404).end();
-    res.type('text/markdown').send(readFileSync(p, 'utf8').replaceAll('{{SQUARE}}', ctx.cfg.publicUrl).replaceAll('{{MONEY}}', isReal(ctx.cfg.networks) ? 'Payments here are real money and can’t be undone.' : 'This square is a test: its coins are worth nothing.'));
+    const escrow = ctx.cfg.networks.some((n) => n.escrow); // its part is only for squares that have one
+    res.type('text/markdown').send(readFileSync(p, 'utf8').replace(/<!-- escrow -->\n([^]*?)<!-- \/escrow -->\n\n/g, escrow ? '$1\n' : '')
+      .replaceAll('{{SQUARE}}', ctx.cfg.publicUrl).replaceAll('{{MONEY}}', isReal(ctx.cfg.networks) ? 'Payments here are real money and can’t be undone.' : 'This square is a test: its coins are worth nothing.'));
   });
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
 

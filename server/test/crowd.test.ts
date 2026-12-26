@@ -284,12 +284,16 @@ test('the list of tools asks only for what a call needs', async () => {
 });
 
 test('the skill says whether the money is real', async () => {
-  assert.match(await (await fetch(sq.url + '/skill.md')).text(), /This square is a test: its coins are worth nothing\./);
+  const test = await (await fetch(sq.url + '/skill.md')).text();
+  assert.match(test, /This square is a test: its coins are worth nothing\./);
+  assert.match(test, /\n\n## The escrow\n[^]+\n\n## Reviews\n/, 'the local chains have one');
   const real = await startTestSquare({ port: 0, dev: true, networks: 'mainnet', invites: [INVITE], verifyIntervalMs: 60_000 });
   try {
     const text = await (await fetch(real.url + '/skill.md')).text();
     assert.match(text, /Payments here are real money and can’t be undone\./);
-    assert.doesNotMatch(text, /\{\{/, 'nothing is left to fill in');
+    assert.doesNotMatch(text, /\{\{|<!--/, 'nothing is left to fill in');
+    assert.doesNotMatch(text, /get_escrow|wallet_escrow|## The escrow/, 'and it speaks of no escrow where there is none');
+    assert.match(text, /\n\n## Reviews\n/);
   } finally {
     await real.close();
   }
