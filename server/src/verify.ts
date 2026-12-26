@@ -12,10 +12,15 @@ export type Verdict =
   /** No provider answered, or none is configured: nothing is concluded and nothing changes. */
   | { state: 'unknown'; confirmations: 0; block?: undefined; logIndex?: undefined };
 
-export interface Claim { txRef: string; logIndex: number; asset: string; amount: bigint; from: string; to: string }
+export interface Claim {
+  txRef: string; logIndex: number; asset: string; amount: bigint; from: string; to: string;
+  since: Date; // when what it pays for began: an older transfer between the same two paid for something else
+}
 
 const MISSING: Verdict = { state: 'missing', confirmations: 0 };
 const UNKNOWN: Verdict = { state: 'unknown', confirmations: 0 };
+/** How far a network's clock may be behind the square's. */
+const CLOCKS_MS = 10 * 60_000;
 
 const clients = new Map<string, PublicClient>();
 function client(url: string): PublicClient {
@@ -55,6 +60,8 @@ async function readOne(n: NetworkDef, c: PublicClient, claim: Claim): Promise<Ve
     }
     logIndex = match.logIndex;
   }
+  const made = Number((await c.getBlock({ blockNumber: receipt.blockNumber })).timestamp) * 1000;
+  if (made < claim.since.getTime() - CLOCKS_MS) return { state: 'failed', reason: 'That transfer is older than what it should pay for.', confirmations: 0 };
   // The client remembers the newest block for a few seconds, so it can be older than the receipt's. A
   // transaction with a receipt is in a block: that is one confirmation, whatever the remembered number says.
   const latest = await c.getBlockNumber();
@@ -85,18 +92,22 @@ export async function verifyTransfer(n: NetworkDef, claim: Claim): Promise<Verdi
 }
 
 /**
- * Two providers' readings as one. A payment is final only if both say so, and failed only if both see
- * the failure. A provider that didn't answer proves nothing: the other one can show progress, never more.
+ * Two providers' readings as one. A payment is final only if both say so, failed only if both see the
+ * failure, and missing only if neither has seen it: providers learn of a transaction at different times, and
+ * some forget old ones. A provider that didn't answer proves nothing: the other one can show progress, never more.
  */
 export function combine(a: Verdict, b?: Verdict): Verdict {
   if (!b) return a;
+  const waits = (v: Verdict): Verdict => ({ state: 'pending', confirmations: v.confirmations, block: v.block, logIndex: v.logIndex });
+  const good = (v: Verdict) => v.state === 'final' || v.state === 'pending';
+  if (a.state === b.state) return a.confirmations <= b.confirmations ? a : b;
   if (a.state === 'unknown' || b.state === 'unknown') {
     const seen = a.state === 'unknown' ? b : a;
-    return seen.state === 'final' || seen.state === 'pending' ? { state: 'pending', confirmations: seen.confirmations, block: seen.block, logIndex: seen.logIndex } : UNKNOWN;
+    return good(seen) ? waits(seen) : UNKNOWN;
   }
-  if (a.state === b.state) return a.confirmations <= b.confirmations ? a : b;
   if (a.state === 'failed' || b.state === 'failed') return { state: 'pending', confirmations: 0 };
-  return a.state === 'final' ? b : a;
+  if (good(a) && good(b)) return a.state === 'final' ? b : a;
+  return waits(good(a) ? a : b); // one of them hasn't seen it, or has forgotten it
 }
 
 // Says which provider failed by its host alone: RPC URLs often carry API keys, and viem's error

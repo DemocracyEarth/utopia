@@ -1,11 +1,14 @@
 import { EventEmitter } from 'node:events';
+import type { NetworkDef } from '@utopia/networks';
 import { PLATFORMS as BRANDS } from '@utopia/web';
+import { bad } from './core.ts';
 import type { Db } from './db.ts';
 
 export interface Config {
   publicUrl: string; // where people and platforms reach the square, e.g. https://square.example
   port: number;
   dev: boolean; // local chains and development helpers
+  networks: NetworkDef[]; // where people get paid here: all real, or all test (pickNetworks)
   databaseUrl?: string;
   dataDir?: string;
   verifyIntervalMs: number;
@@ -30,6 +33,13 @@ export type LiveEvent =
 
 export function emit(ctx: Ctx, e: LiveEvent): void {
   ctx.bus.emit('live', e);
+}
+
+/** One of the networks this square runs on. */
+export function networkHere(ctx: Ctx, id: string): NetworkDef {
+  const n = ctx.cfg.networks.find((x) => x.id === id);
+  if (!n) throw bad(`This square doesn’t run on ${id ? id.slice(0, 40) : 'an unnamed network'}. Its networks: ${ctx.cfg.networks.map((x) => x.id).join(', ')}.`);
+  return n;
 }
 
 /** Platform ids and the names people know them by. The web keeps the list, with each one's mark. */

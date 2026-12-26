@@ -25,7 +25,7 @@ after(async () => {
 });
 
 const n = () => findNetwork('local-a')!;
-const claim = { txRef: '0x' + 'ab'.repeat(32), logIndex: 0, asset: 'USDC', amount: 1_000_000n, from: '0x' + '11'.repeat(20), to: LOCAL_TOKENS.USDC };
+const claim = { txRef: '0x' + 'ab'.repeat(32), logIndex: 0, asset: 'USDC', amount: 1_000_000n, from: '0x' + '11'.repeat(20), to: LOCAL_TOKENS.USDC, since: new Date() };
 
 const final: Verdict = { state: 'final', confirmations: 12, block: 100n, logIndex: 3 };
 const pending: Verdict = { state: 'pending', confirmations: 2, block: 100n, logIndex: 3 };
@@ -39,6 +39,14 @@ test('two providers: final only if both say so, failed only if both see it', () 
   assert.equal(combine(failed, final).state, 'pending');
   assert.equal(combine(failed, failed).state, 'failed');
   assert.equal(combine(missing, missing).state, 'missing');
+});
+
+test('a transfer only one provider has, because the other is behind or has forgotten it, waits and never fails', () => {
+  for (const [a, b] of [[final, missing], [missing, final], [pending, missing]] as const) {
+    const v = combine(a, b);
+    assert.equal(v.state, 'pending');
+    assert.equal(v.logIndex, 3, 'it shows how far the provider that has it is');
+  }
 });
 
 test('a provider that does not answer proves nothing: the other shows progress, never more', () => {
@@ -73,6 +81,7 @@ test('a transaction with a receipt has at least one confirmation, even when the 
     eth_getTransactionReceipt: { ...block, transactionHash: hash, from, to, status: '0x1', logs: [], logsBloom: '0x' + '00'.repeat(256), gasUsed: '0x5208', cumulativeGasUsed: '0x5208', effectiveGasPrice: '0x1', contractAddress: null, type: '0x2' },
     eth_getTransactionByHash: { ...block, hash, from, to, value: '0x64', nonce: '0x0', gas: '0x5208', gasPrice: '0x1', input: '0x', type: '0x2' },
     eth_blockNumber: '0x8',
+    eth_getBlockByNumber: { number: '0xa', hash: block.blockHash, timestamp: '0x' + Math.floor(Date.now() / 1000).toString(16), transactions: [hash] },
   };
   const behind = createServer(async (req, res) => {
     let body = '';
@@ -83,9 +92,14 @@ test('a transaction with a receipt has at least one confirmation, even when the 
   await new Promise<void>((r) => behind.listen(0, '127.0.0.1', r));
   process.env.UTOPIA_RPC_LOCAL_A = `http://127.0.0.1:${(behind.address() as AddressInfo).port}`;
   try {
-    const v = await verifyTransfer(n(), { txRef: hash, logIndex: 0, asset: 'ETH', amount: 100n, from, to });
+    const v = await verifyTransfer(n(), { txRef: hash, logIndex: 0, asset: 'ETH', amount: 100n, from, to, since: new Date() });
     assert.equal(v.state, 'pending');
     assert.equal(v.confirmations, 1);
+    // The same transfer can't pay for something that began after it, give or take the networks' clocks.
+    const begins = (ms: number) => verifyTransfer(n(), { txRef: hash, logIndex: 0, asset: 'ETH', amount: 100n, from, to, since: new Date(Date.now() + ms) });
+    assert.equal((await begins(5 * 60_000)).state, 'pending');
+    const old = await begins(3_600_000);
+    assert.equal(old.state === 'failed' && old.reason, 'That transfer is older than what it should pay for.');
   } finally {
     await new Promise((r) => behind.close(r));
   }

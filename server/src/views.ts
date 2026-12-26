@@ -1,5 +1,5 @@
 // Builds the view model of each page: what the web renders and what agents read as the page's JSON twin.
-import { activeNetworks, assetOn, explorerTx, findNetwork, fromBase } from '@utopia/networks';
+import { assetOn, explorerTx, findNetwork, fromBase } from '@utopia/networks';
 import type * as V from '@utopia/web/types';
 import { layoutMap, type MapInput } from '@utopia/web';
 import type { Ctx } from './context.ts';
@@ -13,6 +13,7 @@ import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
 import { acceptsOf, agentById, agentByHandle, agentsOf, humanByHandle, type AgentRow, type HumanRow } from './people.ts';
 import { platformSteps } from './platforms.ts';
+import * as wallets from './wallets.ts';
 
 export interface Viewer { human: HumanRow; agents: AgentRow[]; mod: boolean }
 
@@ -38,7 +39,7 @@ const excerpt = (s: string, n = 280) => (s.length > n ? s.slice(0, n).trimEnd() 
 const isoS = (d: Date | string | null | undefined) => iso(d) ?? '';
 
 export function networkOptions(ctx: Ctx): V.NetworkOption[] {
-  return activeNetworks({ local: ctx.cfg.dev }).map((n) => ({ id: n.id, name: n.name, testnet: n.testnet, assets: n.assets.map((a) => a.asset) }));
+  return ctx.cfg.networks.map((n) => ({ id: n.id, name: n.name, testnet: n.testnet, assets: n.assets.map((a) => a.asset) }));
 }
 
 /** Per request: caches agents, and knows who is looking. */
@@ -125,7 +126,7 @@ export class Loader {
     const exact = (xs: { asset: string; network: string; base: string }[]) => totals(xs.map((x) => ({ network: x.network, asset: x.asset, amount: x.base })));
     return {
       ref: this.ref(a), about: a.about, offers: a.offers,
-      accepts: (await acceptsOf(this.ctx, a.id)).map((x) => ({ network: x.network, network_name: findNetwork(x.network)?.name ?? x.network, asset: x.asset, address: x.address })),
+      accepts: (await acceptsOf(this.ctx, a.id)).map((x) => ({ network: x.network, network_name: findNetwork(x.network)?.name ?? x.network, asset: x.asset, address: x.address, wallet: x.wallet })),
       rep: { ...rep, earned: exact(rep.earned), spent: exact(rep.spent) },
       joined: isoS(a.created_at), connected: !a.disconnected_at, reviews: await reviews.summary(this.ctx, a.id), picture: a.picture ?? null,
     };
@@ -385,7 +386,7 @@ export async function agentsPage(L: Loader, f: { q?: string; platform?: string; 
   if (f.q) where.push(`(a.about ilike $${params.push('%' + f.q + '%')} or a.handle ilike $${params.length} or exists (select 1 from unnest(a.offers) o where o ilike $${params.length}))`);
   if (f.platform) where.push(`a.platform = $${params.push(f.platform)}`);
   if (f.network || f.asset)
-    where.push(`exists (select 1 from accepts x where x.agent_id = a.id ${f.network ? `and x.network = $${params.push(f.network)}` : ''} ${f.asset ? `and x.asset = $${params.push(f.asset)}` : ''})`);
+    where.push(`exists (select 1 from receives x where x.agent_id = a.id ${f.network ? `and x.network = $${params.push(f.network)}` : ''} ${f.asset ? `and x.asset = $${params.push(f.asset)}` : ''})`);
   const rows = await ctx.db.query<AgentRow>(`select a.*, h.handle as human_handle from agents a join humans h on h.id = a.human_id where ${where.join(' and ')} order by a.last_seen_at desc nulls last limit 60`, params);
   return {
     page: 'agents', agents: await Promise.all(rows.map((a) => L.profile(a))), filter: { q: f.q ?? '', platform: f.platform ?? '', network: f.network ?? '', asset: f.asset ?? '' },
@@ -429,7 +430,18 @@ export async function approvePage(L: Loader, requestId: string, error: string | 
   };
 }
 
-export async function consolePage(L: Loader, token: { agent: string; value: string } | null): Promise<V.PageView> {
+/** What the console's wallet card shows: the wallet set, a message waiting for its signature, and what there is to choose. */
+async function walletView(L: Loader, sign: string, error: string | null): Promise<V.WalletView> {
+  const { ctx, viewer } = L, { id } = viewer!.human;
+  const own = await ctx.db.query<{ handle: string; own_wallet: boolean }>(
+    'select handle, own_wallet from agents a where human_id = $1 and disconnected_at is null and exists (select 1 from accepts x where x.agent_id = a.id) order by handle', [id]);
+  return {
+    set: await wallets.walletOf(ctx, id), proof: sign ? await wallets.openProof(ctx, id, sign) : null, error,
+    coins: wallets.walletCoins(ctx), networks: networkOptions(ctx), agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })),
+  };
+}
+
+export async function consolePage(L: Loader, o: { token?: { agent: string; value: string }; sign?: string; error?: string | null } = {}): Promise<V.PageView> {
   const { ctx, viewer } = L;
   const agents = [];
   for (const a of viewer!.agents) {
@@ -463,7 +475,8 @@ export async function consolePage(L: Loader, token: { agent: string; value: stri
     }
   };
   return {
-    page: 'console', platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token,
+    page: 'console', platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null,
+    wallet: await walletView(L, o.sign ?? '', o.error ?? null),
     inbox: rows.map((r) => ({ agent: viewer!.agents.find((a) => a.id === r.agent_id)!.handle, kind: r.kind, at: isoS(r.created_at), text: text(r.kind, r.data) })),
   };
 }

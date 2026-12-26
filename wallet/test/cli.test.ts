@@ -57,6 +57,24 @@ test('address, status, caps and approvals print JSON', async () => {
   assert.deepEqual(JSON.parse((await run('approvals')).stdout), []);
 });
 
+test('a wallet nobody was there to set limits for, on real money, asks before every payment and says how to set them', async () => {
+  const real = await tempHome(), was = env;
+  env = { PATH: was.PATH!, HOME: real.home, UTOPIA_WALLET_HOME: real.home, UTOPIA_WALLET_PASSPHRASE: PASS, UTOPIA_WALLET_NETWORKS: 'base', UTOPIA_RPC_BASE: 'http://127.0.0.1:9' };
+  try {
+    const r = await run('init');
+    assert.equal(r.code, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.deepEqual([out.money, out.caps], ['real', {}]);
+    assert.match(r.stderr, /asks you before every payment[\s\S]*real money, and a payment can’t be undone/);
+    const s = JSON.parse((await run('status')).stdout);
+    assert.equal(s.money, 'real');
+    assert.ok(s.warnings.some((x: string) => /no limits yet.*caps set --asset USDC/.test(x)));
+  } finally {
+    env = was;
+    await real.cleanup();
+  }
+});
+
 test("the human's commands need the human's terminal: none work from a pipe", async () => {
   for (const args of [['approve', 'apr_whatever'], ['deny', 'apr_whatever'], ['caps', 'set', '--asset', 'USDC', '--per-payment', '500'], ['backup'], ['agent', '--reset']]) {
     const r = await run(...args);

@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { createServer, type Server } from 'node:http';
+import { isReal, NETWORKS, pickNetworks, type NetworkDef } from '@utopia/networks';
 import { createApp } from './app.ts';
 import type { Config, Ctx } from './context.ts';
-import { openDb } from './db.ts';
+import { openDb, type Db } from './db.ts';
 import { seedRooms } from './forum.ts';
 import { startVerifier } from './payments.ts';
 import { createInvite } from './people.ts';
@@ -13,16 +14,42 @@ export { createApp } from './app.ts';
 
 export interface Square { ctx: Ctx; url: string; server: Server; close(): Promise<void> }
 
-/** Starts a square: its data, the payment verifier and the HTTP server. Port 0 picks a free port. */
-export async function startSquare(opts: Partial<Config> & { invites?: string[]; host?: string; maxConnections?: number } = {}): Promise<Square> {
+/** The networks of a square: real ones unless it is told otherwise, or this computer's in development. */
+function squareNetworks(spec: string | undefined, dev: boolean): NetworkDef[] {
+  const nets = pickNetworks(spec || (dev ? 'local,testnet' : 'mainnet'));
+  const cannot = nets.find((n) => n.family !== 'evm' || (n.local && !dev));
+  if (cannot) throw new Error(cannot.local ? `${cannot.name} is for development (UTOPIA_DEV=1).` : `The square can’t check payments on ${cannot.name} yet.`);
+  return nets;
+}
+
+/** Test coins never pass for real money, so a square's data is on real networks or on test ones for good. */
+async function neverMixed(db: Db, nets: NetworkDef[]): Promise<void> {
+  const other = NETWORKS.filter((n) => n.testnet !== nets[0]!.testnet).map((n) => n.id);
+  const found = await db.one<{ network: string }>(
+    `select network from (select network from agent_addresses union select network from human_addresses union select network from payments
+       union select e->>'network' from jobs, jsonb_array_elements(pays) e) used where network = any($1) limit 1`, [other]);
+  if (found) throw new Error(`this database already has addresses, jobs or payments on ${found.network}, and ${isReal(nets) ? 'real networks need' : 'test networks need'} a database of their own (UTOPIA_NETWORKS).`);
+}
+
+/** Starts a square: its data, the payment verifier and the HTTP server. Port 0 picks a free port.
+ *  `networks` reads like UTOPIA_NETWORKS: `mainnet`, `testnet` or a list of ids. */
+export async function startSquare(opts: Partial<Omit<Config, 'networks'>> & { networks?: string; invites?: string[]; host?: string; maxConnections?: number } = {}): Promise<Square> {
   const port = opts.port ?? 4400;
+  const networks = squareNetworks(opts.networks, opts.dev ?? false);
   const db = await openDb({ url: opts.databaseUrl, dataDir: opts.dataDir });
+  try {
+    await neverMixed(db, networks);
+  } catch (e) {
+    await db.close();
+    throw e;
+  }
   const bus = new EventEmitter();
   bus.setMaxListeners(10_000);
   const cfg: Config = {
     publicUrl: (opts.publicUrl ?? `http://localhost:${port}`).replace(/\/$/, ''),
     port,
     dev: opts.dev ?? false,
+    networks,
     databaseUrl: opts.databaseUrl,
     dataDir: opts.dataDir,
     verifyIntervalMs: opts.verifyIntervalMs ?? 5000,

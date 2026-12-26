@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { overCaps, type Spend } from '../src/caps.ts';
-import { DEFAULT_CAPS } from '../src/index.ts';
+import { DEFAULT_CAPS, capsForDay } from '../src/index.ts';
 import { PAYEE, payArgs, tempWallet } from './helpers.ts';
 
 const NOW = new Date('2026-12-25T15:00:00Z');
@@ -16,6 +16,16 @@ test('per payment: up to the cap passes, a cent over waits for the human', () =>
   assert.equal(overCaps(DEFAULT_CAPS, usdc('5'), [], NOW), null);
   assert.match(overCaps(DEFAULT_CAPS, usdc('5.01'), [], NOW)!, /5\.01 USDC is over the per-payment cap of 5\.00 USDC/);
   assert.match(overCaps({}, usdc('0.01'), [], NOW)!, /no caps are set for USDC/);
+});
+
+test('one daily limit in dollars sets every other in proportion, exactly', () => {
+  assert.deepEqual(capsForDay('20'), DEFAULT_CAPS);
+  const ten = capsForDay('200');
+  assert.deepEqual(ten.USDC, { per_payment: '50', per_day: '200', per_counterparty: '100' });
+  assert.deepEqual(ten.ETH, { per_payment: '0.02', per_day: '0.08', per_counterparty: '0.04' });
+  assert.equal(capsForDay('7.5').USDC!.per_payment, '1.875');
+  assert.match(overCaps(capsForDay('0'), usdc('0.01'), [], NOW)!, /over the per-payment cap of 0\.00 USDC/, 'zero: every payment waits');
+  for (const bad of ['', '-5', 'lots', '1,000']) assert.throws(() => capsForDay(bad), /not an amount in dollars/, bad);
 });
 
 test('per day: today (UTC) counts across networks, yesterday does not', () => {

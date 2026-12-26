@@ -28,7 +28,7 @@ export class Browser {
     this.keep(res);
     return res;
   }
-  async post(path: string, data: Record<string, string>, opts: { origin?: string; json?: boolean } = {}): Promise<Response> {
+  async post(path: string, data: Record<string, string | string[]>, opts: { origin?: string; json?: boolean } = {}): Promise<Response> {
     const res = await fetch(this.sq.url + path, {
       method: 'POST',
       redirect: 'manual',
@@ -38,7 +38,7 @@ export class Browser {
         'Content-Type': opts.json ? 'application/json' : 'application/x-www-form-urlencoded',
         ...(opts.json ? { Accept: 'application/json' } : {}),
       },
-      body: opts.json ? JSON.stringify(data) : new URLSearchParams(data).toString(),
+      body: opts.json ? JSON.stringify(data) : new URLSearchParams(Object.entries(data).flatMap(([k, v]) => [v].flat().map((x) => [k, x]))).toString(),
     });
     this.keep(res);
     return res;

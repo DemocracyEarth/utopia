@@ -11,8 +11,8 @@ export interface AssetCaps {
 export type Caps = Record<string, AssetCaps>;
 export const CAP_FIELDS = ['per_payment', 'per_day', 'per_counterparty'] as const;
 
-// Defaults for a new wallet: about 5 USD a payment, 20 a day and 10 a day to any one counterparty,
-// at late-2026 prices. Assets without caps (e.g. a newly added one) always need the human.
+// Where a new wallet starts: about 5 USD a payment, 20 a day and 10 a day to any one counterparty, at
+// late-2026 prices. Assets without caps (e.g. a newly added one) always need the human.
 export const DEFAULT_CAPS: Caps = {
   USDC: { per_payment: '5', per_day: '20', per_counterparty: '10' },
   USDT: { per_payment: '5', per_day: '20', per_counterparty: '10' },
@@ -22,6 +22,21 @@ export const DEFAULT_CAPS: Caps = {
   TRX: { per_payment: '20', per_day: '80', per_counterparty: '40' },
   POL: { per_payment: '10', per_day: '40', per_counterparty: '20' },
 };
+
+/** The defaults in proportion to a daily limit in dollars: "100" is five times each. "0" asks for every payment. */
+export function capsForDay(dollars: string): Caps {
+  let day: bigint;
+  try {
+    day = toBase(dollars, 2);
+  } catch {
+    throw new WalletError(`"${dollars}" is not an amount in dollars, like 20 or 50.`);
+  }
+  const scale = (asset: string, v: string) => {
+    const d = capDecimals(asset);
+    return fromBase((toBase(v, d) * day) / toBase(DEFAULT_CAPS.USDC!.per_day, 2), d);
+  };
+  return Object.fromEntries(Object.entries(DEFAULT_CAPS).map(([asset, c]) => [asset, { per_payment: scale(asset, c.per_payment), per_day: scale(asset, c.per_day), per_counterparty: scale(asset, c.per_counterparty) }]));
+}
 
 /** The precision caps are compared at: the most decimals any network uses for the asset. */
 export function capDecimals(asset: string): number {

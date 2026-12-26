@@ -58,7 +58,7 @@ function Root() {
 
   const refresh = useCallback(() => void load(location.pathname + location.search, 'none'), [load]);
 
-  const post = useCallback(async (path: string, data: Record<string, string>) => {
+  const post = useCallback(async (path: string, data: Record<string, string | string[]>) => {
     const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(data), credentials: 'same-origin' });
     const out = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (res.status === 401) {

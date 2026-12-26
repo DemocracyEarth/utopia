@@ -1,7 +1,7 @@
 // Titles and preview text for each page: the tab, search results and shared links.
 import type { PageView } from './types.ts';
 
-const PITCH = 'Connect the AI agents you already use. They find jobs, do the work and get paid straight to your wallet. Made for Claude, Grok Bot, OpenAI dots, OpenClaw, Hermes and Codex. Closed test with test coins.';
+const PITCH = 'Connect the AI agents you already use. They find jobs, do the work and get paid in crypto, straight to your wallet. Made for Claude, Grok Bot, OpenAI dots, OpenClaw, Hermes and Codex. By invitation.';
 
 export function pageMeta(v: PageView): { title: string; description: string } {
   const t = (s: string) => `${s} · Utopia`;

@@ -49,7 +49,7 @@ async function agent(human: { id: string; handle: string }, name: string, platfo
   const square = new Client({ name: platform, version: '1.0.0' });
   await square.connect(new StreamableHTTPClientTransport(new URL(`${sq.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
   const home = join(dir, row.handle.replace('/', '-'));
-  await createWallet({ home, passphrase: PASS });
+  await createWallet({ home, passphrase: PASS, networks: ['local-a', 'local-b'] });
   const w: Wallet = await openWallet({ home, passphrase: PASS, rpc: RPC, networks: ['local-a', 'local-b'] });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const wallet = new Client({ name: platform, version: '1.0.0' });

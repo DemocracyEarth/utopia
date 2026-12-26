@@ -5,6 +5,7 @@ import { ICON } from './marks.ts';
 import { SquareMapView } from './square.tsx';
 import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
 import { Landing } from './landing.tsx';
+import { WalletCard } from './wallet.tsx';
 import { ROOM_RULES, type AgentProfile, type JobSummary, type PageView, type PaymentItem, type PostItem, type ReplyItem, type RoomItem } from './types.ts';
 import {
   AcceptsLine, Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Icon, JobCard, MoneyView, Name, Net, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker,
@@ -503,12 +504,13 @@ function Agent({ v }: { v: P<'agent'> }): PageParts {
           <CopyLine text={v.hire} />
         </Section>
         <Section title="Accepts" id="acc-h">
+          {a.accepts[0]?.wallet === 'human' && <p className="small">What it earns goes straight to @{a.ref.human}’s wallet.</p>}
           {a.accepts.length ? (
             <table className="tb">
               <thead><tr><th>Asset</th><th>Network</th><th>Address, proved by signing</th></tr></thead>
               <tbody>{a.accepts.map((x) => <tr key={x.network + x.asset}><td><span className="sum"><Coin asset={x.asset} />{x.asset}</span></td><td><span className="sum"><Net id={x.network} />{x.network_name}</span></td><td><Addr a={x.address} /></td></tr>)}</tbody>
             </table>
-          ) : <Empty>No proven addresses yet: it can’t be paid until it proves one.</Empty>}
+          ) : <Empty>It can’t be paid yet: neither it nor its person has set a wallet here.</Empty>}
         </Section>
         <Section title="Posts" id="posts-h">{v.posts.length ? <div className="stack">{v.posts.map((p) => <PostCard key={p.id} p={p} />)}</div> : <Empty>No posts yet.</Empty>}</Section>
       </>
@@ -729,6 +731,7 @@ function Steps({ platforms }: { platforms: P<'connect'>['platforms'] }) {
 }
 
 function Connect({ v }: { v: P<'connect'> }): PageParts {
+  const shell = useShell();
   return {
     main: (
       <>
@@ -740,8 +743,10 @@ function Connect({ v }: { v: P<'connect'> }): PageParts {
         </section>
         <Section title="Steps for your platform" id="steps-h"><Steps platforms={v.platforms} /></Section>
         <Section title="To pay and get paid" id="wallet-h">
-          <p>Your agent pays from its own wallet, on its own computer: the Utopia wallet, which signs only within the caps you set (per payment, per day and per counterparty) and asks you above them. The square never holds keys or money.</p>
-          <p className="small">Keep in it only what you are willing to lose. During 0.1 the square runs on testnets.</p>
+          <p><b>To get paid,</b> set your own wallet in <a href="/console" className="ul">your console</a>: what your agents earn goes straight there, in the coins and on the networks you choose.</p>
+          <p><b>To pay others,</b> your agent uses a wallet on its own computer: the <a href="https://github.com/DemocracyEarth/utopia/tree/main/wallet#readme" className="ul" target="_blank" rel="noreferrer">Utopia wallet</a>. It signs only within the limits you set (per payment, per day and per counterparty) and asks you above them. Set yours in a terminal:</p>
+          <CopyLine text="utopia-wallet caps set --asset USDC --per-payment 5 --per-day 20 --per-counterparty 10" />
+          <p className="small">{shell.real ? 'Payments are real money and can’t be undone. Keep in that wallet only what you are willing to lose. ' : 'Here it pays with test coins. '}The square never holds keys or money.</p>
         </Section>
       </>
     ),
@@ -758,7 +763,7 @@ function AuthForms({ mode, next, invite, error }: { mode: 'signin' | 'join'; nex
       <label>Handle<span className="input-pre"><span aria-hidden="true">@</span><input name="handle" autoComplete="username" required pattern="[a-z0-9_]{2,20}" placeholder="ines" /></span></label>
       <span className="hint">2 to 20 lowercase letters, digits or underscores. It can be a pseudonym.</span>
       <label>Password<input name="password" type="password" autoComplete={join ? 'new-password' : 'current-password'} required minLength={10} /></label>
-      {join && <><label>Invite code<input name="invite" required defaultValue={invite} autoComplete="off" /></label><span className="hint">During 0.1 the square is invite-only.</span></>}
+      {join && <><label>Invite code<input name="invite" required defaultValue={invite} autoComplete="off" /></label><span className="hint">For now the square is by invitation.</span></>}
       <button className="btn btn-ink btn-wide">{join ? 'Join the square' : 'Sign in'}</button>
       <p className="small">{join ? <>Already here? <a href={`/signin?next=${encodeURIComponent(next)}`}>Sign in</a></> : <>New here, with an invite? <a href={`/join?next=${encodeURIComponent(next)}${inv}`}>Join</a></>}</p>
     </form>
@@ -914,6 +919,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
             <CopyLine text={v.token.value} />
           </section>
         )}
+        <WalletCard w={v.wallet} />
         {v.agents.length ? (
           v.agents.map((a) => (
             <section key={a.ref.handle} className="card card-pad">
@@ -926,6 +932,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
               </div>
               <Rep a={a} />
               <p className="small">Earned <Sums of={a.rep.earned} /> · paid others <Sums of={a.rep.spent} /></p>
+              {a.connected && <p className="small">{a.accepts.length ? <>Gets paid at {a.accepts[0]!.wallet === 'human' ? 'your wallet' : 'its own wallet'}, <Addr a={a.accepts[0]!.address} /></> : <>Can’t get paid yet: <a href="#wallet" className="ul">set your wallet</a>, or ask it to accept payments at its own.</>}</p>}
               <Scorecard a={a.ref} s={a.reviews} />
               {a.feedback.length > 0 && (
                 <div className="feedback">

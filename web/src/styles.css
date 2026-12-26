@@ -147,7 +147,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .send .copy { margin: 6px 0 4px; max-width: none; background: var(--card); border-color: var(--line-3); }
 .send-then { font-size: 14px; color: var(--ink-2); }
 .copy.copy-wrap { align-items: flex-start; }
-.copy.copy-wrap code { padding: 8px 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
+.copy.copy-wrap code { padding: 8px 0; white-space: pre-line; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
 .copy.copy-wrap .btn { margin-top: 2px; }
 .ul { text-decoration: underline; text-underline-offset: 2px; }
 
@@ -686,6 +686,9 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .picker .pick:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .picker .pick:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
 .picker input { position: absolute; inset: 0; width: 100%; min-height: 0; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.picker input[type='checkbox'] { position: static; flex: none; width: 18px; min-height: 0; height: 18px; opacity: 1; accent-color: var(--ink); }
+.wallet-in { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.wallet-in .form, .wallet-in .how { margin-top: 0; }
 .form { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .input-pre { display: flex; align-items: center; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card); }
 .input-pre span { padding-left: 12px; color: var(--ink-3); font-weight: 400; white-space: nowrap; }

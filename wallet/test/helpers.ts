@@ -24,7 +24,7 @@ export async function tempHome(): Promise<TempHome> {
 /** A new wallet in a temp home, opened. close() disposes it and deletes the home. */
 export async function tempWallet(opts: Omit<OpenOptions, 'home' | 'passphrase'> & { mnemonic?: string } = {}): Promise<{ w: Wallet; home: string; mnemonic: string; close(): Promise<void> }> {
   const t = await tempHome();
-  const { mnemonic } = await createWallet({ home: t.home, passphrase: PASS, mnemonic: opts.mnemonic, now: opts.now });
+  const { mnemonic } = await createWallet({ home: t.home, passphrase: PASS, mnemonic: opts.mnemonic, networks: opts.networks ?? ['local-a'], now: opts.now });
   const w = await openWallet({ networks: ['local-a'], rpc: DEAD_RPC, ...opts, home: t.home, passphrase: PASS });
   return {
     w,

@@ -4,7 +4,7 @@
 import WDK, { type IWalletAccount } from '@tetherto/wdk';
 import { validateBitcoinAddress, validateLightningInvoice, validateSolanaAddress, validateSparkAddress, validateTronAddress } from '@tetherto/wdk-utils';
 import { decode as decodeInvoice } from '@tetherto/wdk-utils/bolt11';
-import type { AssetDef, NetworkDef } from '@utopia/networks';
+import { toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
 import { FetchRequest, JsonRpcProvider, Network } from 'ethers';
 import { getAddress, isAddress } from 'viem';
 import { WalletError } from './files.ts';
@@ -31,12 +31,14 @@ export interface Chain {
   key(address: string): string; // for comparing addresses
   checkAmount?(to: string, amount: bigint): string | null; // a reason to refuse, e.g. an invoice for another amount
   balance(asset: AssetDef): Promise<bigint>;
-  fee(asset: AssetDef, to: string, amount: bigint): Promise<bigint>; // estimate, in the fee asset's base units
+  fee(asset: AssetDef, to: string, amount: bigint): Promise<bigint>; // the most it can cost, in the fee asset's base units
+  readonly maxFee?: bigint; // no payment costs more than this in fees
   sign(message: string): Promise<string>;
   send(asset: AssetDef, to: string, amount: bigint): Promise<Broadcast>;
 }
 
-// Guards against a broken fee estimate draining the fee balance (base units of each fee asset).
+// Guards against a broken fee estimate, or a very busy network, draining the fee balance (base units of each
+// fee asset). A network's own maxFee, in the registry, goes first.
 const MAX_FEE = { evm: 5n * 10n ** 16n, solana: 10_000_000n, tron: 100_000_000n } as const;
 const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
@@ -93,16 +95,19 @@ export class Chains {
       case 'evm': {
         // WDK takes ready-made ethers providers. These turn off ethers' 250 ms request cache, so a payment
         // right after another checks fresh balances and fees (WDK already reads the nonce uncached), and
-        // give up on a request after 30 s instead of ethers' 5 minutes.
-        const network = Network.from(net.chainId!);
+        // give up on a request after 30 s instead of ethers' 5 minutes. The network is a plain one: ethers' own
+        // Polygon asks a price from another company's server before each payment.
+        const network = new Network(net.id, net.chainId!);
+        const maxFee = net.maxFee ? toBase(net.maxFee, net.assets.find((a) => a.asset === net.feeAsset)!.decimals) : MAX_FEE.evm;
         const request = (u: string) => Object.assign(new FetchRequest(u), { timeout: 30_000 });
         const ps = urls.map((u) => new JsonRpcProvider(request(u), network, { staticNetwork: true, cacheTimeout: -1 }));
         this.providers.push(...ps);
         const acct = this.account(net, () => import('@tetherto/wdk-wallet-evm'), {
-          provider: ps.length > 1 ? ps : ps[0], chainId: net.chainId, transferMaxFee: MAX_FEE.evm, transactionMaxFee: MAX_FEE.evm,
+          provider: ps.length > 1 ? ps : ps[0], chainId: net.chainId, transferMaxFee: maxFee, transactionMaxFee: maxFee,
         });
         return generic(net, acct, needRpc, {
           scheme: 'eip191',
+          maxFee,
           parse: (to) => (isAddress(to) ? getAddress(to) : null),
           key: (a) => a.toLowerCase(),
           wait: { interval: net.local ? 100 : 2_000, timeout: 60_000 },
@@ -115,6 +120,7 @@ export class Chains {
         });
         return generic(net, acct, needRpc, {
           scheme: 'ed25519',
+          maxFee: MAX_FEE.solana,
           parse: (to) => (validateSolanaAddress(to).success ? to : null),
           key: (a) => a,
           wait: { interval: 1_000, timeout: 60_000 },
@@ -126,6 +132,7 @@ export class Chains {
         });
         return generic(net, acct, needRpc, {
           scheme: 'tip191',
+          maxFee: MAX_FEE.tron,
           parse: (to) => (validateTronAddress(to).success ? to : null),
           key: (a) => a,
           wait: { interval: 3_000, timeout: 60_000 },
@@ -147,6 +154,7 @@ export class Chains {
 
 interface GenericOpts {
   scheme: string;
+  maxFee: bigint;
   parse: (to: string) => string | null;
   key: (a: string) => string;
   wait: { interval: number; timeout: number };
@@ -157,6 +165,7 @@ function generic(net: NetworkDef, acct: () => Promise<Account>, needRpc: <T>(f: 
   return {
     net,
     scheme: o.scheme,
+    maxFee: o.maxFee,
     parse: o.parse,
     key: o.key,
     address: async () => (await acct()).getAddress(),

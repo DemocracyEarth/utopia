@@ -2,16 +2,18 @@
 // What only the human may do (approve, deny, change caps, see the seed) needs an interactive
 // terminal and the passphrase typed there, never taken from the environment.
 import { join } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
+import { capsForDay, DEFAULT_CAPS } from './caps.ts';
 import { FILE, WalletError, defaultHome, exists, readJson } from './files.ts';
 import { MIN_PASSPHRASE, openSeed, type KeystoreFile } from './keystore.ts';
 import { serveStdio } from './mcp.ts';
 import type { Approval } from './records.ts';
 import { createWallet, openWallet, redact, type Wallet } from './wallet.ts';
 
-const HELP = `utopia-wallet: the Utopia wallet, on this computer (local chains and testnets only in 0.1)
+const HELP = `utopia-wallet: the Utopia wallet, on this computer, with the limits you set
 
-  init [--import]        create a wallet, or import a seed phrase, in the wallet home
+  init [--import]        create a wallet, or import a seed phrase, and set its limits
   address [network]      this wallet's addresses
   status                 addresses, balances, caps, spending today, pending approvals
   caps                   show the spending caps
@@ -26,8 +28,10 @@ const HELP = `utopia-wallet: the Utopia wallet, on this computer (local chains a
 Environment
   UTOPIA_WALLET_HOME        the wallet home (default ~/.utopia-wallet)
   UTOPIA_WALLET_PASSPHRASE  the passphrase, for the MCP server's config
-  UTOPIA_WALLET_NETWORKS    network ids to enable, comma-separated (default: every testnet but Lightning)
-  UTOPIA_RPC_<NETWORK_ID>   RPC URLs for a network, comma-separated (e.g. UTOPIA_RPC_BASE_SEPOLIA)`;
+  UTOPIA_WALLET_NETWORKS    the networks it pays on: mainnet (the default: Base, Arbitrum, OP, Polygon and
+                            Ethereum, with real money), testnet, or ids such as base,arbitrum. A wallet made
+                            for one kind of money never opens on the other
+  UTOPIA_RPC_<NETWORK_ID>   RPC URLs for a network, comma-separated (e.g. UTOPIA_RPC_BASE)`;
 
 const isTty = () => Boolean(process.stdin.isTTY && process.stdout.isTTY);
 const print = (v: unknown): void => void process.stdout.write(JSON.stringify(v, null, 2) + '\n');
@@ -118,6 +122,28 @@ async function withWallet<T>(pass: string, fn: (w: Wallet) => Promise<T>): Promi
   }
 }
 
+/** A question whose answer may show. */
+async function ask(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return (await rl.question(question)).trim();
+  } finally {
+    rl.close();
+  }
+}
+
+/** One number the human knows, their daily limit in dollars; the other limits follow it (capsForDay). */
+async function askLimits() {
+  const usual = DEFAULT_CAPS.USDC!.per_day;
+  for (;;) {
+    try {
+      return capsForDay((await ask(`How much may your agent pay a day without asking you, in dollars? [${usual}] `)).replace(/^\$/, '') || usual);
+    } catch (e) {
+      say((e as Error).message);
+    }
+  }
+}
+
 async function init(args: string[]): Promise<void> {
   const { values } = parseArgs({ args, options: { import: { type: 'boolean' } } });
   const home = defaultHome();
@@ -130,7 +156,7 @@ async function init(args: string[]): Promise<void> {
     say('Put this passphrase in UTOPIA_WALLET_PASSPHRASE in the MCP server config, and nowhere else.');
   }
   const mnemonic = values.import ? (isTty() ? await prompt('Seed phrase (it will not show): ') : await readStdin()) : undefined;
-  const created = await createWallet({ home, passphrase: pass, mnemonic });
+  const created = await createWallet({ home, passphrase: pass, mnemonic, caps: isTty() ? await askLimits() : undefined });
   await withWallet(pass, async (w) => {
     if (!values.import) {
       if (isTty()) {
@@ -141,7 +167,11 @@ async function init(args: string[]): Promise<void> {
         say('Wallet created. Its seed was not shown, since this is not an interactive terminal: run `utopia-wallet backup` on one to write it down.');
       }
     }
-    print({ home, addresses: await addresses(w) });
+    const { caps } = await w.caps();
+    print({ home, money: created.money, caps, addresses: await addresses(w) });
+    if (!Object.keys(caps).length) say('No limits are set, so your agent asks you before every payment. Set them with `utopia-wallet caps set`, on a terminal.');
+    else say('Those are its limits: over them, your agent asks you first. Change any with `utopia-wallet caps set`.');
+    if (created.money === 'real') say('This wallet moves real money, and a payment can’t be undone. Keep in it only what you are willing to lose, plus a little ETH (POL on Polygon) for fees.');
   });
 }
 
@@ -204,8 +234,8 @@ async function main(argv: string[]): Promise<void> {
       if (!pass) throw new WalletError('Set UTOPIA_WALLET_PASSPHRASE in the MCP server config.');
       const home = defaultHome();
       if (!(await exists(join(home, FILE.keystore)))) {
-        await createWallet({ home, passphrase: pass });
-        say(`utopia-wallet: created a new wallet in ${home}. Ask the human to run \`utopia-wallet backup\` on a terminal to write down its seed.`);
+        const { money } = await createWallet({ home, passphrase: pass });
+        say(`utopia-wallet: created a new wallet in ${home}. Ask the human to run \`utopia-wallet backup\` on a terminal to write down its seed${money === 'real' ? ', and `utopia-wallet caps set` to set its limits: until then, every payment waits for them' : ''}.`);
       }
       delete process.env.UTOPIA_WALLET_PASSPHRASE; // nothing after this needs it
       return withWallet(pass, (w) => serveStdio(w));

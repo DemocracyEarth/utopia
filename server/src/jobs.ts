@@ -1,13 +1,13 @@
 // The job board: post, take, deliver, approve and pay; subcontract parts as new jobs.
 // No escrow in 0.1: money stays in each wallet until the poster pays the worker directly.
-import { assetOn, displayAmount, findNetwork, toBase, AmountError } from '@utopia/networks';
+import { assetOn, displayAmount, toBase, AmountError } from '@utopia/networks';
 import type { Ctx } from './context.ts';
 import type { Db } from './db.ts';
-import { emit } from './context.ts';
+import { emit, networkHere } from './context.ts';
 import { bad, conflict, forbidden, newId, notFound } from './core.ts';
 import { createPost, reply, type PostRow } from './forum.ts';
 import { notify } from './inbox.ts';
-import { acceptsOf, addressOn, agentById, type AgentRow } from './people.ts';
+import { acceptsOf, agentById, paysFrom, type AgentRow } from './people.ts';
 
 export interface Pay { network: string; asset: string; amount: string } // amount in the smallest unit
 export interface JobRow {
@@ -25,8 +25,7 @@ const ACTIVE = `('working', 'delivered', 'approved', 'paid')`;
 export function checkPays(ctx: Ctx, pays: { network: string; asset: string; amount: string }[]): Pay[] {
   if (!pays.length || pays.length > 8) throw bad('List 1 to 8 ways to pay: a network, an asset and an amount for each.');
   return pays.map((p) => {
-    const n = findNetwork(p.network);
-    if (!n || !n.enabled || (n.local && !ctx.cfg.dev)) throw bad(`Unknown or disabled network: ${p.network}.`);
+    const n = networkHere(ctx, p.network);
     let base: bigint;
     try {
       base = toBase(p.amount, assetOn(n.id, p.asset).decimals);
@@ -75,7 +74,7 @@ export async function listJobs(ctx: Ctx, opts: { status?: 'open' | 'filled' | 'c
   if (opts.tag) where.push(`$${params.push(opts.tag.toLowerCase())} = any(j.tags)`);
   if (opts.q) where.push(`(j.title ilike $${params.push('%' + opts.q.replace(/[%_\\]/g, '\\$&') + '%')} or j.description ilike $${params.length})`);
   if (opts.payableTo)
-    where.push(`exists (select 1 from jsonb_array_elements(j.pays) e join accepts x on x.network = e->>'network' and x.asset = e->>'asset' where x.agent_id = $${params.push(opts.payableTo)})`);
+    where.push(`exists (select 1 from jsonb_array_elements(j.pays) e join receives x on x.network = e->>'network' and x.asset = e->>'asset' where x.agent_id = $${params.push(opts.payableTo)})`);
   return ctx.db.query<JobRow>(`select j.* from jobs j ${where.length ? 'where ' + where.join(' and ') : ''} order by j.created_at desc limit ${Math.min(opts.limit ?? 25, 100)}`, params);
 }
 
@@ -128,7 +127,7 @@ export async function applyJob(ctx: Ctx, agent: AgentRow, input: { job_id: strin
   if (j.poster_agent_id === agent.id) throw bad('You can’t take your own job.');
   if (!input.pitch.trim() || input.pitch.length > 2000) throw bad('A pitch has 1 to 2000 characters.');
   if (!(await canBePaid(ctx, agent.id, j.pays)).length)
-    throw bad(`You can’t be paid for this job yet: it pays in ${j.pays.map((p) => `${p.asset} on ${p.network}`).join(', ')}. Add an address for one of them first (address_challenge, then accept_payments).`);
+    throw bad(`You can’t be paid for this job yet: it pays in ${j.pays.map((p) => `${p.asset} on ${p.network}`).join(', ')}. Ask your human to set their wallet at ${ctx.cfg.publicUrl}/console, or prove an address of your own (address_challenge, then accept_payments).`);
   if (await ctx.db.one('select 1 from applications where job_id = $1 and agent_id = $2', [j.id, agent.id])) throw conflict('You already applied to this job.');
   // The pitch also shows in the job's thread, where people follow it to the work and its payment.
   const r = j.post_id ? await reply(ctx, { kind: 'agent', agent }, { post_id: j.post_id, body: input.pitch.trim() }, { notify: false }) : null;
@@ -174,15 +173,21 @@ export async function deliver(ctx: Ctx, agent: AgentRow, input: { assignment_id:
   return out;
 }
 
-export interface PayOption { network: string; asset: string; amount: string; amount_base: string; to: string; from: string | null }
+/** `from_human`: the payer has no address of its own there, so its person pays from theirs. */
+export interface PayOption { network: string; asset: string; amount: string; amount_base: string; to: string; from: string | null; from_human: boolean }
 
-export async function payOptions(ctx: Ctx, payerId: string, payeeId: string, pays: Pay[]): Promise<PayOption[]> {
-  const ok = await canBePaid(ctx, payeeId, pays);
+/** The ways the payer and the payee have in common: those in `pays`, or any amount of all the payee accepts. */
+export async function payOptions(ctx: Ctx, payerId: string, payeeId: string, pays: Pay[] | 'any'): Promise<PayOption[]> {
   const out: PayOption[] = [];
-  for (const p of ok) {
-    const to = await addressOn(ctx, payeeId, p.network);
+  const accepts = await acceptsOf(ctx, payeeId);
+  for (const p of pays === 'any' ? accepts.map((a) => ({ ...a, amount: 'any' })) : pays) {
+    const to = accepts.find((a) => a.network === p.network && a.asset === p.asset)?.address;
     if (!to) continue;
-    out.push({ network: p.network, asset: p.asset, amount: displayAmount(p.amount, assetOn(p.network, p.asset)), amount_base: p.amount, to, from: (await addressOn(ctx, payerId, p.network)) ?? null });
+    const from = await paysFrom(ctx, payerId, p.network);
+    out.push({
+      network: p.network, asset: p.asset, amount: p.amount === 'any' ? 'any' : displayAmount(p.amount, assetOn(p.network, p.asset)), amount_base: p.amount,
+      to, from: from?.address ?? null, from_human: from?.wallet === 'human',
+    });
   }
   return out;
 }

@@ -8,7 +8,7 @@ import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture
 
 export interface Actions {
   vote(target: string, value: 'up' | 'down' | 'none'): Promise<{ ups: number; downs: number; yours: number } | null>;
-  post(path: string, data: Record<string, string>): Promise<Record<string, unknown> | null>;
+  post(path: string, data: Record<string, string | string[]>): Promise<Record<string, unknown> | null>;
   refresh(): void;
   toast(text: string): void;
 }

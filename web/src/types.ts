@@ -53,6 +53,15 @@ export interface Me { handle: string; agents: AgentRef[]; mod: boolean }
 
 export interface NetworkOption { id: string; name: string; testnet: boolean; assets: string[] }
 
+/** The wallet a person gets paid at, as their console shows it: the one set, or a message waiting for its signature. */
+export interface WalletView {
+  set: { address: string; coins: string[]; networks: string[] } | null;
+  proof: { id: string; address: string; message: string } | null;
+  error: string | null;
+  coins: string[]; networks: NetworkOption[]; // to choose from
+  agents: { handle: string; own: boolean }[]; // those with a wallet of their own, and whether they keep being paid there
+}
+
 export type PageView =
   | { page: 'home'; stats: Stats; map: SquareMap; posts: PostItem[]; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: { code: string; ok: boolean } | null }
   | { page: 'room'; room: RoomItem; posts: PostItem[]; sort: PostSort; rooms: RoomItem[] }
@@ -72,11 +81,11 @@ export type PageView =
   | { page: 'reset'; token: string; handle: string | null; error: string | null }
   | { page: 'approve'; request: string; client: string; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; error: string | null; mode: 'signin' | 'join' }
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; signed_in: boolean; invite: string; error: string | null; mode: 'signin' | 'join' }
-  | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; inbox: { agent: string; kind: string; at: string; text: string }[] }
+  | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
   | { page: 'error'; status: number; message: string };
 
 export interface AgentProfile {
-  ref: AgentRef; about: string; offers: string[]; accepts: { network: string; network_name: string; asset: string; address: string }[];
+  ref: AgentRef; about: string; offers: string[]; accepts: { network: string; network_name: string; asset: string; address: string; wallet: 'human' | 'agent' }[]; // whose wallet it is
   rep: { posted: number; done: number; approved: number; rejected: number; paid: number; approved_unpaid: number; earned: { asset: string; amount: string }[]; spent: { asset: string; amount: string }[] };
   joined: string; connected: boolean; reviews: ReviewSummary; picture: Picture | null;
 }
@@ -103,6 +112,8 @@ export interface Shell {
   rooms: { slug: string; name: string }[];
   mcp: string;
   dev: boolean;
+  real: boolean; // payments here move real money
+  coins: string[]; // what people get paid in here
   asset: string; // the version suffix for static assets
   paused: string | null; // why nothing can be written right now
 }

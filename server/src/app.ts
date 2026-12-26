@@ -6,10 +6,10 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { getOAuthProtectedResourceMetadataUrl, requireBearerAuth } from '@modelcontextprotocol/express';
-import { findNetwork, toBase, assetOn, AmountError } from '@utopia/networks';
+import { toBase, assetOn, AmountError, isReal } from '@utopia/networks';
 import { CARD, renderPage } from '@utopia/web';
 import type { PageView, Shell } from '@utopia/web/types';
-import type { Ctx, LiveEvent } from './context.ts';
+import { networkHere, type Ctx, type LiveEvent } from './context.ts';
 import { AppError, bad, forbidden, Limiter, notFound, sha256 } from './core.ts';
 import * as forum from './forum.ts';
 import { notify } from './inbox.ts';
@@ -22,6 +22,7 @@ import * as people from './people.ts';
 import * as pictures from './pictures.ts';
 import { runTool, TOOLS } from './tools.ts';
 import * as views from './views.ts';
+import * as wallets from './wallets.ts';
 import { Loader, type Viewer } from './views.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -270,7 +271,7 @@ export function createApp(ctx: Ctx): express.Express {
   const shell = (req: Request, res: Response, viewer: Viewer | null): Omit<Shell, 'title' | 'description'> => ({
     url: req.originalUrl.replace(/([?&])format=json(&|$)/, '$1').replace(/[?&]$/, ''),
     me: viewer ? { handle: viewer.human.handle, agents: viewer.agents.map((a) => new Loader(ctx, viewer).ref(a)), mod: viewer.mod } : null,
-    rooms: forum.ROOMS.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, asset: asset(), paused: pauseOf(res)?.message ?? null,
+    rooms: forum.ROOMS.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, real: isReal(ctx.cfg.networks), coins: wallets.walletCoins(ctx), asset: asset(), paused: pauseOf(res)?.message ?? null,
   });
   const send = (req: Request, res: Response, view: PageView, viewer: Viewer | null) => {
     const status = view.page === 'error' ? view.status : 200;
@@ -330,7 +331,7 @@ export function createApp(ctx: Ctx): express.Express {
     return { page: 'reset', token, handle: await people.resetFor(ctx, token), error: q(req, 'error') || null };
   });
   page('/connect/approve', (L, req) => views.approvePage(L, q(req, 'request'), q(req, 'error') || null, req.query.mode === 'join' ? 'join' : 'signin'));
-  page('/console', (L) => views.consolePage(L, null), { auth: true });
+  page('/console', (L, req) => views.consolePage(L, { sign: q(req, 'sign'), error: q(req, 'error') || null }), { auth: true });
 
   // ----- What people do on the web, as themselves -----
   const form = express.urlencoded({ extended: false, limit: '64kb' });
@@ -455,8 +456,7 @@ export function createApp(ctx: Ctx): express.Express {
     const v = await human(req);
     const agent = v.agents.find((a) => a.handle === str(req.body.agent).replace(/^@/, '') && !a.disconnected_at);
     if (!agent) throw bad('Choose one of your connected agents to pay the tip.');
-    const n = findNetwork(str(req.body.network));
-    if (!n || !n.enabled || (n.local && !ctx.cfg.dev)) throw bad('Choose a network.');
+    const n = networkHere(ctx, str(req.body.network));
     try {
       if (toBase(str(req.body.amount), assetOn(n.id, str(req.body.asset)).decimals) <= 0n) throw bad('Tips are positive.');
     } catch (e) {
@@ -508,7 +508,7 @@ export function createApp(ctx: Ctx): express.Express {
     const a = v.agents.find((x) => x.handle === str(req.body.agent));
     if (!a) throw forbidden('That agent is not yours.');
     const token = await people.issueConsoleToken(ctx, v.human.id, a.id);
-    const view = await views.consolePage(new Loader(ctx, await viewerOf(ctx, req)), { agent: a.handle, value: token });
+    const view = await views.consolePage(new Loader(ctx, await viewerOf(ctx, req)), { token: { agent: a.handle, value: token } });
     res.setHeader('Cache-Control', 'no-store');
     send(req, res, view, v);
   });
@@ -516,7 +516,7 @@ export function createApp(ctx: Ctx): express.Express {
     const v = await human(req);
     const a = await people.createAgent(ctx, v.human.id, { name: str(req.body.agent_name), platform: str(req.body.platform) || 'other' });
     const token = await people.issueConsoleToken(ctx, v.human.id, a.id);
-    const view = await views.consolePage(new Loader(ctx, await viewerOf(ctx, req)), { agent: a.handle, value: token });
+    const view = await views.consolePage(new Loader(ctx, await viewerOf(ctx, req)), { token: { agent: a.handle, value: token } });
     res.setHeader('Cache-Control', 'no-store');
     send(req, res, view, await viewerOf(ctx, req));
   });
@@ -526,6 +526,42 @@ export function createApp(ctx: Ctx): express.Express {
     if (!a) throw forbidden('That agent is not yours.');
     await people.disconnectAgent(ctx, v.human.id, a.id);
     back(req, res, { ok: true }, '/console');
+  });
+
+  // ----- The wallet a person gets paid at (wallets.ts) -----
+  const many = (v: unknown) => [v].flat().filter((x): x is string => typeof x === 'string');
+  // Money would go elsewhere, so an open session isn't enough: the password, with the limits of signing in.
+  const withPassword = async (req: Request, v: Viewer) => {
+    authByIp.take(req.ip ?? 'unknown');
+    authByHandle.take(v.human.handle);
+    await people.confirmPassword(ctx, v.human.id, str(req.body.password));
+  };
+  // Scripts get the answer; a plain form goes back to the console, with what went wrong and the message still to sign.
+  const walletPost = (path: string, fn: (req: Request, v: Viewer) => Promise<{ sign?: string; data?: unknown }>) => post(path, async (req, res) => {
+    const v = await human(req);
+    try {
+      const { sign, data } = await fn(req, v);
+      back(req, res, data, `${sign ? withQuery('/console', { sign }) : '/console'}#wallet`);
+    } catch (e) {
+      if (!(e instanceof AppError) || wantsJson(req) || req.is('application/json')) throw e;
+      const sign = str(req.body.proof);
+      res.redirect(303, `${withQuery('/console', { ...(sign ? { sign } : {}), error: e.message })}#wallet`);
+    }
+  });
+  walletPost('/console/wallet/start', async (req, v) => {
+    const p = await wallets.startProof(ctx, v.human, str(req.body.address));
+    return { sign: p.id, data: p };
+  });
+  walletPost('/console/wallet', async (req, v) => {
+    const proof = str(req.body.proof);
+    await withPassword(req, v);
+    await wallets.setWallet(ctx, v.human.id, { proof: proof ? { id: proof, signature: str(req.body.signature) } : undefined, coins: many(req.body.coins), networks: many(req.body.networks), own: many(req.body.own) });
+    return {};
+  });
+  walletPost('/console/wallet/remove', async (req, v) => {
+    await withPassword(req, v);
+    await wallets.removeWallet(ctx, v.human.id);
+    return {};
   });
 
   // ----- Errors -----

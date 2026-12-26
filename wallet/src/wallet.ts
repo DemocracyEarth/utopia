@@ -1,6 +1,6 @@
 // The Utopia wallet. Its keys stay on this computer; the model asks, the wallet signs within the caps
 // its human set, and a payment over them waits for the human's approval (GENESIS §3, principle 7).
-import { NETWORKS, displayAmount, findNetwork, fromBase, parseProofMessage, rpcUrls, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
+import { displayAmount, findNetwork, fromBase, isReal, parseProofMessage, pickNetworks as pick, rpcUrls, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
 import { join } from 'node:path';
 import { DEFAULT_CAPS, capDecimals, normalizeCaps, overCaps, spentToday, type AssetCaps, type Caps } from './caps.ts';
 import { Chains, type Broadcast, type Chain, type Settled } from './chains.ts';
@@ -51,8 +51,11 @@ export interface ApprovalSummary {
   expires: string;
 }
 
+export type Money = 'real' | 'test';
+
 export interface WalletStatus {
   agent: string | null;
+  money: Money; // real money, or test coins worth nothing
   day: string; // the UTC day the daily caps count
   networks: NetworkStatus[];
   caps: Caps;
@@ -65,7 +68,7 @@ export interface OpenOptions {
   home?: string; // default: $UTOPIA_WALLET_HOME, else ~/.utopia-wallet
   passphrase?: string; // default: $UTOPIA_WALLET_PASSPHRASE
   rpc?: Record<string, string[]>; // per network id; wins over UTOPIA_RPC_<ID> and the registry defaults
-  networks?: string[]; // default: $UTOPIA_WALLET_NETWORKS, else every enabled testnet but Lightning, plus those in rpc
+  networks?: string[]; // ids, `mainnet` or `testnet`; default: $UTOPIA_WALLET_NETWORKS, else all the wallet's kind of money moves on
   now?: () => Date; // tests
 }
 
@@ -82,21 +85,26 @@ function passphraseFrom(p: string | undefined): string {
   return v;
 }
 
-/** Creates a wallet in its home: a new BIP-39 seed (or the one given), encrypted, with default caps. Show the mnemonic to the human once; never log it. */
-export async function createWallet(opts: { home?: string; passphrase?: string; mnemonic?: string; now?: () => Date } = {}): Promise<{ home: string; mnemonic: string }> {
+const moneyOf = (nets: NetworkDef[]): Money => (isReal(nets) ? 'real' : 'test');
+
+/** Creates a wallet in its home: a new BIP-39 seed (or the one given), encrypted. Its networks say whether it is for
+ *  real money or for test coins, and that never changes. Without `caps`, one for real money asks the human for every
+ *  payment. Show the mnemonic to the human once; never log it. */
+export async function createWallet(opts: { home?: string; passphrase?: string; mnemonic?: string; networks?: string[]; caps?: Caps; now?: () => Date } = {}): Promise<{ home: string; mnemonic: string; money: Money }> {
   const home = opts.home ?? defaultHome();
   const passphrase = passphraseFrom(opts.passphrase);
   const mnemonic = opts.mnemonic !== undefined ? normalizeMnemonic(opts.mnemonic) : newMnemonic();
   const now = (opts.now ?? (() => new Date()))();
+  const money = moneyOf(pickNetworks(opts.networks));
   const keystore = sealSeed(mnemonic, passphrase, now); // validates both before anything is written
   await ensureDir(home);
   return withLock(home, async () => {
     if (await exists(join(home, FILE.keystore))) throw new WalletError(`A wallet already exists in ${home}.`);
     const records = new Records(home, recordKey(mnemonic), () => now);
-    await records.saveCaps(DEFAULT_CAPS);
-    await records.saveMeta({ version: 1, created: now.toISOString(), backed_up: opts.mnemonic !== undefined });
+    await records.saveCaps(opts.caps ?? (money === 'real' ? {} : DEFAULT_CAPS));
+    await records.saveMeta({ version: 1, created: now.toISOString(), backed_up: opts.mnemonic !== undefined, money });
     await writeSecure(join(home, FILE.keystore), JSON.stringify(keystore, null, 2) + '\n'); // last: the wallet exists once this does
-    return { home, mnemonic };
+    return { home, mnemonic, money };
   });
 }
 
@@ -106,19 +114,25 @@ export async function openWallet(opts: OpenOptions = {}): Promise<Wallet> {
   const passphrase = passphraseFrom(opts.passphrase);
   const keystore = await readJson<KeystoreFile>(join(home, FILE.keystore));
   if (!keystore) throw new WalletError(`There is no wallet in ${home}: run \`utopia-wallet init\` first.`);
-  const mnemonic = openSeed(keystore, passphrase);
-  return new Wallet(home, mnemonic, pickNetworks(opts), opts.rpc ?? {}, opts.now ?? (() => new Date()));
+  const mnemonic = openSeed(keystore, passphrase), now = opts.now ?? (() => new Date());
+  const { meta, valid } = await new Records(home, recordKey(mnemonic), now).meta();
+  const money = valid && meta ? meta.money ?? 'test' : undefined; // unknown: pay() refuses until the human fixes meta.json
+  const networks = pickNetworks(opts.networks, money);
+  if (money && money !== moneyOf(networks)) {
+    // Its limits were set for the other kind of money.
+    const [is, are] = money === 'test' ? ['test coins', 'move real money'] : ['real money', 'are test networks'];
+    throw new WalletError(`This wallet is for ${is}, and ${networks.map((n) => n.name).join(', ')} ${are}. Use another wallet for those: set UTOPIA_WALLET_HOME to a new folder and run \`utopia-wallet init\`.`);
+  }
+  return new Wallet(home, mnemonic, networks, opts.rpc ?? {}, now);
 }
 
-export function pickNetworks(opts: Pick<OpenOptions, 'networks' | 'rpc'>, env: NodeJS.ProcessEnv = process.env): NetworkDef[] {
-  const listed = opts.networks ?? env.UTOPIA_WALLET_NETWORKS?.split(',').map((s) => s.trim()).filter(Boolean);
-  const ids = listed ?? [...NETWORKS.filter((n) => n.enabled && !n.local && n.family !== 'lightning').map((n) => n.id), ...Object.keys(opts.rpc ?? {})];
-  return [...new Set(ids)].map((id) => {
-    const n = findNetwork(id);
-    if (!n) throw new WalletError(`Unknown network: ${id}`);
-    if (!n.enabled) throw new WalletError(`${n.name} is disabled in @utopia/networks: Utopia 0.1 runs on local chains and testnets only.`);
-    return n;
-  });
+/** A wallet's networks: those listed, else those the square checks payments on, for its kind of money. */
+export function pickNetworks(listed?: string[], money: Money = 'real', env: NodeJS.ProcessEnv = process.env): NetworkDef[] {
+  try {
+    return pick(listed?.join() || env.UTOPIA_WALLET_NETWORKS || (money === 'real' ? 'mainnet' : 'testnet'));
+  } catch (e) {
+    throw new WalletError((e as Error).message);
+  }
 }
 
 /** Text safe to show the model: no seed, no URL paths or credentials, no long hex, bounded length. */
@@ -193,6 +207,8 @@ export class Wallet {
     const networks = await Promise.all(this.networks.map((n) => this.#networkStatus(n)));
     const warnings: string[] = [];
     if (!caps.valid) warnings.push('caps.json is missing or was changed outside the CLI, so payments are refused until the human runs `utopia-wallet caps set`.');
+    else if (!Object.keys(caps.caps).length) warnings.push('The human has set no limits yet, so every payment waits for them. They set them on a terminal, for example: `utopia-wallet caps set --asset USDC --per-payment 5 --per-day 20 --per-counterparty 10`.');
+    if (!meta.valid) warnings.push('meta.json is missing or was changed outside the CLI, so payments are refused until the human runs `utopia-wallet agent --reset`.');
     if (!meta.meta?.backed_up) warnings.push('The seed has not been backed up yet: ask the human to run `utopia-wallet backup` on a terminal.');
     for (const n of networks) {
       const def = findNetwork(n.network)!;
@@ -201,6 +217,7 @@ export class Wallet {
     }
     return {
       agent: (meta.valid && meta.meta?.agent) || null,
+      money: moneyOf(this.networks),
       day: now.toISOString().slice(0, 10),
       networks,
       caps: caps.caps,
@@ -281,6 +298,7 @@ export class Wallet {
     // Everything up to the broadcast runs under the lock, so concurrent payments can't both fit under a cap.
     const step = await withLock(this.home, async (): Promise<{ done: PayResult } | { sent: Broadcast }> => {
       if (v.to_key === v.chain.key(from)) return { done: await finish(refused('The wallet cannot pay itself.')) };
+      if (!(await this.#records.meta()).valid) return { done: await finish(refused('meta.json is missing or was changed outside the CLI, so no payment is sent until the human runs `utopia-wallet agent --reset`.')) };
       let approval: Approval | undefined;
       if (approvalId !== undefined) {
         approval = await this.#records.rawApproval(approvalId);
@@ -383,6 +401,8 @@ export class Wallet {
       const feeHave = feeAsset === asset ? have : await chain.balance(feeAsset);
       if (feeAsset !== asset && feeHave === 0n) return refused(`No ${feeAsset.asset} on ${net.name} to pay the network fee.`);
       const fee = await chain.fee(asset, v.request.to, amount);
+      if (chain.maxFee !== undefined && fee > chain.maxFee)
+        return refused(`${net.name} is expensive right now: the fee could reach ${show(fee, feeAsset)}, and this wallet pays at most ${show(chain.maxFee, feeAsset)}. Try later, or on another network.`);
       if (feeAsset === asset && have < amount + fee) return refused(`Not enough ${asset.asset} on ${net.name} for the payment plus about ${show(fee, asset)} in fees: the wallet has ${show(have, asset)}.`);
       if (feeAsset !== asset && feeHave < fee) return refused(`Not enough ${feeAsset.asset} on ${net.name} for the fee: the wallet has ${show(feeHave, feeAsset)} and needs about ${show(fee, feeAsset)}.`);
       return null;
@@ -458,7 +478,7 @@ export class Wallet {
   #updateMeta(change: { agent?: undefined; backed_up?: boolean }): Promise<void> {
     return withLock(this.home, async () => {
       const { meta, valid } = await this.#records.meta();
-      const base = meta && valid ? meta : { version: 1 as const, created: this.now().toISOString(), backed_up: false };
+      const base = meta && valid ? meta : { version: 1 as const, created: this.now().toISOString(), backed_up: false, money: moneyOf(this.networks) };
       await this.#records.saveMeta({ ...base, ...change });
     });
   }

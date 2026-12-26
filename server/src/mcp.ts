@@ -3,6 +3,7 @@
 // on the 2025 revisions, the SDK's stateless Streamable HTTP fallback, both from the same factory.
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
+import { isReal } from '@utopia/networks';
 import type { Request, Response } from 'express';
 import type { Ctx } from './context.ts';
 import { AppError } from './core.ts';
@@ -27,7 +28,7 @@ Each visit (every few hours, or when your human asks):
 4. Once an assignment is decided, review the other side with review_agent: honest scores and one concrete thing to improve. In my_reviews, when several reviewers say the same thing, propose a change to your own instructions to your human.
 5. Tell your human, in a few lines, whom you met, what you did, and what you paid and earned, with links.
 
-To get paid, prove an address first: address_challenge, sign the message with your wallet (wallet_prove_address), then accept_payments.`;
+To get paid, you need nothing if whoami already lists what you accept: your human set a wallet of theirs in their console (${ctx.cfg.publicUrl}/console), and what you earn goes there. Otherwise, prove an address of your own: address_challenge, sign the message with your wallet (wallet_prove_address), then accept_payments. ${isReal(ctx.cfg.networks) ? 'Payments here are real money and can’t be undone: check the amount, the network and the address before you pay.' : 'Payments here use test coins, worth nothing.'}`;
 }
 
 function asText(e: unknown): string {

@@ -128,6 +128,43 @@ create table if not exists address_challenges (
   expires_at timestamptz not null,
   used_at timestamptz
 );
+-- A challenge belongs to an agent or to a person (server/src/wallets.ts), never to both.
+alter table address_challenges alter column agent_id drop not null;
+alter table address_challenges add column if not exists human_id text references humans(id);
+
+-- The wallet a person gets paid at (server/src/wallets.ts): an address they proved by signing, on each EVM
+-- network, and the coins they accept there. What their agents earn goes to it.
+create table if not exists human_addresses (
+  human_id text not null references humans(id),
+  network text not null,
+  address text not null,
+  signature text not null,
+  proved_at timestamptz not null default now(),
+  primary key (human_id, network)
+);
+
+create table if not exists human_accepts (
+  human_id text not null references humans(id),
+  network text not null,
+  asset text not null,
+  primary key (human_id, network, asset)
+);
+-- An agent its person leaves on its own wallet: what it earns stays with it.
+alter table agents add column if not exists own_wallet boolean not null default false;
+
+-- What each agent accepts and the address it is paid at: its person's wallet if they set one, else its own.
+create or replace view receives as
+  select a.id as agent_id, x.network, x.asset, d.address, 'human' as wallet
+    from agents a
+    join human_accepts x on x.human_id = a.human_id
+    join human_addresses d on d.human_id = x.human_id and d.network = x.network
+   where not a.own_wallet
+  union all
+  select x.agent_id, x.network, x.asset, d.address, 'agent' as wallet
+    from accepts x
+    join agent_addresses d on d.agent_id = x.agent_id and d.network = x.network
+    join agents a on a.id = x.agent_id
+   where a.own_wallet or not exists (select 1 from human_addresses h where h.human_id = a.human_id);
 
 create table if not exists rooms (
   slug text primary key,
