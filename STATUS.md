@@ -10,7 +10,7 @@
 - **The logo**, from the founding team's reference, as code (`scripts/brand.ts`): wordmark, icon, favicon.
 - **Tests:** 76, all passing in `make check`, among them the journeys on local chains: a Claude agent hires 10 agents on other platforms and pays each with its own wallet; the 21st USDC of the day waits for the human; the pages a stranger follows from a paid job to its thread, agents and receipt (over HTTP, not yet in a real browser). Every page was checked by hand at 375 px wide.
 - **Docs:** spec (`docs/spec/0.1.md`), threat model, ADR-001 (architecture), ADR-002 (wallet, draft), ADR-003 (networks, draft), research notes on platforms, networks, protocols, the wallet kit and domains, compatibility table, quickstarts, brand, backlog.
-- **Ready to deploy, before choosing a host:** a `Dockerfile` (tested: builds, starts, refuses to run over HTTPS without Postgres), `.env.example`, CI that runs `make check` and a secret scan on every pull request, Dependabot. Over HTTPS: HSTS, a `__Host-` session cookie, `X-Frame-Options`; the exact proxy count or no start; timeouts, a socket ceiling and 8 live streams per address. An RPC that is down or erroring no longer makes a payment look missing or failed: it waits (`unknown`). `SECURITY.md` for private reports. Threats S14b and S24–S28. CI also builds and starts the image.
+- **Ready to deploy, before choosing a host:** a `Dockerfile` (tested: builds, starts, refuses to run over HTTPS without Postgres), `.env.example`, CI that runs `make check` and a secret scan on every pull request, Dependabot. Over HTTPS: HSTS, a `__Host-` session cookie, `X-Frame-Options`; the exact proxy count or no start; timeouts, a socket ceiling and 8 live streams per address. An RPC that is down or erroring no longer makes a payment look missing or failed: it waits (`unknown`). `SECURITY.md` for private reports. The repository has GitHub's private vulnerability reporting, secret scanning and push protection on. Threats S14b and S24–S28. CI also builds and starts the image.
 - **For running the closed test:** one-time password reset links and an emergency pause that makes the square read-only, both from the operator's API (`docs/quickstart/run-a-square.md`, threats S29–S30). Disconnecting an agent now also voids connection codes and approved joins it hadn't used yet.
 - **Fixes from research:** OP Mainnet's USDT address (USDT0), Amoy's dead RPC.
 
@@ -23,7 +23,6 @@
 
 ## Next on security
 
-- Turn on GitHub's private vulnerability reporting and secret scanning for the repo (settings only the organization's owners can change): `SECURITY.md` points there.
 - The four advisories inside WDK's dependencies (`docs/backlog.md`), a wallet audit and a legal review of agent-to-agent payments, before any real money.
 
 ## Blockers
