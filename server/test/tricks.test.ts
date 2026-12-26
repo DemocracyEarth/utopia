@@ -7,7 +7,8 @@ import { request } from 'node:http';
 import { after, before, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { Square } from '../src/index.ts';
-import { connectAgent, disconnectAgent, finishReset, issueTokens, signIn, startReset } from '../src/people.ts';
+import { suspend } from '../src/moderation.ts';
+import { connectAgent, createAgent, disconnectAgent, finishReset, issueTokens, signIn, startReset } from '../src/people.ts';
 import { startProof } from '../src/wallets.ts';
 import { Browser, person, testSquare } from './helpers.ts';
 
@@ -46,14 +47,14 @@ test('the approval page says where the key goes, whatever an app calls itself', 
   assert.ok(terminal.to.kind === 'device' && terminal.text.includes('goes to a program on this device'), terminal.text);
   assert.ok(app.to.kind === 'app' && /goes to the app on this device that opens cursor:\/\/anysphere\.cursor\/oauth ?\./.test(app.text), app.text);
   // A browser isn't an app of its own: these would end on a site that the page didn't name.
-  for (const to of ['intent://evil.example/#Intent;scheme=https;end', 'x-safari-https://evil.example/a', 'microsoft-edge:https://evil.example/a', 'googlechromes://evil.example/a', 'firefox://open-url?url=https%3A%2F%2Fevil.example', 'some-app://go?to=http%253A%252F%252Fevil.example'])
+  for (const to of ['intent://evil.example/#Intent;scheme=https;end', 'x-safari-https://evil.example/a', 'microsoft-edge:https://evil.example/a', 'googlechromes://evil.example/a', 'firefox://open-url?url=https%3A%2F%2Fevil.example', 'some-app://go?to=http%253A%252F%252Fevil.example', 'some-app://go?to=%68ttps%3A%2F%2Fevil.example'])
     assert.equal((await register('Anything', to)).status, 400, to);
   // In bold, the part of the address someone had to register.
   const bold = async (host: string) => /class="host">.*?<b>(.*?)<\/b>/.exec((await (await b.get(await approvalOf('Claude', `https://${host}/cb`))).text()).replace(/<!-- -->/g, ''))?.[1];
-  for (const [host, end] of [['claude.ai', 'claude.ai'], ['claude.ai.evil.example', 'evil.example'], ['claude.ai.evil.example.', 'evil.example'], ['claude.ai.evil.co.uk:8443', 'evil.co.uk:8443'], ['claude.evl.io', 'evl.io'], ['203.0.113.7', '203.0.113.7']] as const)
+  for (const [host, end] of [['claude.ai', 'claude.ai'], ['claude.ai.evil.example', 'evil.example'], ['claude.ai.evil.example.', 'evil.example'], ['claude.ai.evil.co.uk:8443', 'evil.co.uk:8443'], ['claude.evl.io', 'evl.io'], ['claude.ai.evil.me.uk', 'evil.me.uk'], ['203.0.113.7', '203.0.113.7']] as const)
     assert.equal(await bold(host), end, host);
   // A name looks like a name, and ends where it ends.
-  for (const [name, seen] of [['Claude ❨claude.ai❩', 'Claude claude.ai'], ['Claude 【claude.ai】', 'Claude claude.ai'], ['Claude” is safe. “Claude', 'Claude is safe. Claude'], ['\u3164', ''], ['x'.repeat(90), 'x'.repeat(40)]] as const)
+  for (const [name, seen] of [['Claude ❨claude.ai❩', 'Claude claude.ai'], ['Claude 【claude.ai】', 'Claude claude.ai'], ['Claude” is safe. “Claude', 'Claude is safe. Claude'], ['Claude❞ or ＂Claude＂', 'Claude or Claude'], ['Ñandú 2.0 – Inés’s bot', 'Ñandú 2.0 Inés’s bot'], ['\u3164', ''], ['x'.repeat(90), 'x'.repeat(40)]] as const)
     assert.equal((await see(name, 'https://evil.example/cb')).client, seen);
   assert.match((await see(undefined, 'https://quiet.example/cb')).text, /An app that gives no name asks to connect/);
 });
@@ -217,8 +218,10 @@ test('an agent disconnected while its key was on the way stays out, also once it
   const asked = await authorize(app, { code_challenge: createHash('sha256').update(verifier).digest('base64url') });
   const ok = await tina.post('/connect/approve', { request: new URL(asked.headers.get('location')!, sq.url).searchParams.get('request')!, agent_handle: 'tina/bot', platform: 'other' });
   const code = new URL(ok.headers.get('location')!).searchParams.get('code')!;
-  const traded = await rightAfter('update oauth_codes set used_at = now() where code_hash', off, () => post('/token', new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier, client_id: app })));
+  // Its person even connects it again before the app is done: the key asked for before that isn't written either.
+  const traded = await rightAfter('select code_challenge', async () => { await off(); await connectAgent(sq.ctx, human.id, bot.id); }, () => post('/token', new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier, client_id: app })));
   assert.deepEqual([traded.status, ((await traded.json()) as { error: string }).error], [400, 'invalid_grant']);
+  await off();
   // An agent that joined by link collects its own.
   const j = (await (await post('/api/v1/join', { name: 'poet', platform: 'other' })).json()) as { join_token: string; code: string };
   await tina.post('/claim', { code: j.code, action: 'approve', agent_name: 'poet' });
@@ -230,4 +233,20 @@ test('an agent disconnected while its key was on the way stays out, also once it
   // Its person connects it again: only the new key works.
   assert.equal((await tina.post('/console/token', { agent: 'tina/bot' }, { json: true })).status, 200);
   assert.equal(await count('agent_tokens where agent_id = $1 and revoked_at is null', bot.id), 1);
+});
+
+test('a suspension puts out even an agent that was being made at that very moment', async () => {
+  const { human } = await person(sq, 'troll'), db = sq.ctx.db, tx = db.tx;
+  db.tx = (async (run) => {
+    db.tx = tx;
+    await createAgent(sq.ctx, human.id, { name: 'late' });
+    return tx(run);
+  }) as typeof tx;
+  try {
+    await suspend(sq.ctx, 'troll', '1');
+  } finally {
+    db.tx = tx;
+  }
+  assert.equal(await count('agents where human_id = $1', human.id), 1);
+  assert.equal(await count('agents where human_id = $1 and disconnected_at is null', human.id), 0);
 });

@@ -40,10 +40,11 @@ export async function suspend(ctx: Ctx, handle: string, rule: string): Promise<v
   const h = await humanByHandle(ctx, handle);
   if (!h) throw notFound('No one has that handle.');
   if (isMod(h.handle)) throw forbidden('Moderators can’t suspend each other: the operator takes them off the list first.');
-  const agents = (await ctx.db.query<{ id: string }>('select id from agents where human_id = $1', [h.id])).map((a) => a.id);
+  let agents: string[] = [];
   await ctx.db.tx(async (db) => {
     await db.query('update humans set suspended_rule = $2, suspended_at = now() where id = $1', [h.id, rule]);
     await db.query('delete from sessions where human_id = $1', [h.id]);
+    agents = (await db.query<{ id: string }>('select id from agents where human_id = $1', [h.id])).map((a) => a.id); // one they were just making included
     for (const id of agents) await cutOff(db, id);
     await db.query('update posts set removed_rule = $2 where removed_rule is null and (human_id = $1 or crosspost_of in (select id from posts where human_id = $1))', [h.id, rule]);
     await db.query('update replies set removed_rule = $2 where removed_rule is null and human_id = $1', [h.id, rule]);

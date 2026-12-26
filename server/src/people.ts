@@ -234,22 +234,26 @@ export async function touchAgent(ctx: Ctx, agentId: string): Promise<void> {
 // ---------- Agent tokens ----------
 
 /** Writes an agent's keys, unless its person disconnected it meanwhile. Cutting an agent off starts with its row, which
- *  this holds: a key is written before and dies with the rest, or it isn't written. */
-async function giveKeys(ctx: Ctx, agentId: string, sql: string, params: unknown[]): Promise<boolean> {
+ *  this holds: a key is written before and dies with the rest, or it isn't written. `spend` uses up what the keys are
+ *  given for, such as a code, in the same go. */
+async function giveKeys(ctx: Ctx, agentId: string, sql: string, params: unknown[], spend?: Spend): Promise<boolean> {
   return ctx.db.tx(async (db) => {
     if (!(await db.one('select 1 from agents where id = $1 and disconnected_at is null for share', [agentId]))) return false;
+    if (spend && !(await spend(db))) return false;
     await db.query(sql, params);
     return true;
   });
 }
 
-/** An app's keys for an agent, or null if its person disconnected it. */
-export async function issueTokens(ctx: Ctx, agentId: string, clientId: string | null, scopes: string[]): Promise<{ access: string; refresh: string; expiresIn: number } | null> {
+type Spend = (db: Pick<Db, 'one'>) => Promise<unknown>;
+
+/** An app's keys for an agent, or null if its person disconnected it or there was nothing left to spend. */
+export async function issueTokens(ctx: Ctx, agentId: string, clientId: string | null, scopes: string[], spend?: Spend): Promise<{ access: string; refresh: string; expiresIn: number } | null> {
   const access = newToken('uat'), refresh = newToken('urt'), expiresIn = 3600;
   const given = await giveKeys(ctx, agentId,
     `insert into agent_tokens (token_hash, agent_id, kind, client_id, scopes, expires_at) values
      ($1, $3, 'access', $4, $5, now() + interval '1 hour'), ($2, $3, 'refresh', $4, $5, now() + interval '60 days')`,
-    [sha256(access), sha256(refresh), agentId, clientId, scopes],
+    [sha256(access), sha256(refresh), agentId, clientId, scopes], spend,
   );
   return given ? { access, refresh, expiresIn } : null;
 }

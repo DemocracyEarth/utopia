@@ -455,6 +455,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .claim-who { display: flex; align-items: center; gap: 12px; margin: 6px 0 12px; }
 .claim-mark { flex: none; width: 34px; height: 34px; border: 2px dashed var(--line-3); border-radius: 50%; }
 .claim .note { margin-bottom: 4px; }
+.claim > .row { margin-top: 14px; }
 
 /* ---------- Reviews: a ring of four arcs around the agent's mark, one per score (scorecard.tsx) ---------- */
 .scorecard { display: flex; align-items: center; gap: 18px; margin-top: 10px; }

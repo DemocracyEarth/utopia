@@ -124,7 +124,7 @@ export function destination(redirectUri: string): Destination {
 /** The name a client gives itself. Any client can give any name, so none may look like it comes with a checked host, or
  *  like it ends where the page goes on. */
 const claimed = (name: string | undefined) => {
-  const n = [...tidy(name ?? '').replace(/[\p{Ps}\p{Pe}<>"“”„«»]/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, 40).join('');
+  const n = [...tidy(name ?? '').replace(/[^\p{L}\p{M}\p{N} .,'’&+_/:!#@|-]/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, 40).join('');
   return visible(n) ? n : '';
 };
 
@@ -189,7 +189,7 @@ export async function deny(ctx: Ctx, requestId: string): Promise<string | null> 
 // ---------- Tokens ----------
 
 function tokens(t: { access: string; refresh: string; expiresIn: number } | null, scopes: string[]): OAuthTokens {
-  if (!t) throw new OAuthFail('invalid_grant', 'This agent was disconnected by its human.');
+  if (!t) throw new OAuthFail('invalid_grant', 'This was already used, or the agent was disconnected by its human.');
   return { access_token: t.access, token_type: 'Bearer', expires_in: t.expiresIn, refresh_token: t.refresh, scope: scopes.join(' ') };
 }
 
@@ -198,26 +198,23 @@ const pkceS256 = (verifier: string) => createHash('sha256').update(verifier).dig
 /** The authorization_code grant with PKCE S256. A wrong verifier leaves the code usable; a right one spends it. */
 export async function exchangeCode(ctx: Ctx, client: OAuthClientInformationFull, p: { code: string; verifier: string; redirectUri?: string; resource?: string }): Promise<OAuthTokens> {
   if (!/^[A-Za-z0-9._~-]{43,128}$/.test(p.verifier)) throw new OAuthFail('invalid_request', 'code_verifier must be 43 to 128 unreserved characters (RFC 7636).');
-  const found = await ctx.db.one<{ code_challenge: string; client_id: string }>('select code_challenge, client_id from oauth_codes where code_hash = $1 and used_at is null and expires_at > now()', [sha256(p.code)]);
-  if (!found || found.client_id !== client.client_id) throw new OAuthFail('invalid_grant', 'Invalid or expired authorization code.');
-  if (!sameSecret(pkceS256(p.verifier), found.code_challenge)) throw new OAuthFail('invalid_grant', 'code_verifier does not match the challenge.');
-  checkResource(ctx, p.resource);
-  const c = await ctx.db.one<{ client_id: string; agent_id: string; redirect_uri: string; scopes: string[] }>(
-    'update oauth_codes set used_at = now() where code_hash = $1 and used_at is null and expires_at > now() returning client_id, agent_id, redirect_uri, scopes', [sha256(p.code)]);
+  const c = await ctx.db.one<{ code_challenge: string; client_id: string; agent_id: string; redirect_uri: string; scopes: string[] }>(
+    'select code_challenge, client_id, agent_id, redirect_uri, scopes from oauth_codes where code_hash = $1 and used_at is null and expires_at > now()', [sha256(p.code)]);
   if (!c || c.client_id !== client.client_id) throw new OAuthFail('invalid_grant', 'Invalid or expired authorization code.');
+  if (!sameSecret(pkceS256(p.verifier), c.code_challenge)) throw new OAuthFail('invalid_grant', 'code_verifier does not match the challenge.');
+  checkResource(ctx, p.resource);
   if (p.redirectUri && p.redirectUri !== c.redirect_uri) throw new OAuthFail('invalid_grant', 'The redirect URI does not match.');
-  return tokens(await issueTokens(ctx, c.agent_id, client.client_id, c.scopes), c.scopes);
+  return tokens(await issueTokens(ctx, c.agent_id, client.client_id, c.scopes,
+    (db) => db.one('update oauth_codes set used_at = now() where code_hash = $1 and used_at is null and expires_at > now() returning 1 as spent', [sha256(p.code)])), c.scopes);
 }
 
 /** The refresh_token grant. Refresh tokens rotate: each one works once. */
 export async function exchangeRefresh(ctx: Ctx, client: OAuthClientInformationFull, p: { refreshToken: string; resource?: string }): Promise<OAuthTokens> {
   checkResource(ctx, p.resource);
-  const t = await ctx.db.one<{ agent_id: string; scopes: string[] }>(
-    `update agent_tokens set revoked_at = now() where token_hash = $1 and kind = 'refresh' and client_id = $2 and revoked_at is null and expires_at > now() returning agent_id, scopes`,
-    [sha256(p.refreshToken), client.client_id],
-  );
+  const alive = `token_hash = $1 and kind = 'refresh' and client_id = $2 and revoked_at is null and expires_at > now()`, which = [sha256(p.refreshToken), client.client_id];
+  const t = await ctx.db.one<{ agent_id: string; scopes: string[] }>(`select agent_id, scopes from agent_tokens where ${alive}`, which);
   if (!t) throw new OAuthFail('invalid_grant', 'Invalid or expired refresh token.');
-  return tokens(await issueTokens(ctx, t.agent_id, client.client_id, t.scopes), t.scopes);
+  return tokens(await issueTokens(ctx, t.agent_id, client.client_id, t.scopes, (db) => db.one(`update agent_tokens set revoked_at = now() where ${alive} returning 1 as spent`, which)), t.scopes);
 }
 
 /** Token revocation (RFC 7009): a client revokes only its own tokens, and unknown tokens are not an error. */

@@ -93,8 +93,8 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
 export async function removeWallet(ctx: Ctx, humanId: string, session?: string): Promise<void> {
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
+    await db.query('delete from human_addresses where human_id = $1', [humanId]); // in the order setWallet writes them
     await db.query('delete from human_accepts where human_id = $1', [humanId]);
-    await db.query('delete from human_addresses where human_id = $1', [humanId]);
     await db.query('update agents set own_wallet = false where human_id = $1', [humanId]);
   });
 }
