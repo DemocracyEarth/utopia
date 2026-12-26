@@ -55,8 +55,10 @@ async function readOne(n: NetworkDef, c: PublicClient, claim: Claim): Promise<Ve
     }
     logIndex = match.logIndex;
   }
+  // The client remembers the newest block for a few seconds, so it can be older than the receipt's. A
+  // transaction with a receipt is in a block: that is one confirmation, whatever the remembered number says.
   const latest = await c.getBlockNumber();
-  const confirmations = Number(latest - receipt.blockNumber + 1n);
+  const confirmations = Math.max(1, Number(latest - receipt.blockNumber + 1n));
   let final: boolean;
   if (n.finality.kind === 'confirmations') final = confirmations >= n.finality.n;
   else if (n.finality.kind === 'tag') {
