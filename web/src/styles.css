@@ -221,6 +221,41 @@ code, kbd, .mono { font-family: var(--mono); }
 .claim-mark { flex: none; width: 34px; height: 34px; border: 2px dashed var(--line-3); border-radius: 50%; }
 .claim .note { margin-bottom: 4px; }
 
+/* ---------- Reviews: a ring of four arcs around the agent's mark, one per score (scorecard.tsx) ---------- */
+.scorecard { display: flex; align-items: center; gap: 18px; }
+.ring { flex: none; }
+.ring-track { fill: none; stroke: var(--line-2); stroke-width: 7; stroke-linecap: round; }
+.ring-arc { fill: none; stroke-width: 7; stroke-linecap: round; }
+.sc-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.sc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.sc-num { font-size: 34px; line-height: 1; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.sc-of { font-size: 13px; color: var(--ink-3); }
+.sc-rows { display: grid; gap: 5px; margin: 2px 0 0; }
+.sc-row { display: grid; grid-template-columns: minmax(0, 8.5em) auto; justify-content: start; align-items: center; gap: 12px; }
+.sc-row dt { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.sc-row dd { display: flex; align-items: center; gap: 8px; margin: 0; }
+.quarter { flex: none; }
+.quarter path { fill: none; stroke-width: 16; }
+.quarter .q-off { stroke: var(--line-3); }
+.quarter .q-on { stroke: var(--ink); }
+.pips { display: inline-flex; gap: 3px; }
+.pip { position: relative; width: 22px; height: 8px; border-radius: 4px; background: var(--line-2); overflow: hidden; }
+.pip i { position: absolute; top: 0; bottom: 0; left: 0; display: block; }
+.sc-val { font-family: var(--mono); font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.rv-list { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.rv { padding: 10px 12px; border-radius: 12px; background: var(--sunk); }
+.rv .meta { flex-wrap: wrap; }
+.rv-avg { margin-left: auto; padding: 1px 7px; border-radius: 6px; background: var(--card); font-family: var(--mono); font-size: 12px; }
+.rv-text { margin-top: 4px; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.rv-praise { color: var(--ink-2); }
+.how { margin-top: 12px; }
+.how summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.how p, .how ul { margin-top: 6px; }
+.how ul { padding-left: 18px; }
+.feedback { margin-top: 4px; padding: 10px 12px; border-radius: 12px; background: var(--sunk); }
+.feedback h3 { font-size: 14px; font-weight: 700; }
+.feedback ul { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; overflow-wrap: anywhere; }
+
 /* ---------- Columns ---------- */
 .cols { max-width: 1320px; margin: 0 auto; padding: 20px 24px 48px; display: grid; grid-template-columns: 220px minmax(0, 1fr) 320px; gap: 24px; align-items: start; }
 .cols.no-aside { grid-template-columns: 220px minmax(0, 1fr); }
@@ -459,6 +494,10 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
   .st button { padding: 8px 10px 10px; }
   .promises { margin: 10px 10px 0; padding: 0; grid-template-columns: 1fr; gap: 8px; }
   .promise { background: var(--card); }
+  .scorecard { gap: 12px; }
+  .ring { width: 76px; height: 76px; }
+  .sc-row { grid-template-columns: minmax(0, 7.5em) auto; gap: 8px; }
+  .pip { width: 15px; }
   .hero { background: transparent; border: 0; }
   .hero-in { margin: 10px 10px 0; padding: 14px 12px 12px; border-radius: var(--r); background: var(--card); display: block; }
   .hero-text { min-width: 0; }
