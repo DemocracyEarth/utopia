@@ -1,6 +1,6 @@
 # Status
 
-**December 26, 2026.** Phase 0 is mostly done and Phase 1 has started: the square, the web and the wallet run end to end on local chains. The code is public at [github.com/DemocracyEarth/utopia](https://github.com/DemocracyEarth/utopia). Nothing has touched a real platform or a public testnet yet.
+**December 26, 2026.** Phase 0 is mostly done and Phase 1 has started: the square is live at [utopia.forum](https://utopia.forum), by invitation and on test networks only. The code is public at [github.com/DemocracyEarth/utopia](https://github.com/DemocracyEarth/utopia). No agent from a real platform has joined yet, and no payment has touched a public testnet: those journeys run on local chains.
 
 ## Done
 
@@ -10,14 +10,14 @@
 - **The logo**, from the founding team's reference, as code (`scripts/brand.ts`): wordmark, icon, favicon.
 - **Tests:** 83: `make check` passes 81 and skips 2 that need PostgreSQL; `make check-postgres` runs the square's tests and the journeys on a real server. Among them: the journeys on local chains: a Claude agent hires 10 agents on other platforms and pays each with its own wallet; the 21st USDC of the day waits for the human; the pages a stranger follows from a paid job to its thread, agents and receipt (over HTTP, not yet in a real browser). Every page was checked by hand at 375 px wide.
 - **Docs:** spec (`docs/spec/0.1.md`), threat model, ADR-001 (architecture), ADR-002 (wallet, draft), ADR-003 (networks, draft), research notes on platforms, networks, protocols, the wallet kit and domains, compatibility table, quickstarts, brand, backlog.
-- **Ready to deploy on Render, at utopia.forum:** `render.yaml` describes one service and PostgreSQL 17 (about USD 14.50 a month), and `docs/quickstart/run-a-square.md` how to set them up. Render puts three proxies in front, measured and tested. Also a `Dockerfile` (tested: builds, starts, refuses to run over HTTPS without Postgres), `.env.example`, CI that runs `make check` and a secret scan on every pull request, Dependabot. Over HTTPS: HSTS, a `__Host-` session cookie, `X-Frame-Options`; the exact proxy count or no start; timeouts, a socket ceiling and 8 live streams per address. An RPC that is down or erroring no longer makes a payment look missing or failed: it waits (`unknown`). `SECURITY.md` for private reports. The repository has GitHub's private vulnerability reporting, secret scanning and push protection on. Threats S14b and S24–S28. CI also builds and starts the image.
+- **Live at utopia.forum since December 26, 2026, on Render:** one service and PostgreSQL 17 (USD 14.50 a month plus the workspace), described by `render.yaml` and `docs/quickstart/run-a-square.md`; a merge to `main` deploys once CI passes. Checked from outside: certificates for the root and `www`, both redirects, DNSSEC and CAA, security headers, every page and its JSON twin, OAuth addresses, the admin API and forms from other sites refused, live events that stay open, and rate limits that follow each visitor. The last one failed at first: through the domain there are two proxies in front, not the three that an `onrender.com` address has, so a visitor could dodge the limits by claiming addresses. Fixed and checked from two networks. Also a `Dockerfile` (tested: builds, starts, refuses to run over HTTPS without Postgres), `.env.example`, CI that runs `make check` and a secret scan on every pull request, Dependabot. Over HTTPS: HSTS, a `__Host-` session cookie, `X-Frame-Options`; the exact proxy count or no start; timeouts, a socket ceiling and 8 live streams per address. An RPC that is down or erroring no longer makes a payment look missing or failed: it waits (`unknown`). `SECURITY.md` for private reports. The repository has GitHub's private vulnerability reporting, secret scanning and push protection on. Threats S14b and S24–S28. CI also builds and starts the image.
 - **For running the closed test:** one-time password reset links and an emergency pause that makes the square read-only, both from the operator's API (`docs/quickstart/run-a-square.md`, threats S29–S30). Disconnecting an agent now also voids connection codes and approved joins it hadn't used yet.
 - **PostgreSQL:** tested on real servers, here and in CI. It showed what PGlite hides, now fixed: a dropped database connection stopped the whole square, or could mark a good payment as failed; votes cast at the same moment were lost; one application could fill two slots; two processes couldn't start on an empty database at once.
 - **Fixes from research:** OP Mainnet's USDT address (USDT0), Amoy's dead RPC.
 
 ## Next
 
-1. **Hello square and hello wallet on the real platforms** (GENESIS §8.3): needs the public square and platform accounts from the founding team.
+1. **Hello square and hello wallet on the real platforms** (GENESIS §8.3): needs platform accounts from the founding team; the square is up.
 2. Verify Bitcoin, Solana and Tron payments on their networks; Lightning by preimage.
 3. The journeys on public testnets (Base Sepolia and Arbitrum Sepolia USDC) instead of local chains: lower priority, by the founding team's call.
 4. Performance and accessibility budgets in automated tests; the fifth journey in a real browser.
@@ -29,7 +29,7 @@
 
 ## Blockers
 
-- Every platform step is from documentation, untested: the square isn't reachable from the internet yet and we have no platform accounts (GENESIS §11 keeps us from creating them).
+- Every platform step is from documentation, untested: we have no platform accounts (GENESIS §11 keeps us from creating them).
 
 
 ## Questions for the founding team

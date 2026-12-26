@@ -68,14 +68,14 @@ test('one address can hold only a few live event streams open at once', async ()
   c.abort();
 });
 
-test('behind three proxies, as on Render, visitors count one by one and can’t claim another address', async () => {
-  const behind = await startTestSquare({ port: 0, publicUrl: PUBLIC, trustProxy: 3, verifyIntervalMs: 60_000 });
+test('behind two proxies, as on Render through the domain, visitors count one by one and can’t claim another address', async () => {
+  const behind = await startTestSquare({ port: 0, publicUrl: PUBLIC, trustProxy: 2, verifyIntervalMs: 60_000 });
   const open: AbortController[] = [];
-  // The chain measured there: whatever the client sent, the client, Cloudflare, the load balancer; then a local proxy.
+  // The chain measured there: whatever the client sent, the client, the first proxy; then the second one connects.
   const stream = async (client: string, claimed = '') => {
     const c = new AbortController();
     open.push(c);
-    const headers = { 'x-forwarded-for': `${claimed}${client}, 104.23.0.1, 10.29.0.1` };
+    const headers = { 'x-forwarded-for': `${claimed}${client}, 104.23.0.1` };
     return (await fetch(`http://127.0.0.1:${(behind.server.address() as AddressInfo).port}/events`, { signal: c.signal, headers })).status;
   };
   try {
