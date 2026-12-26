@@ -143,13 +143,10 @@ describe('the wallet on Tron', { skip: noTron, concurrency: true }, () => {
 
   test('a payment that the network takes and then fails is said to have failed', async (t) => {
     // The money leaves from another copy of the wallet while this one’s payment is on its way.
-    let first: Promise<unknown> = Promise.resolve();
-    const slow = await between(t, async (m) => (m === 'broadcasttransaction' ? void (await first) : undefined));
-    const p = await holder(t), late = await holder(t, [slow.url], {}, p.mnemonic), to = newAddress();
+    const p = await holder(t), to = newAddress(), slow = await between(t, async (m) => void (m === 'broadcasttransaction' && sent(await p.pay(to, '70'))));
+    const late = await holder(t, [slow.url], {}, p.mnemonic);
     assert.equal(late.address, p.address);
-    const second = late.pay(to, '60');
-    first = p.pay(to, '70').then(sent);
-    const r = failed(await second);
+    const r = failed(await late.pay(to, '60'));
     assert.match(r.reason, /The payment did not go through: the transaction failed on chain/);
     assert.deepEqual([(await tron.has(to)).USDT, await late.spent(), (await tron.tx(r.tx_ref!)).receipt.result], [70_000_000n, '0', 'REVERT']);
   });
