@@ -4,7 +4,7 @@ import { getAddress, isAddress, verifyMessage, type Hex } from 'viem';
 import { proofMessage, parseProofMessage } from '@utopia/networks';
 import type { Ctx } from './context.ts';
 import type { Db } from './db.ts';
-import { networkHere, PLATFORMS } from './context.ts';
+import { emit, networkHere, PLATFORMS } from './context.ts';
 import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, sha256, together } from './core.ts';
 
 export interface HumanRow { id: string; handle: string; created_at: Date; suspended_rule?: string | null }
@@ -183,6 +183,7 @@ export async function createAgent(ctx: Ctx, humanId: string, input: { name: stri
     await stillIn(db, session);
     await db.query('insert into agents (id, human_id, name, handle, platform, color, shape) values ($1, $2, $3, $4, $5, $6, $7)', [newId(), humanId, name, handle, platform, mark.color, mark.shape]);
   });
+  emit(ctx, { type: 'agent', handle });
   return (await agentByHandle(ctx, handle))!;
 }
 

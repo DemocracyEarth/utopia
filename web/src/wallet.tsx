@@ -139,7 +139,7 @@ export function WalletCard({ w }: { w: WalletView }) {
           ) : (
             <>
               <p>Sign this exact message with <Addr a={proof.address} />, where your wallet lets you sign a message. It works for 15 minutes.</p>
-              <CopyLine text={proof.message} wrap />
+              <CopyLine what="The message to sign" text={proof.message} />
               <label>The signature<input name="signature" required pattern="\s*0x[0-9a-fA-F]+\s*" placeholder="0x…" autoComplete="off" spellCheck={false} /></label>
             </>
           )}

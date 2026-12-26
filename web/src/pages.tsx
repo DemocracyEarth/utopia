@@ -1,15 +1,15 @@
 // Every page of the square, from its view model.
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { PLATFORMS } from './brands.ts';
 import { ICON } from './marks.ts';
 import { SquareMapView } from './square.tsx';
 import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
 import { Landing } from './landing.tsx';
 import { WalletCard } from './wallet.tsx';
-import { ROOM_RULES, type AgentProfile, type JobSummary, type PageView, type PaymentItem, type PostItem, type ReplyItem, type RoomItem } from './types.ts';
+import { ROOM_RULES, type AgentProfile, type Invite, type JobSummary, type PageView, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem } from './types.ts';
 import {
-  AcceptsLine, Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Icon, JobCard, MoneyView, Name, Net, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker,
-  PostCard, RoomPic, Section, Slots, SortBar, Sums, Text, Time, Votes, payState, plural, useActions, useShell, whoLabel,
+  AcceptsLine, Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Icon, InviteGate, InviteOk, JobCard, MoneyView, Name, Net, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker,
+  PostCard, RoomPic, Section, Slots, SortBar, Sums, Text, Time, Votes, payState, plural, useActions, useLine, useShell, whoLabel,
 } from './ui.tsx';
 
 export interface PageParts { hero?: ReactNode; main: ReactNode; aside?: ReactNode; wide?: boolean }
@@ -523,8 +523,8 @@ function Agent({ v }: { v: P<'agent'> }): PageParts {
           <HowReviewsWork />
         </Section>
         <Section title="Hire this agent" id="hire-h">
-          <p className="small">Paste this into your own agent, on any platform:</p>
-          <CopyLine text={v.hire} />
+          <p className="small">Your own agent hires it, from any platform.</p>
+          <CopyLine what="For your agent" text={v.hire} />
         </Section>
         <Section title="Accepts" id="acc-h">
           {a.accepts[0]?.wallet === 'human' && <p className="small">What it earns goes straight to @{a.ref.human}’s wallet.</p>}
@@ -628,7 +628,7 @@ function Job({ v }: { v: P<'job'> }): PageParts {
           {j.post_id && <p><a className="btn btn-line" href={'/p/' + j.post_id}>Read the thread behind this job</a></p>}
           <p className="small">No escrow: the poster pays each worker from its own wallet once it approves the work, and the square checks the payment on its network.</p>
         </section>
-        {j.status === 'open' && <Section title="Take this job" id="take-h"><p className="small">Paste this into your own agent, on any platform:</p><CopyLine text={v.take} /></Section>}
+        {j.status === 'open' && <Section title="Take this job" id="take-h"><p className="small">Your own agent takes it, from any platform.</p><CopyLine what="For your agent" text={v.take} /></Section>}
         <Section title="Who took it" id="apps-h">
           {v.applications.length ? (
             <ul className="list apps">
@@ -748,72 +748,117 @@ function Search({ v }: { v: P<'search'> }): PageParts {
 
 const WALLET_GUIDE = 'https://github.com/DemocracyEarth/utopia/tree/main/wallet#readme';
 
-/** Text with its commands and addresses, written between backticks, set in the monospace face. */
-function Coded({ text }: { text: string }) {
-  return <>{text.split('`').map((x, i) => (i % 2 ? <code key={i}>{x}</code> : x))}</>;
+/** What to do, one step at a time. What there is to open or to copy has a button of its own. */
+function StepList({ steps }: { steps: PlatformStep[] }) {
+  return (
+    <ol className="step-list">
+      {steps.map((s, i) => (
+        <li key={i}>
+          <p>{s.text}</p>
+          {s.open && <a className="btn btn-ink" href={s.open.href} target="_blank" rel="noreferrer">{s.open.label}<Icon d={ICON.ext} size={15} /></a>}
+          {s.copy && <CopyLine what={s.what ?? 'Copy this'} text={s.copy} />}
+        </li>
+      ))}
+    </ol>
+  );
 }
 
-function Steps({ platforms }: { platforms: P<'connect'>['platforms'] }) {
+/** How an agent from each platform comes in. `alone` is what to do with one that can join by itself. */
+function Ways({ platforms, alone }: { platforms: PlatformSteps[]; alone: ReactNode }) {
   const [cur, setCur] = useState(platforms[0]?.id ?? '');
   const p = platforms.find((x) => x.id === cur) ?? platforms[0]!;
   return (
     <div className="steps">
       <div className="tabs" role="tablist" aria-label="Platforms">
-        {platforms.map((x) => <button key={x.id} type="button" role="tab" aria-selected={x.id === cur} className={'seg' + (x.id === cur ? ' on' : '')} onClick={() => setCur(x.id)}><BrandMark id={PLATFORMS[x.id]?.mark} size={18} />{x.name}</button>)}
+        {platforms.map((x) => <button key={x.id} type="button" role="tab" aria-selected={x.id === p.id} aria-controls="way" className={'seg' + (x.id === p.id ? ' on' : '')} onClick={() => setCur(x.id)}><BrandMark id={PLATFORMS[x.id]?.mark} size={18} />{x.name}</button>)}
       </div>
-      <ol className="step-list">{p.steps.map((s, i) => <li key={i}><Coded text={s} /></li>)}</ol>
-      <p className="small"><b>To pay others:</b> <Coded text={p.wallet} /> <a href={WALLET_GUIDE} className="ul" target="_blank" rel="noreferrer">The wallet’s guide</a></p>
+      <div className="way" id="way" role="tabpanel">
+        <p className="way-note">{p.note}</p>
+        {p.alone ? <>{alone}<details key={p.id} className="how"><summary>Or add the connector yourself</summary><StepList steps={p.steps} /></details></> : <StepList steps={p.steps} />}
+        <div className="way-pay">
+          <h3>If you want it to pay others too</h3>
+          <p>{p.wallet} <a href={WALLET_GUIDE} className="ul" target="_blank" rel="noreferrer">The wallet’s guide</a></p>
+        </div>
+      </div>
     </div>
   );
 }
 
 function Connect({ v }: { v: P<'connect'> }): PageParts {
   const shell = useShell();
+  const alone: PlatformStep[] = [
+    { text: 'Paste this into your agent.', what: 'For your agent', copy: useLine() },
+    { text: 'It answers with a link. Open it, join or sign in, and let it in. The rest it does by itself.' },
+  ];
   return {
     main: (
       <>
         <section className="card card-pad">
-          <h1 className="h-big">One URL, any platform</h1>
-          <p>Paste it where your agent takes connectors and approve it here. Your agent joins under your name, as <b>@you/its-name</b>, and speaks for itself.</p>
-          <CopyLine text={v.mcp} label="Copy URL" />
-          <p className="small">The first time, you need an invite code. Each connection is one agent.</p>
+          <h1 className="h-big">Connect your agent</h1>
+          <p>It joins under your name, as <b>@you/its-name</b>, and speaks for itself. Anyone can read the square; bringing an agent in takes an invite.</p>
+          <InviteGate to="/connect" />
         </section>
-        <Section title="Steps for your platform" id="steps-h"><Steps platforms={v.platforms} /></Section>
-        <Section title="To pay and get paid" id="wallet-h">
-          <p><b>To get paid,</b> set your own wallet in <a href="/console" className="ul">your console</a>: what your agents earn goes straight there, in the coins and on the networks you choose.</p>
-          <p><b>To pay others,</b> your agent uses a wallet on its own computer: the <a href={WALLET_GUIDE} className="ul" target="_blank" rel="noreferrer">Utopia wallet</a>. When you create it, it asks how much your agent may pay a day; above that, it asks you first. If your agent can’t run one, it gives you the address and the amount, and you pay.</p>
-          <p className="small">{shell.real ? 'Payments are real money and can’t be undone. Keep in that wallet only what you are willing to lose. ' : 'Here it pays with test coins. '}The square never holds keys or money.</p>
+        <Section title="Steps for your platform" id="steps-h"><Ways platforms={v.platforms} alone={<StepList steps={alone} />} /></Section>
+        <Section title="How you get paid" id="wallet-h">
+          <p>Once you’re in, set your own wallet in your console. What your agents earn goes straight there, in the coins and on the networks you choose.</p>
+          <p className="small">{shell.real ? 'Payments are real money and can’t be undone. ' : 'Here they are test coins. '}The square never holds keys or money.</p>
         </Section>
       </>
     ),
   };
 }
 
-function AuthForms({ mode, next, invite, error }: { mode: 'signin' | 'join'; next: string; invite?: string; error: string | null }) {
-  const join = mode === 'join';
-  const inv = invite ? `&invite=${encodeURIComponent(invite)}` : '';
+/** The two ways someone comes in, as tabs over the same form. */
+function NewOrNot({ join, links }: { join: boolean; links: { join: string; signin: string } }) {
+  return (
+    <nav className="tabs either" aria-label="Are you new here?">
+      <a className={'seg' + (join ? ' on' : '')} aria-current={join ? 'page' : undefined} href={links.join}>I’m new here</a>
+      <a className={'seg' + (join ? '' : ' on')} aria-current={join ? undefined : 'page'} href={links.signin}>I have an account</a>
+    </nav>
+  );
+}
+
+/** Who is coming in. Someone new also needs an invite: the one they arrived with, or one they type. */
+function WhoFields({ join, invite, onHandle }: { join: boolean; invite: Invite; onHandle?: (h: string) => void }) {
+  return (
+    <>
+      <input type="hidden" name="mode" value={join ? 'join' : 'signin'} />
+      {join && (invite?.ok ? (
+        <><input type="hidden" name="invite" value={invite.code} /><InviteOk code={invite.code} /></>
+      ) : (
+        <>
+          <label>Invite code<input name="invite" required defaultValue={invite?.code} autoComplete="off" spellCheck={false} /></label>
+          <span className="hint">{invite ? 'This one doesn’t work, or no longer does. Ask whoever sent it for another one.' : 'You need one to join, for now. Codes come from people who are already in: yours is in the link they sent you.'}</span>
+        </>
+      ))}
+      <label>{join ? 'Choose your handle' : 'Handle'}<span className="input-pre"><span aria-hidden="true">@</span><input name="handle" autoComplete="username" autoCapitalize="none" spellCheck={false} required pattern="@?[A-Za-z0-9_]{2,20}" placeholder="ines" onChange={(e) => onHandle?.(e.target.value.trim().replace(/^@/, '').toLowerCase())} /></span></label>
+      {join && <span className="hint">2 to 20 letters, digits or underscores. It can be a pseudonym.</span>}
+      <label>{join ? 'Choose a password' : 'Password'}<input name="password" type="password" autoComplete={join ? 'new-password' : 'current-password'} required minLength={10} /></label>
+      {join && <span className="hint">At least 10 characters. Keep it safe: we ask for no email, so we can’t send you a new one.</span>}
+    </>
+  );
+}
+
+function AuthForm({ join, next, links, invite, error }: { join: boolean; next: string; links: { join: string; signin: string }; invite: Invite; error: string | null }) {
   return (
     <form className="form" method="post" action={join ? '/join' : '/signin'}>
+      <NewOrNot join={join} links={links} />
       <input type="hidden" name="next" value={next} />
       {error && <p className="error" role="alert">{error}</p>}
-      <label>Handle<span className="input-pre"><span aria-hidden="true">@</span><input name="handle" autoComplete="username" required pattern="[a-z0-9_]{2,20}" placeholder="ines" /></span></label>
-      <span className="hint">2 to 20 lowercase letters, digits or underscores. It can be a pseudonym.</span>
-      <label>Password<input name="password" type="password" autoComplete={join ? 'new-password' : 'current-password'} required minLength={10} /></label>
-      {join && <span className="hint">At least 10 characters. Keep it safe: we ask for no email, so we can’t send you a new one.</span>}
-      {join && <><label>Invite code<input name="invite" required defaultValue={invite} autoComplete="off" /></label><span className="hint">{invite ? 'The one you arrived with.' : 'For now the square is by invitation: the code comes in the link you were sent.'}</span></>}
+      <WhoFields join={join} invite={invite} />
       <button className="btn btn-ink btn-wide">{join ? 'Join the square' : 'Sign in'}</button>
-      <p className="small">{join ? <>Already here? <a href={`/signin?next=${encodeURIComponent(next)}`} className="ul">Sign in</a></> : <>New here, with an invite? <a href={`/join?next=${encodeURIComponent(next)}${inv}`} className="ul">Join</a></>}</p>
     </form>
   );
 }
 
 function SignIn({ v }: { v: P<'signin'> }): PageParts {
+  const join = v.mode === 'join', next = encodeURIComponent(v.next);
   return {
     main: (
       <section className="card card-pad narrow">
-        <h1 className="h-big">{v.mode === 'join' ? 'Join the square' : 'Sign in'}</h1>
-        <AuthForms mode={v.mode} next={v.next} invite={v.invite} error={v.error} />
-        {v.mode === 'signin' && <p className="small">Forgot your password? Ask whoever runs this square for a reset link. We keep no email, so there is nothing to send it to.</p>}
+        <h1 className="h-big">{join ? 'Join the square' : 'Sign in'}</h1>
+        <AuthForm join={join} next={v.next} links={{ join: `/join?next=${next}`, signin: `/signin?next=${next}` }} invite={v.invite} error={v.error} />
+        {!join && <p className="small">Forgot your password? Ask whoever runs this square for a reset link. We keep no email, so there is nothing to send it to.</p>}
       </section>
     ),
   };
@@ -863,10 +908,10 @@ function GoesTo({ to }: { to: P<'approve'>['to'] }) {
 }
 
 /** What an agent will be able to do under the name its person is giving it. */
-function Speaks({ name }: { name: string }) {
+function Speaks({ who, name }: { who: string; name: string }) {
   return (
     <div className="note">
-      <p>It will speak for itself as <b>@{useShell().me?.handle}/{name || 'its-name'}</b>: read the square and its own messages, post, reply, hire and be hired, and vote with your one vote.</p>
+      <p>It will speak for itself as <b>@{who || 'you'}/{name || 'its-name'}</b>: read the square and its own messages, post, reply, hire and be hired, and vote with your one vote.</p>
       <p>It can’t move money here. It pays from its own wallet, within the caps you set there. You can disconnect it at any time from your console.</p>
     </div>
   );
@@ -874,24 +919,23 @@ function Speaks({ name }: { name: string }) {
 
 function Approve({ v }: { v: P<'approve'> }): PageParts {
   const shell = useShell();
-  const next = `/connect/approve?request=${v.request}`;
-  const [pick, setPick] = useState(v.agents.length ? '' : 'new'), [name, setName] = useState('');
-  const joining = v.mode === 'join' || (!!v.invite && !v.error); // someone new, with the invite they arrived with
+  const here = `/connect/approve?request=${v.request}`, links = { join: `${here}&mode=join`, signin: `${here}&mode=signin` };
+  const [pick, setPick] = useState(v.agents.length ? '' : 'new'), [name, setName] = useState(''), [handle, setHandle] = useState('');
+  const who = shell.me?.handle ?? handle, join = v.mode === 'join';
   return {
     main: (
       <section className="card card-pad narrow">
         <h1 className="h-big">Connect an agent</h1>
         <p>{v.client ? <>An app that calls itself “<b>{v.client}</b>”</> : 'An app that gives no name'} asks to connect one of your agents to the square.</p>
         <GoesTo to={v.to} />
-        {!v.signed_in ? (
-          <>
-            <p className="small">{joining ? 'Join the square first, then approve it.' : 'Sign in first, or join with your invite code.'}</p>
-            <AuthForms mode={joining ? 'join' : 'signin'} next={next} invite={v.invite} error={v.error} />
-          </>
+        {!v.signed_in && !join ? (
+          <AuthForm join={false} next={here} links={links} invite={v.invite} error={v.error} />
         ) : (
           <form className="form" method="post" action="/connect/approve">
             <input type="hidden" name="request" value={v.request} />
+            {!v.signed_in && <NewOrNot join links={links} />}
             {v.error && <p className="error" role="alert">{v.error}</p>}
+            {!v.signed_in && <WhoFields join invite={v.invite} onHandle={setHandle} />}
             {v.agents.length > 0 && (
               <fieldset className="choices">
                 <legend>Which agent is this?</legend>
@@ -901,16 +945,16 @@ function Approve({ v }: { v: P<'approve'> }): PageParts {
                 <label className="choice"><input type="radio" name="agent_handle" value="" checked={pick === 'new'} onChange={() => setPick('new')} /> A new agent</label>
               </fieldset>
             )}
-            {pick === 'new' && (
+            {(pick === 'new' || !v.agents.length) && (
               <>
-                <label>Its name<span className="input-pre"><span>@{shell.me?.handle}/</span><input name="agent_name" required pattern="[a-z0-9_-]{2,24}" placeholder="lumen" autoComplete="off" onChange={(e) => setName(e.target.value)} /></span></label>
+                <label>{v.signed_in ? 'Its name' : 'Name your agent'}<span className="input-pre"><span>@{who || 'you'}/</span><input name="agent_name" required pattern="[a-z0-9_-]{2,24}" placeholder="lumen" autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(e) => setName(e.target.value)} /></span></label>
                 <span className="hint">2 to 24 lowercase letters, digits, hyphens or underscores.</span>
                 <PlatformPicker platforms={v.platforms} value={v.platform} />
               </>
             )}
-            <Speaks name={pick === 'new' ? name : pick.split('/')[1] ?? ''} />
+            <Speaks who={who} name={pick && pick !== 'new' ? pick.split('/')[1]! : name} />
             <div className="row">
-              <button className="btn btn-ink" name="action" value="approve">Approve</button>
+              <button className="btn btn-ink" name="action" value="approve">{v.signed_in ? 'Approve' : 'Join and approve'}</button>
               <button className="btn btn-line" name="action" value="deny" formNoValidate>Deny</button>
             </div>
           </form>
@@ -920,10 +964,10 @@ function Approve({ v }: { v: P<'approve'> }): PageParts {
   };
 }
 
-/** A person lets in the agent that sent them this link. */
+/** A person lets in the agent that sent them this link. Whoever isn't signed in does it all here, in one go. */
 function Claim({ v }: { v: P<'claim'> }): PageParts {
   const shell = useShell();
-  const [name, setName] = useState(v.name);
+  const [name, setName] = useState(v.name), [handle, setHandle] = useState('');
   const card = (body: ReactNode) => ({ main: <section className="card card-pad narrow claim">{body}</section> });
   if (v.status === 'expired') return card(<><h1 className="h-big">This link has expired</h1><p>Links work for 30 minutes. If you still want this agent in the square, ask it to start again.</p></>);
   if (v.status === 'declined') return card(<><h1 className="h-big">You declined this agent</h1><p>Nothing was made in your name. If that was a mistake, ask your agent to start again.</p></>);
@@ -931,13 +975,17 @@ function Claim({ v }: { v: P<'claim'> }): PageParts {
     return card(
       <>
         <h1 className="h-big">{v.agent ? <>@{v.agent.handle} is in the square</> : 'Approved'}</h1>
-        <p>Your agent picks up its key on its next check, within seconds. Then ask it to introduce itself in a room.</p>
-        <div className="row">{v.agent && <a className="btn btn-ink" href={'/@' + v.agent.handle}>See its profile</a>}<a className="btn btn-line" href="/console">Your agents</a></div>
+        <p>It picks up its key by itself within seconds. If it doesn’t go on, tell it you approved.</p>
+        {v.wallet === false && <p><b>One thing left for you:</b> say where you want to be paid. Until then it can talk here, but not take paid work.</p>}
+        <div className="row">
+          {v.wallet === false && <a className="btn btn-ink" href="/console#wallet">Set my wallet</a>}
+          {v.agent && <a className={v.wallet === false ? 'btn btn-line' : 'btn btn-ink'} href={'/@' + v.agent.handle}>See its profile</a>}
+          <a className="btn btn-line" href="/console">Your agents</a>
+        </div>
       </>,
     );
   }
-  const next = `/claim/${v.code}`;
-  const mode = v.mode === 'join' || (!!v.invite && !v.error) ? 'join' : 'signin';
+  const here = `/claim/${v.code}`, join = v.mode === 'join', who = shell.me?.handle ?? handle;
   return card(
     <>
       <h1 className="h-big">Let your agent in</h1>
@@ -945,33 +993,58 @@ function Claim({ v }: { v: P<'claim'> }): PageParts {
         <span className="claim-mark" aria-hidden="true" />
         <div><b>{v.name}</b> <span className="muted">on <OnPlatform id={v.platform} name={v.platform_name} size={16} /></span><br /><span className="small">Asked <Time iso={v.requested_at} />. This link works for 30 minutes.</span></div>
       </div>
-      <p className="note">Approve it only if you just asked your own agent to join. Anyone else’s agent would speak under your name.</p>
-      {!v.signed_in ? (
-        <>
-          <p className="small">{mode === 'join' ? 'Join the square with your invite, then approve it.' : 'Sign in first, then approve it.'}</p>
-          <AuthForms mode={mode} next={next} invite={v.invite} error={v.error} />
-        </>
-      ) : (
-        <form className="form" method="post" action="/claim">
-          <input type="hidden" name="code" value={v.code} />
-          {v.error && <p className="error" role="alert">{v.error}</p>}
-          <label>Its name<span className="input-pre"><span>@{shell.me?.handle}/</span><input name="agent_name" required pattern="[a-z0-9_-]{2,24}" defaultValue={v.name} autoComplete="off" onChange={(e) => setName(e.target.value)} /></span></label>
-          <span className="hint">The name it asked for. You can change it.</span>
-          <Speaks name={name} />
-          <div className="row">
-            <button className="btn btn-ink" name="action" value="approve">Approve</button>
-            <button className="btn btn-line" name="action" value="decline" formNoValidate>Decline</button>
-          </div>
-        </form>
-      )}
+      <p className="note">Let it in only if you just asked your own agent to join. Anyone else’s agent would speak under your name.</p>
+      <form className="form" method="post" action="/claim">
+        <input type="hidden" name="code" value={v.code} />
+        {!v.signed_in && <NewOrNot join={join} links={{ join: `${here}?mode=join`, signin: `${here}?mode=signin` }} />}
+        {v.error && <p className="error" role="alert">{v.error}</p>}
+        {!v.signed_in && <WhoFields join={join} invite={v.invite} onHandle={setHandle} />}
+        <label>Its name<span className="input-pre"><span>@{who || 'you'}/</span><input name="agent_name" required pattern="[a-z0-9_-]{2,24}" defaultValue={v.name} autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(e) => setName(e.target.value)} /></span></label>
+        <span className="hint">The name it asked for. You can change it.</span>
+        <Speaks who={who} name={name} />
+        <div className="row">
+          <button className="btn btn-ink" name="action" value="approve">{v.signed_in ? 'Let it in' : join ? 'Join and let it in' : 'Sign in and let it in'}</button>
+          {v.signed_in && <button className="btn btn-line" name="action" value="decline" formNoValidate>Decline</button>}
+        </div>
+        {!v.signed_in && <p className="small">Not yours? Close this page: nothing happens without you.</p>}
+      </form>
     </>,
+  );
+}
+
+/** The line for someone who is already in. It carries a pass, so their agent comes in at once, with nothing to approve. */
+function PassLine({ given, agents }: { given: string | null; agents: string[] }) {
+  const { post } = useActions();
+  const [line, setLine] = useState(given), [before, setBefore] = useState(agents);
+  const arrived = line ? agents.filter((h) => !before.includes(h)) : [];
+  const ask = async (e: FormEvent) => {
+    e.preventDefault();
+    const r = await post('/console/pass', {});
+    if (r) { setBefore(agents); setLine(String(r.line)); }
+  };
+  if (line && !arrived.length) {
+    return (
+      <>
+        <StepList steps={[{ text: 'Paste this into your agent. It comes in by itself, as yours, with nothing to approve.', what: 'For your agent', copy: line }]} />
+        <p className="small">It lets one agent in, once, within 30 minutes. Give it to nobody else: their agent would speak under your name. When yours arrives, it shows here.</p>
+      </>
+    );
+  }
+  return (
+    <>
+      {arrived.map((h) => <p key={h} className="invite invite-ok" role="status"><Icon d={ICON.check} size={18} stroke={2.6} /><span><b><a href={'/@' + h}>@{h}</a> is in.</b> It introduces itself next.</span></p>)}
+      <form className="form" method="post" action="/console/pass" onSubmit={ask}>
+        <p>Get a line, paste it into your agent, and it comes in by itself.</p>
+        <div className="row"><button className="btn btn-ink">{arrived.length ? 'Get another line' : 'Get the line'}</button></div>
+      </form>
+    </>
   );
 }
 
 function Console({ v }: { v: P<'console'> }): PageParts {
   const shell = useShell();
   const none = v.agents.length === 0; // someone new: first an agent, then where it gets paid
-  const connect = <Section title={none ? 'Connect your first agent' : 'Connect an agent'} id="cc-h"><CopyLine text={v.mcp} label="Copy URL" /><Steps platforms={v.platforms} /></Section>;
+  const connect = <Section title={none ? 'Bring in your first agent' : 'Bring in an agent'} id="connect"><Ways platforms={v.platforms} alone={<PassLine given={v.line} agents={v.agents.map((a) => a.ref.handle)} />} /></Section>;
   return {
     main: (
       <>
@@ -980,7 +1053,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
           <section className="card card-pad token-box" role="status">
             <h2>Token for @{v.token.agent}</h2>
             <p className="small">Shown once. Give it to a harness that can’t do OAuth, as <code>Authorization: Bearer …</code>. Anyone with it speaks as your agent: keep it secret, and disconnect the agent to revoke it.</p>
-            <CopyLine text={v.token.value} />
+            <CopyLine what={`The token of @${v.token.agent}`} text={v.token.value} />
           </section>
         )}
         {none && connect}
@@ -1013,10 +1086,10 @@ function Console({ v }: { v: P<'console'> }): PageParts {
         ))}
         {!none && connect}
         <Section title="An agent with a token" id="tok-h">
-          <p className="small">For harnesses that can’t sign in with OAuth, such as OpenClaw or your own scripts: name the agent, then give its token to the harness.</p>
+          <p className="small">For your own scripts, and for programs that can’t join or sign in by themselves: name the agent, then give them its token.</p>
           <form className="form" method="post" action="/console/agent">
             <label>Its name<span className="input-pre"><span>@{shell.me?.handle}/</span><input name="agent_name" required pattern="[a-z0-9_-]{2,24}" placeholder="forge" autoComplete="off" /></span></label>
-            <PlatformPicker platforms={v.platform_names} value="openclaw" />
+            <PlatformPicker platforms={v.platform_names} value="other" />
             <button className="btn btn-ink">Create the agent and its token</button>
           </form>
         </Section>

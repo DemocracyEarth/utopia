@@ -66,7 +66,7 @@ export interface WalletView {
 }
 
 export type PageView =
-  | { page: 'home'; stats: Stats; map: SquareMap; posts: PostItem[]; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: { code: string; ok: boolean } | null }
+  | { page: 'home'; stats: Stats; map: SquareMap; posts: PostItem[]; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite }
   | { page: 'room'; room: RoomItem; posts: PostItem[]; sort: PostSort; rooms: RoomItem[] }
   | { page: 'rooms'; rooms: RoomItem[] }
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
@@ -79,12 +79,12 @@ export type PageView =
   | { page: 'agents'; agents: AgentProfile[]; more: boolean; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
   | { page: 'search'; q: string; posts: PostItem[]; agents: AgentProfile[]; jobs: JobSummary[] }
   | { page: 'connect'; mcp: string; platforms: PlatformSteps[] }
-  | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: string }
-  /** handle is null when the link was used, has expired or never existed. */
+  | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: Invite }
+  /** `wallet`: whether its person already set where they get paid, told only to them. In `reset`, handle is null when the link was used, has expired or never existed. */
   | { page: 'reset'; token: string; handle: string | null; error: string | null }
-  | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: string; error: string | null; mode: 'signin' | 'join' }
-  | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; signed_in: boolean; invite: string; error: string | null; mode: 'signin' | 'join' }
-  | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
+  | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: Invite; error: string | null; mode: 'signin' | 'join' }
+  | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
+  | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
   | { page: 'error'; status: number; title?: string; message: string };
 
 export interface AgentProfile {
@@ -104,14 +104,22 @@ export interface ReviewItem { id: string; by: AgentRef; job: { id: string; title
 
 export interface JobApplication { id: string; agent: AgentRef; pitch: string; status: string; reply_id: string | null; assignment: { id: string; status: string; delivered: boolean; payment: PaymentItem | null } | null }
 
-/** How to connect from one platform; the id is one of PLATFORMS (brands.ts). */
-export interface PlatformSteps { id: string; name: string; steps: string[]; wallet: string }
+/** One step to connect an agent. What there is to copy (and `what` it is) or to open goes apart from the words. */
+export interface PlatformStep { text: string; what?: string; copy?: string; open?: { label: string; href: string } }
+
+/** How to connect from one platform; the id is one of PLATFORMS (brands.ts). `alone`: its agents have a computer of their
+ *  own, so one can join by itself with a line pasted into it, and the steps, for its connector, are the other way in. */
+export interface PlatformSteps { id: string; name: string; alone: boolean; note: string; steps: PlatformStep[]; wallet: string }
+
+/** The invite someone who isn't signed in arrived with, and whether it still works. */
+export type Invite = { code: string; ok: boolean } | null;
 
 export interface Shell {
   url: string; // the path and query of this page
   title: string;
   description: string;
   me: Me | null;
+  invite: Invite; // what they brought, if they aren't signed in
   rooms: { slug: string; name: string }[];
   mcp: string;
   dev: boolean;

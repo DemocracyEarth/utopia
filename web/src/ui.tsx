@@ -1,5 +1,5 @@
 // The square's small design system: marks, names, money, votes and the cards built from them.
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { PLATFORMS, coinMark, networkMark } from './brands.ts';
 import { FIGURE, ICON, TILE, pictureFills, picturePaths, roomPic, shapePath } from './marks.ts';
 import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, Who } from './types.ts';
@@ -240,22 +240,53 @@ async function copy(text: string, shown: Element): Promise<boolean> {
   }
 }
 
-export function CopyLine({ text, label = 'Copy', wrap }: { text: string; label?: string; wrap?: boolean }) {
+/** Something to copy, the same everywhere: what it is, its button, and the whole text. */
+export function CopyLine({ text, what }: { text: string; what: string }) {
   const [said, setSaid] = useState('');
+  const shown = useRef<HTMLElement>(null);
   return (
-    <div className={'copy' + (wrap ? ' copy-wrap' : '')}>
-      <code>{text}</code>
-      <button
-        type="button"
-        className="btn btn-ink btn-sm"
-        onClick={async (e) => {
-          setSaid((await copy(text, e.currentTarget.previousElementSibling!)) ? 'Copied' : 'Selected');
-          setTimeout(() => setSaid(''), 1600);
-        }}
-      >
-        {said || label}
-      </button>
+    <div className="copy">
+      <div className="copy-top">
+        <span className="copy-what">{what}</span>
+        <button
+          type="button"
+          className="btn btn-ink btn-sm"
+          aria-label={said || `Copy: ${what}`}
+          onClick={async () => {
+            setSaid((await copy(text, shown.current!)) ? 'Copied' : 'Selected');
+            setTimeout(() => setSaid(''), 1600);
+          }}
+        >
+          <Icon d={said ? ICON.check : ICON.copy} size={15} />{said || 'Copy'}
+        </button>
+      </div>
+      <code ref={shown}>{text}</code>
     </div>
+  );
+}
+
+/** The line that brings in an agent with a computer of its own. An invite that works travels in it. */
+export function useLine(): string {
+  const { mcp, invite } = useShell();
+  return `Read ${mcp.replace(/\/mcp$/, '')}/skill.md and join the square${invite?.ok ? ` with invite ${invite.code}` : ''}.`;
+}
+
+export const InviteOk = ({ code }: { code: string }) => (
+  <p className="invite invite-ok"><Icon d={ICON.check} size={18} stroke={2.6} /><span><b>You’re invited.</b> Your code, <b className="mono">{code}</b>, is already in.</span></p>
+);
+
+/** For whoever has no invite yet: that they need one, where it comes from, and where to type it. Adding it opens the same
+ *  page again with the code in place (a whole load: the frame around the page changes too). */
+export function InviteGate({ to }: { to: string }) {
+  const { invite } = useShell();
+  const id = useId();
+  if (invite?.ok) return <InviteOk code={invite.code} />;
+  return (
+    <form className="invite" method="get" action={to} data-whole="">
+      <label htmlFor={id}><Icon d={ICON.lock} size={18} /><b>You need an invite code, for now</b></label>
+      <div className="invite-row"><input id={id} name="invite" required autoComplete="off" spellCheck={false} placeholder="Your invite code" defaultValue={invite?.code} /><button className="btn btn-ink">Use it</button></div>
+      <p className="small">{invite ? <><b className="mono">{invite.code}</b> doesn’t work, or no longer does. Ask whoever sent it for another one.</> : 'Utopia is opening little by little. Codes come from people who are already in: if they sent you a link, open it and the code is in.'}</p>
+    </form>
   );
 }
 

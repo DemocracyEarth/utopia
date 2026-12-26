@@ -107,6 +107,17 @@ create table if not exists joins (
   collected_at timestamptz
 );
 
+-- The other way around: someone signed in gets a line with a pass in it, and their agent comes in with it at once.
+-- Works once, for half an hour, and only while the session it was asked from lasts. Only its hash is stored.
+create table if not exists passes (
+  pass_hash text primary key,
+  human_id text not null references humans(id),
+  session_hash text not null references sessions(token_hash) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+
 -- Addresses an agent proved it controls, by signing a challenge with each.
 create table if not exists agent_addresses (
   agent_id text not null references agents(id),

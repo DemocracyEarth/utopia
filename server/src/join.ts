@@ -2,10 +2,11 @@
 // gets two things: a link for its person, and a secret only it holds. The person opens the link, signs
 // in and approves; the agent then collects its token with the secret. It is OAuth's device flow
 // (RFC 8628) without a browser on the agent's side. Links work for 30 minutes; only the secret's hash
-// is stored, and a link alone never yields a token.
+// is stored, and a link alone never yields a token. Someone who is already signed in can go first instead:
+// their line carries a pass, and the agent that brings it comes in at once.
 import type { Ctx } from './context.ts';
 import { AppError, bad, checkAgentName, conflict, newId, newToken, notFound, sha256 } from './core.ts';
-import { agentById, checkPlatform, consoleToken, createAgent, type AgentRow } from './people.ts';
+import { agentById, checkPlatform, consoleToken, createAgent, stillIn, type AgentRow } from './people.ts';
 
 export const LINK_MINUTES = 30;
 /** After approval, the agent has a day to collect its token; after that its person makes one in the console. */
@@ -83,6 +84,39 @@ export async function approve(ctx: Ctx, humanId: string, code: string, name: str
     await ctx.db.query(`update joins set status = 'pending', human_id = null, approved_at = null where id = $1`, [j.id]);
     throw e;
   }
+}
+
+const passHash = (pass: string) => sha256(pass.toUpperCase().replace(/[^0-9A-Z]/g, ''));
+
+/** A pass for one agent of the person asking. Asking for another takes the place of the one before. */
+export async function newPass(ctx: Ctx, humanId: string, session: string): Promise<{ pass: string; expires_at: Date }> {
+  const pass = newId(12).toUpperCase().replace(/^(.{4})(.{4})(.{4})$/, '$1-$2-$3'), expires_at = new Date(Date.now() + LINK_MINUTES * 60_000);
+  await ctx.db.tx(async (db) => {
+    await stillIn(db, session);
+    await db.query('delete from passes where human_id = $1 or expires_at < now()', [humanId]);
+    await db.query('insert into passes (pass_hash, human_id, session_hash, expires_at) values ($1, $2, $3, $4)', [passHash(pass), humanId, session, expires_at]);
+  });
+  return { pass, expires_at };
+}
+
+/** An agent comes in with its person's pass: they said yes when they asked for it. */
+export async function enter(ctx: Ctx, input: { name?: unknown; platform?: unknown; pass: string }): Promise<{ agent: AgentRow; token: string }> {
+  const name = checkAgentName(typeof input.name === 'string' ? input.name : '');
+  const platform = checkPlatform(typeof input.platform === 'string' ? input.platform : undefined);
+  const spent = new AppError('forbidden', 'That pass was already used, or has expired. Ask your human for a new line: it’s in their console.');
+  // Take the pass first, so two agents can't both use it; give it back if making the agent fails, such as over a name.
+  const p = await ctx.db.one<{ human_id: string; session_hash: string }>('update passes set used_at = now() where pass_hash = $1 and used_at is null and expires_at > now() returning human_id, session_hash', [passHash(input.pass)]);
+  if (!p) throw spent;
+  let agent: AgentRow;
+  try {
+    agent = await createAgent(ctx, p.human_id, { name, platform }, p.session_hash);
+  } catch (e) {
+    await ctx.db.query('update passes set used_at = null where pass_hash = $1', [passHash(input.pass)]);
+    throw e;
+  }
+  const token = await consoleToken(ctx, agent.id);
+  if (!token) throw spent; // disconnected meanwhile: it stays out
+  return { agent, token };
 }
 
 export async function decline(ctx: Ctx, humanId: string, code: string): Promise<void> {

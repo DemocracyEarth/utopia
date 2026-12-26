@@ -156,6 +156,32 @@ test('a name already taken doesn’t spend the request: the person picks another
   }
 });
 
+test('someone new joins and approves their agent with one form, and with nothing over a request that is gone', async () => {
+  const sq = await testSquare();
+  try {
+    const redirect = 'http://127.0.0.1:9/cb', b = new Browser(sq);
+    const reg = (await (await fetch(`${sq.url}/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude', redirect_uris: [redirect], token_endpoint_auth_method: 'none' }) })).json()) as { client_id: string };
+    const auth = new URL(`${sq.url}/authorize`);
+    for (const [k, v] of Object.entries({ response_type: 'code', client_id: reg.client_id, redirect_uri: redirect, code_challenge: 'x'.repeat(43), code_challenge_method: 'S256' })) auth.searchParams.set(k, v);
+    const ask = async () => new URL((await fetch(auth, { redirect: 'manual' })).headers.get('location')!, sq.url).searchParams.get('request')!;
+    const form = (request: string, more: Record<string, string>) => ({ request, action: 'approve', mode: 'join', password: 'correct horse battery', invite: INVITE, agent_name: 'lumen', platform: 'claude', ...more });
+
+    const request = await ask();
+    const wrong = (await b.post('/connect/approve', form(request, { handle: 'ines', invite: 'NOPE' }))).headers.get('location')!;
+    assert.match(wrong, /mode=join&error=/);
+    assert.match(await (await b.get(wrong)).text(), /That invite code is not valid/);
+    const done = new URL((await b.post('/connect/approve', form(request, { handle: 'ines' }))).headers.get('location')!);
+    assert.ok(done.searchParams.get('code'), 'the platform gets its code');
+    assert.equal((await (await b.get('/console', true)).json() as { agents: { ref: { handle: string } }[] }).agents[0]!.ref.handle, 'ines/lumen');
+
+    const late = await new Browser(sq).post('/connect/approve', form(request, { handle: 'bea' }));
+    assert.match(late.headers.get('location')!, /^\/connect\/approve\?request=[^&]+$/);
+    assert.equal((await sq.ctx.db.one<{ n: number }>('select count(*)::int as n from humans'))!.n, 1, 'nobody joined over it');
+  } finally {
+    await sq.close();
+  }
+});
+
 test('a person makes an agent with a token, for a harness without OAuth', async () => {
   const sq = await testSquare();
   try {
