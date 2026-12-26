@@ -6,7 +6,7 @@ import { getAddress, isAddress, verifyMessage, type Hex } from 'viem';
 import { createSiweMessage } from 'viem/siwe';
 import type { Ctx } from './context.ts';
 import { bad, newId } from './core.ts';
-import type { HumanRow } from './people.ts';
+import { stillIn, type HumanRow } from './people.ts';
 
 const MINUTES = 15;
 
@@ -54,7 +54,7 @@ export async function openProof(ctx: Ctx, humanId: string, id: string): Promise<
 
 /** Sets the person's wallet, or changes what it takes and which agents keep their own. `proof` is needed for a
  *  new address; without one, the address stays. `own` lists the agents to leave on their own wallet. */
-export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id: string; signature: string }; coins: string[]; networks: string[]; own: string[] }): Promise<void> {
+export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id: string; signature: string }; coins: string[]; networks: string[]; own: string[] }, session?: string): Promise<void> {
   const takes = nets(ctx).filter((n) => input.networks.includes(n.id)).flatMap((n) => n.assets.filter((a) => input.coins.includes(a.asset)).map((a) => ({ network: n.id, asset: a.asset })));
   if (!input.coins.length || !input.networks.length) throw bad('Choose at least one coin and one network.');
   if (!takes.length) throw bad('None of those coins is on those networks. Choose another coin or another network.');
@@ -73,6 +73,7 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
   if (!now) throw bad('Prove your wallet’s address first.');
   const { address, signature } = now;
   await ctx.db.tx(async (db) => {
+    await stillIn(db, session);
     // Honored once, even if the same signature arrives twice at the same time.
     if (input.proof && !(await db.one('update address_challenges set used_at = now() where id = $1 and used_at is null returning id', [input.proof.id]))) throw bad('That message was already used. Start again.');
     // The address on every network, since the person may pay from any; the coins only where they want them.
@@ -89,10 +90,11 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
 }
 
 /** Each agent goes back to the wallet it proved itself, if it has one. */
-export async function removeWallet(ctx: Ctx, humanId: string): Promise<void> {
+export async function removeWallet(ctx: Ctx, humanId: string, session?: string): Promise<void> {
   await ctx.db.tx(async (db) => {
+    await stillIn(db, session);
+    await db.query('delete from human_addresses where human_id = $1', [humanId]); // in the order setWallet writes them
     await db.query('delete from human_accepts where human_id = $1', [humanId]);
-    await db.query('delete from human_addresses where human_id = $1', [humanId]);
     await db.query('update agents set own_wallet = false where human_id = $1', [humanId]);
   });
 }

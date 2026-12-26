@@ -126,10 +126,15 @@ function fetchCapped(u: URL, opts: CimdOptions): Promise<string> {
 }
 
 const isStr = (v: unknown): v is string => typeof v === 'string';
-const safeUrl = (s: string) => {
-  if (!URL.canParse(s)) return false;
-  const p = new URL(s).protocol;
-  return p !== 'javascript:' && p !== 'data:' && p !== 'vbscript:';
+// Schemes that run or show something in the browser itself, write to someone, open anything (Android's intent:), or hand an
+// address to a browser: behind one of those, a site would pass for an app on the person's device.
+const NOT_AN_APP = /^(javascript|data|vbscript|blob|file|filesystem|about|view-source|ftp|wss?|mailto|sms|tel|intent|shortcuts|googlechromes?|microsoft-edge|firefox(-focus)?|brave|opera|vivaldi|arc|edge|chrome):/;
+/** Without the percent signs an address may hide its letters behind, up to three times over. */
+const plain = (s: string): string => [1, 2, 3].reduce((t) => t.replace(/%([0-9a-f]{2})/gi, (_, x: string) => String.fromCharCode(parseInt(x, 16))), s);
+/** An address a client may give: a site, or an app's own kind of links. */
+export const safeUrl = (s: string): boolean => {
+  const u = URL.parse(s);
+  return !!u && (/^https?:$/.test(u.protocol) || (!NOT_AN_APP.test(u.protocol) && !/https?:/i.test(plain(u.href))));
 };
 
 /** Checks a fetched document against the rules for public clients. Throws CimdError. */

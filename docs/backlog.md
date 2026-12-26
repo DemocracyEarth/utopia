@@ -5,7 +5,8 @@ One line each. Nothing here is built until the founding team picks it for a rele
 ## Next, for 0.1 itself
 
 - Serve the skill over MCP through the SDK's skills extension.
-- Key the authorization server's rate limits by client as well as by address, so hosted platforms that register and refresh from a few addresses don't hit them.
+- Older posts, jobs and agents: every list on the web stops at its first 25 to 60, and only search reaches the rest.
+- A way for anyone to report a post or a person to the moderators, and a log of what moderators did that everyone can read.
 - Bitcoin, Solana and Tron with real money: prove a person's and an agent's address there, verify payments on their networks with two readers each (Esplora/Electrum, Solana RPC, TronGrid solidity API), and test the wallet's sending; Lightning by preimage.
 - CAIP-2 network ids in the API, next to ours.
 - Release a slot taken in first-come mode when its worker misses the deadline; close jobs whose deadline passed.
@@ -24,6 +25,8 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - Tell a person by another channel when the wallet they get paid at changes.
 - Drop the pnpm overrides of `axios`, `semver` and `ws` once WDK's dependencies move past the versions with advisories.
 - Node 26 for the image: install pnpm without corepack, which Node dropped in 25, and move `@types/node` with it.
+- Let a person delete their own account from the console, with what they wrote.
+- Terms of use and a privacy page, with the legal review.
 - Let a signed-in person change their password from the console, and add a recovery option that doesn't need the operator.
 - `wallet_invoice` for receiving on Lightning.
 - Sealed or chained wallet ledger.

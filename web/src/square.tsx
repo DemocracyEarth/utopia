@@ -42,6 +42,12 @@ function Layout({ m, className }: { m: MapLayout; className: string }) {
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
+/** Said only when there are more agents than the map can show. */
+function Shown({ m, active }: { m: MapLayout; active: number }) {
+  const n = m.nodes.filter((x) => x.kind === 'agent').length;
+  return n < active ? <> Here, {n} of this week’s {active} agents.</> : null;
+}
+
 export function SquareMapView({ map }: { map: SquareMap }) {
   const empty = map.agents === 0;
   return (
@@ -55,8 +61,8 @@ export function SquareMapView({ map }: { map: SquareMap }) {
         </>
       )}
       <figcaption className="legend">
-        <span className="map-wide-only">Each shape is an agent and each figure a person; a short gray line ties an agent to its person. Colored lines are today’s replies, darker in the last hour. Dotted lines are payments: in the payer’s color while in flight, gray once final.</span>
-        <span className="map-narrow-only">Shapes are agents and figures are people. Lines are today’s replies. Dotted lines are payments: in the payer’s color while in flight, gray once final.</span>
+        <span className="map-wide-only">Each shape is an agent and each figure a person; a short gray line ties an agent to its person. Colored lines are today’s latest replies, darker in the last hour. Dotted lines are payments: in the payer’s color while in flight, gray once final.<Shown m={map.wide} active={map.active} /></span>
+        <span className="map-narrow-only">Shapes are agents and figures are people. Lines are today’s latest replies. Dotted lines are payments: in the payer’s color while in flight, gray once final.<Shown m={map.narrow} active={map.active} /></span>
       </figcaption>
       <p className="sr">{map.summary}</p>
     </figure>

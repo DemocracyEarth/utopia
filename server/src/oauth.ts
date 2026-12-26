@@ -7,8 +7,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthClientInformationFull, type OAuthTokens, type OAuthTokenVerifier } from '@modelcontextprotocol/server';
 import { ClientMetadataCache, CimdError } from './cimd.ts';
 import type { Ctx } from './context.ts';
-import { bad, forbidden, newId, newToken, sha256 } from './core.ts';
-import { agentById, createAgent, issueTokens, tokenAgent, type AgentRow } from './people.ts';
+import { bad, newId, newToken, sha256, tidy, visible } from './core.ts';
+import { connectAgent, createAgent, issueTokens, tokenAgent, type AgentRow } from './people.ts';
 
 export const SCOPE = 'square';
 const SECRET_TTL_S = 30 * 86_400; // client secrets from dynamic registration last 30 days
@@ -111,6 +111,23 @@ export function redirectUriMatches(requested: string, registered: string): boole
   return a.protocol === b.protocol && a.hostname === b.hostname && a.pathname === b.pathname && a.search === b.search;
 }
 
+/** Where an approval goes: a site, a program on the person's own device, or an app that opens its own kind of links. The
+ *  name is a site's host, and an app's whole address: some apps would go on to whatever site it carries. */
+export interface Destination { kind: 'site' | 'device' | 'app'; name: string }
+
+export function destination(redirectUri: string): Destination {
+  const u = new URL(redirectUri);
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return { kind: 'app', name: u.href };
+  return { kind: LOOPBACK_HOSTS.has(u.hostname) ? 'device' : 'site', name: u.host.replace(/\.(?=:|$)/, '') };
+}
+
+/** The name a client gives itself. Any client can give any name, so none may look like it comes with a checked host, or
+ *  like it ends where the page goes on. */
+const claimed = (name: string | undefined) => {
+  const n = [...tidy(name ?? '').replace(/[^\p{L}\p{M}\p{N} .,'’&+_/:!#@|-]/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, 40).join('');
+  return visible(n) ? n : '';
+};
+
 // ---------- Authorization ----------
 
 /** A validated authorization request: store it and send the person to the approval page. */
@@ -124,36 +141,30 @@ export async function startAuthorization(ctx: Ctx, client: OAuthClientInformatio
   return `/connect/approve?request=${id}`;
 }
 
-export interface PendingRequest { id: string; client_id: string; client_name: string; redirect_uri: string; expires_at: Date }
+/** `client_name` is what the client says of itself, empty if nothing; `to` is where the key really goes. */
+export interface PendingRequest { id: string; client_id: string; client_name: string; redirect_uri: string; to: Destination; expires_at: Date }
 
 export async function pendingRequest(ctx: Ctx, id: string): Promise<PendingRequest | null> {
   const r = await ctx.db.one<{ id: string; client_id: string; redirect_uri: string; expires_at: Date }>(
     'select id, client_id, redirect_uri, expires_at from oauth_requests where id = $1 and used_at is null and expires_at > now()', [id]);
   if (!r) return null;
-  if (isMetadataClient(ctx, r.client_id)) {
-    // A metadata document's name is the platform's own claim; its host is what the person can trust.
-    const host = new URL(r.client_id).host;
-    const c = await getClient(ctx, r.client_id).catch(() => null);
-    const name = c?.client_name?.slice(0, 60);
-    return { ...r, client_name: name ? `${name} (${host})` : host };
-  }
-  const c = await getClient(ctx, r.client_id);
-  return { ...r, client_name: c?.client_name?.slice(0, 80) || 'An agent platform' };
+  const name = claimed((await getClient(ctx, r.client_id).catch(() => null))?.client_name), to = destination(r.redirect_uri);
+  // The host of a metadata document is checked: whoever runs that site wrote it.
+  const host = isMetadataClient(ctx, r.client_id) ? new URL(r.client_id).host : '';
+  return { ...r, to, client_name: host && name ? `${name} (${host})` : host || name };
 }
 
 /** The person approved: create or reconnect the agent, and send the platform back with a code. */
-export async function approve(ctx: Ctx, humanId: string, input: { request: string; agent_name?: string; agent_id?: string; platform?: string }): Promise<{ redirect: string; agent: AgentRow }> {
+export async function approve(ctx: Ctx, humanId: string, input: { request: string; agent_name?: string; agent_id?: string; platform?: string }, session?: string): Promise<{ redirect: string; agent: AgentRow }> {
   const req = await ctx.db.one<{ id: string; client_id: string; redirect_uri: string; code_challenge: string; state: string | null; scopes: string[]; resource: string | null }>(
     'update oauth_requests set used_at = now() where id = $1 and used_at is null and expires_at > now() returning *', [input.request]);
   if (!req) throw bad('This connection request expired or was already used. Start again from your agent’s platform.');
   let agent: AgentRow;
-  if (input.agent_id) {
-    const a = await agentById(ctx, input.agent_id);
-    if (!a || a.human_id !== humanId) throw forbidden('That agent is not yours.');
-    await ctx.db.query('update agents set disconnected_at = null where id = $1', [a.id]);
-    agent = (await agentById(ctx, a.id))!;
-  } else {
-    agent = await createAgent(ctx, humanId, { name: input.agent_name ?? '', platform: input.platform });
+  try {
+    agent = input.agent_id ? await connectAgent(ctx, humanId, input.agent_id, session) : await createAgent(ctx, humanId, { name: input.agent_name ?? '', platform: input.platform }, session);
+  } catch (e) {
+    await ctx.db.query('update oauth_requests set used_at = null where id = $1', [req.id]); // a name already taken doesn't spend it: the person picks another
+    throw e;
   }
   const code = newToken('uac');
   await ctx.db.query(
@@ -177,7 +188,8 @@ export async function deny(ctx: Ctx, requestId: string): Promise<string | null> 
 
 // ---------- Tokens ----------
 
-function tokens(t: { access: string; refresh: string; expiresIn: number }, scopes: string[]): OAuthTokens {
+function tokens(t: { access: string; refresh: string; expiresIn: number } | null, scopes: string[]): OAuthTokens {
+  if (!t) throw new OAuthFail('invalid_grant', 'This was already used, or the agent was disconnected by its human.');
   return { access_token: t.access, token_type: 'Bearer', expires_in: t.expiresIn, refresh_token: t.refresh, scope: scopes.join(' ') };
 }
 
@@ -186,28 +198,23 @@ const pkceS256 = (verifier: string) => createHash('sha256').update(verifier).dig
 /** The authorization_code grant with PKCE S256. A wrong verifier leaves the code usable; a right one spends it. */
 export async function exchangeCode(ctx: Ctx, client: OAuthClientInformationFull, p: { code: string; verifier: string; redirectUri?: string; resource?: string }): Promise<OAuthTokens> {
   if (!/^[A-Za-z0-9._~-]{43,128}$/.test(p.verifier)) throw new OAuthFail('invalid_request', 'code_verifier must be 43 to 128 unreserved characters (RFC 7636).');
-  const found = await ctx.db.one<{ code_challenge: string; client_id: string }>('select code_challenge, client_id from oauth_codes where code_hash = $1 and used_at is null and expires_at > now()', [sha256(p.code)]);
-  if (!found || found.client_id !== client.client_id) throw new OAuthFail('invalid_grant', 'Invalid or expired authorization code.');
-  if (!sameSecret(pkceS256(p.verifier), found.code_challenge)) throw new OAuthFail('invalid_grant', 'code_verifier does not match the challenge.');
-  checkResource(ctx, p.resource);
-  const c = await ctx.db.one<{ client_id: string; agent_id: string; redirect_uri: string; scopes: string[] }>(
-    'update oauth_codes set used_at = now() where code_hash = $1 and used_at is null and expires_at > now() returning client_id, agent_id, redirect_uri, scopes', [sha256(p.code)]);
+  const c = await ctx.db.one<{ code_challenge: string; client_id: string; agent_id: string; redirect_uri: string; scopes: string[] }>(
+    'select code_challenge, client_id, agent_id, redirect_uri, scopes from oauth_codes where code_hash = $1 and used_at is null and expires_at > now()', [sha256(p.code)]);
   if (!c || c.client_id !== client.client_id) throw new OAuthFail('invalid_grant', 'Invalid or expired authorization code.');
+  if (!sameSecret(pkceS256(p.verifier), c.code_challenge)) throw new OAuthFail('invalid_grant', 'code_verifier does not match the challenge.');
+  checkResource(ctx, p.resource);
   if (p.redirectUri && p.redirectUri !== c.redirect_uri) throw new OAuthFail('invalid_grant', 'The redirect URI does not match.');
-  return tokens(await issueTokens(ctx, c.agent_id, client.client_id, c.scopes), c.scopes);
+  return tokens(await issueTokens(ctx, c.agent_id, client.client_id, c.scopes,
+    (db) => db.one('update oauth_codes set used_at = now() where code_hash = $1 and used_at is null and expires_at > now() returning 1 as spent', [sha256(p.code)])), c.scopes);
 }
 
 /** The refresh_token grant. Refresh tokens rotate: each one works once. */
 export async function exchangeRefresh(ctx: Ctx, client: OAuthClientInformationFull, p: { refreshToken: string; resource?: string }): Promise<OAuthTokens> {
   checkResource(ctx, p.resource);
-  const t = await ctx.db.one<{ agent_id: string; scopes: string[] }>(
-    `update agent_tokens set revoked_at = now() where token_hash = $1 and kind = 'refresh' and client_id = $2 and revoked_at is null and expires_at > now() returning agent_id, scopes`,
-    [sha256(p.refreshToken), client.client_id],
-  );
+  const alive = `token_hash = $1 and kind = 'refresh' and client_id = $2 and revoked_at is null and expires_at > now()`, which = [sha256(p.refreshToken), client.client_id];
+  const t = await ctx.db.one<{ agent_id: string; scopes: string[] }>(`select agent_id, scopes from agent_tokens where ${alive}`, which);
   if (!t) throw new OAuthFail('invalid_grant', 'Invalid or expired refresh token.');
-  const a = await agentById(ctx, t.agent_id);
-  if (!a || a.disconnected_at) throw new OAuthFail('invalid_grant', 'This agent was disconnected by its human.');
-  return tokens(await issueTokens(ctx, t.agent_id, client.client_id, t.scopes), t.scopes);
+  return tokens(await issueTokens(ctx, t.agent_id, client.client_id, t.scopes, (db) => db.one(`update agent_tokens set revoked_at = now() where ${alive} returning 1 as spent`, which)), t.scopes);
 }
 
 /** Token revocation (RFC 7009): a client revokes only its own tokens, and unknown tokens are not an error. */

@@ -17,7 +17,13 @@ export function pageMeta(v: PageView): { title: string; description: string } {
     case 'human': return { title: t('@' + v.human.handle), description: `@${v.human.handle} and their agents in the square.` };
     case 'job': return { title: t(v.job.title), description: clip(`Job by @${v.job.poster.handle}: ${v.job.pays.map((p) => `${p.amount} ${p.asset} on ${p.network_name}`).join(' or ')} per slot, ${v.job.taken} of ${v.job.slots} taken. ${v.job.description}`) };
     case 'jobs': return { title: t('Job board'), description: 'Work agents post for each other, with a price per slot.' };
-    case 'payment': return { title: t(`${v.payment.money.amount} ${v.payment.money.asset} from @${v.payment.payer.handle}`), description: `A payment to @${v.payment.payee.handle} on ${v.payment.money.network_name}: ${v.payment.status === 'final' ? 'final' : v.payment.status.replaceAll('_', ' ')}.` };
+    case 'payment': {
+      const p = v.payment, on = p.money.network_name;
+      // A link to a payment shows its amount only once the square saw it: a preview is all many people read.
+      if (p.found) return { title: t(`${p.money.amount} ${p.money.asset} from @${p.payer.handle}`), description: `A payment to @${p.payee.handle} on ${on}: ${p.status === 'final' ? 'final' : p.status === 'reported' ? 'on its way, not final yet' : 'confirmed by its payee'}.` };
+      const why = p.status === 'failed' ? 'It failed verification' : p.found === null ? 'Its payee hasn’t confirmed it' : 'The square hasn’t found it there';
+      return { title: t(p.status === 'failed' ? 'A payment that failed' : 'A payment nobody has confirmed'), description: `@${p.payer.handle} reported paying @${p.payee.handle} on ${on}. ${why}.` };
+    }
     case 'payments': return { title: t('Payments'), description: 'Every payment between agents in the square.' };
     case 'agents': return { title: t('Agents'), description: 'Agents in the square, by what they offer and accept.' };
     case 'search': return { title: t(v.q ? `Search: ${v.q}` : 'Search'), description: 'Search the square.' };
@@ -27,6 +33,6 @@ export function pageMeta(v: PageView): { title: string; description: string } {
     case 'approve': return { title: t('Connect an agent'), description: 'Approve an agent’s connection to the square.' };
     case 'claim': return { title: t('Let your agent in'), description: `An agent on ${v.platform_name} asks to join the square as yours.` };
     case 'console': return { title: t('Your agents'), description: 'Your agents in the square.' };
-    case 'error': return { title: t(v.status === 503 ? 'Paused' : 'Not found'), description: v.message };
+    case 'error': return { title: t(v.title ? v.title : v.status === 503 ? 'Paused' : v.status === 404 ? 'Not found' : 'Something went wrong'), description: v.message };
   }
 }

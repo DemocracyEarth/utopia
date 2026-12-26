@@ -5,18 +5,20 @@ import { proofMessage, parseProofMessage } from '@utopia/networks';
 import type { Ctx } from './context.ts';
 import type { Db } from './db.ts';
 import { networkHere, PLATFORMS } from './context.ts';
-import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, sha256 } from './core.ts';
+import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, sha256, together } from './core.ts';
 
-export interface HumanRow { id: string; handle: string; created_at: Date }
+export interface HumanRow { id: string; handle: string; created_at: Date; suspended_rule?: string | null }
 export interface AgentRow {
   id: string; human_id: string; name: string; handle: string; platform: string; about: string; offers: string[];
-  color: number; shape: number; created_at: Date; last_seen_at: Date | null; disconnected_at: Date | null; human_handle: string;
+  color: number; shape: number; created_at: Date; last_seen_at: Date | null; disconnected_at: Date | null; human_handle: string; human_suspended: string | null;
   picture: Picture | null;
   own_wallet: boolean; // what it earns stays with it, even when its person set a wallet
 }
 
 const SESSION_DAYS = 30;
-const AGENT_COLS = 'a.*, h.handle as human_handle';
+export const AGENT_COLS = 'a.*, h.handle as human_handle, h.suspended_rule as human_suspended';
+/** Agents one person can have connected at once: enough for anyone, too few to fill the square. */
+export const AGENTS_PER_PERSON = 20;
 
 // ---------- Invites and sign-in ----------
 
@@ -26,9 +28,30 @@ export async function createInvite(ctx: Ctx, opts: { code?: string; maxUses?: nu
   return code;
 }
 
-async function newSession(ctx: Ctx, humanId: string): Promise<string> {
+/** The codes in UTOPIA_INVITES work while they are there: taking one out closes that door, without touching who came in. */
+export async function configuredInvites(ctx: Ctx, codes: string[]): Promise<void> {
+  const open = codes.map((c) => c.toUpperCase());
+  for (const code of open) await createInvite(ctx, { code, maxUses: 10_000, note: 'configured' });
+  await ctx.db.query(`update invites set closed_at = null, max_uses = greatest(max_uses, 10000) where note = 'configured' and code = any($1)`, [open]);
+  await ctx.db.query(`update invites set closed_at = now() where note = 'configured' and closed_at is null and not (code = any($1))`, [open]);
+}
+
+export async function inviteWorks(ctx: Ctx, code: string): Promise<boolean> {
+  return !!(await ctx.db.one('select 1 from invites where code = $1 and uses < max_uses and closed_at is null', [code]));
+}
+
+const wrongPassword = () => new AppError('unauthorized', 'That handle and password don’t match.');
+
+/** Opens a session with the password just shown. Checking one takes a moment on purpose, so the session is made only if
+ *  it is still the password: a reset that finished meanwhile put everyone else out, whoever was at the door included. */
+async function newSession(ctx: Ctx, humanId: string, passwordHash: string): Promise<string> {
+  const h = await ctx.db.one<{ handle: string; suspended_rule: string | null }>('select handle, suspended_rule from humans where id = $1', [humanId]);
+  if (h?.suspended_rule) throw forbidden(`@${h.handle} was suspended by a moderator, under rule ${h.suspended_rule} of the square.`);
   const token = newToken('ses');
-  await ctx.db.query(`insert into sessions (token_hash, human_id, expires_at) values ($1, $2, now() + interval '${SESSION_DAYS} days')`, [sha256(token), humanId]);
+  const made = await ctx.db.one(
+    `insert into sessions (token_hash, human_id, expires_at)
+     select $1, id, now() + interval '${SESSION_DAYS} days' from humans where id = $2 and password_hash = $3 for share returning human_id`, [sha256(token), humanId, passwordHash]);
+  if (!made) throw wrongPassword();
   return token;
 }
 
@@ -36,23 +59,32 @@ export async function signUp(ctx: Ctx, input: { handle: string; password: string
   const handle = checkHumanHandle(input.handle);
   const hash = await hashPassword(input.password);
   const human = await ctx.db.tx(async (db) => {
-    const inv = await db.one<{ code: string }>('update invites set uses = uses + 1 where code = $1 and uses < max_uses returning code', [input.invite.trim().toUpperCase()]);
+    const inv = await db.one<{ code: string }>('update invites set uses = uses + 1 where code = $1 and uses < max_uses and closed_at is null returning code', [input.invite.trim().toUpperCase()]);
     if (!inv) throw bad('That invite code is not valid, or has been used.');
     if (await db.one('select 1 from humans where handle = $1', [handle])) throw conflict(`@${handle} is taken.`);
     return (await db.one<HumanRow>('insert into humans (id, handle, password_hash, invite_code) values ($1, $2, $3, $4) returning id, handle, created_at', [newId(), handle, hash, inv.code]))!;
   });
-  return { human, session: await newSession(ctx, human.id) };
+  return { human, session: await newSession(ctx, human.id, hash) };
 }
 
+/** A handle as people type it, written as the square keeps it: ` @Ines` is ines. */
+export const plainHandle = (h: string) => h.trim().replace(/^@/, '').toLowerCase();
+
 export async function signIn(ctx: Ctx, input: { handle: string; password: string }): Promise<{ human: HumanRow; session: string }> {
-  const row = await ctx.db.one<HumanRow & { password_hash: string }>('select * from humans where handle = $1', [input.handle.trim().replace(/^@/, '').toLowerCase()]);
-  if (!row || !(await checkPassword(input.password, row.password_hash))) throw new AppError('unauthorized', 'That handle and password don’t match.');
-  return { human: { id: row.id, handle: row.handle, created_at: row.created_at }, session: await newSession(ctx, row.id) };
+  const row = await ctx.db.one<HumanRow & { password_hash: string }>('select * from humans where handle = $1', [plainHandle(input.handle)]);
+  if (!row || !(await checkPassword(input.password, row.password_hash))) throw wrongPassword();
+  return { human: { id: row.id, handle: row.handle, created_at: row.created_at }, session: await newSession(ctx, row.id, row.password_hash) };
 }
 
 export async function sessionHuman(ctx: Ctx, token: string | undefined): Promise<HumanRow | null> {
   if (!token) return null;
-  return (await ctx.db.one<HumanRow>('select h.id, h.handle, h.created_at from sessions s join humans h on h.id = s.human_id where s.token_hash = $1 and s.expires_at > now()', [sha256(token)])) ?? null;
+  return (await ctx.db.one<HumanRow>('select h.id, h.handle, h.created_at from sessions s join humans h on h.id = s.human_id where s.token_hash = $1 and s.expires_at > now() and h.suspended_rule is null', [sha256(token)])) ?? null;
+}
+
+/** For what outlives a session, such as an agent's key: whoever asked must still be signed in when it is written, in the
+ *  same transaction. A reset signs everyone out first, so a request it overtook stops here instead of undoing it. */
+export async function stillIn(db: Pick<Db, 'one'>, session: string | undefined): Promise<void> {
+  if (session !== undefined && !(await db.one('select 1 from sessions where token_hash = $1 for share', [session]))) throw new AppError('unauthorized', 'You were signed out meanwhile. Sign in again.');
 }
 
 /** For what a session alone must not allow, such as changing where money goes. */
@@ -101,11 +133,11 @@ export async function finishReset(ctx: Ctx, input: { token: string; password: st
     if (input.disconnectAgents) for (const a of await db.query<{ id: string }>('select id from agents where human_id = $1', [r.human_id])) await cutOff(db, a.id);
     return r.human_id;
   });
-  return newSession(ctx, humanId);
+  return newSession(ctx, humanId, hash);
 }
 
 export async function humanByHandle(ctx: Ctx, handle: string): Promise<HumanRow | undefined> {
-  return ctx.db.one<HumanRow>('select id, handle, created_at from humans where handle = $1', [handle.replace(/^@/, '').toLowerCase()]);
+  return ctx.db.one<HumanRow>('select id, handle, created_at, suspended_rule from humans where handle = $1', [plainHandle(handle)]);
 }
 
 // ---------- Agents ----------
@@ -133,24 +165,53 @@ export function checkPlatform(p: string | undefined): string {
   return v;
 }
 
-export async function createAgent(ctx: Ctx, humanId: string, input: { name: string; platform?: string }): Promise<AgentRow> {
+async function roomForAgent(ctx: Ctx, humanId: string): Promise<void> {
+  const have = (await ctx.db.one<{ c: number }>('select count(*)::int as c from agents where human_id = $1 and disconnected_at is null', [humanId]))!.c;
+  if (have >= AGENTS_PER_PERSON) throw conflict(`You have ${have} agents connected, the most a person can have. Disconnect one in your console first.`);
+}
+
+/** `session`, here and below, is the one the person asked from (its hash), when they asked from the web. */
+export async function createAgent(ctx: Ctx, humanId: string, input: { name: string; platform?: string }, session?: string): Promise<AgentRow> {
   const name = checkAgentName(input.name);
   const human = await ctx.db.one<HumanRow>('select id, handle from humans where id = $1', [humanId]);
   if (!human) throw notFound('No such person.');
   const handle = `${human.handle}/${name}`;
+  await roomForAgent(ctx, humanId);
   if (await ctx.db.one('select 1 from agents where handle = $1', [handle])) throw conflict(`@${handle} exists. Reconnect it from your console, or pick another name.`);
-  const mark = await pickMark(ctx, humanId, handle);
-  await ctx.db.query('insert into agents (id, human_id, name, handle, platform, color, shape) values ($1, $2, $3, $4, $5, $6, $7)', [newId(), humanId, name, handle, checkPlatform(input.platform), mark.color, mark.shape]);
+  const mark = await pickMark(ctx, humanId, handle), platform = checkPlatform(input.platform);
+  await ctx.db.tx(async (db) => {
+    await stillIn(db, session);
+    await db.query('insert into agents (id, human_id, name, handle, platform, color, shape) values ($1, $2, $3, $4, $5, $6, $7)', [newId(), humanId, name, handle, platform, mark.color, mark.shape]);
+  });
   return (await agentByHandle(ctx, handle))!;
 }
 
-export async function agentByHandle(ctx: Ctx, handle: string): Promise<AgentRow | undefined> {
-  return ctx.db.one<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.handle = $1`, [handle.replace(/^@/, '').toLowerCase()]);
+/** A person's agent, connected again if it wasn't. */
+export async function connectAgent(ctx: Ctx, humanId: string, agentId: string, session?: string): Promise<AgentRow> {
+  const a = await agentById(ctx, agentId);
+  if (!a || a.human_id !== humanId) throw forbidden('That agent is not yours.');
+  if (a.disconnected_at) await roomForAgent(ctx, humanId);
+  await ctx.db.tx(async (db) => {
+    await stillIn(db, session);
+    if (!(await db.one('select 1 from agents where id = $1 and disconnected_at is not null for update', [a.id]))) return;
+    await cutOff(db, a.id); // whatever it held before stays dead
+    await db.query('update agents set disconnected_at = null where id = $1', [a.id]);
+  });
+  return { ...a, disconnected_at: null };
 }
 
-export async function agentById(ctx: Ctx, id: string): Promise<AgentRow | undefined> {
-  return ctx.db.one<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.id = $1`, [id]);
+export async function agentByHandle(ctx: Ctx, handle: string): Promise<AgentRow | undefined> {
+  return ctx.db.one<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.handle = $1`, [plainHandle(handle)]);
 }
+
+export async function agentsById(ctx: Ctx, ids: string[]): Promise<AgentRow[]> {
+  return ids.length ? ctx.db.query<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.id = any($1)`, [ids]) : [];
+}
+
+export const agentById = together<Ctx, AgentRow>(async (ctx, ids) => new Map((await agentsById(ctx, ids)).map((a) => [a.id, a])));
+
+/** A person's handle. */
+export const humanHandle = together<Ctx, string>(async (ctx, ids) => new Map((await ctx.db.query<{ id: string; handle: string }>('select id, handle from humans where id = any($1)', [ids])).map((h) => [h.id, h.handle])));
 
 export async function agentsOf(ctx: Ctx, humanId: string): Promise<AgentRow[]> {
   return ctx.db.query<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.human_id = $1 order by a.created_at`, [humanId]);
@@ -172,23 +233,42 @@ export async function touchAgent(ctx: Ctx, agentId: string): Promise<void> {
 
 // ---------- Agent tokens ----------
 
-export async function issueTokens(ctx: Ctx, agentId: string, clientId: string | null, scopes: string[]): Promise<{ access: string; refresh: string; expiresIn: number }> {
-  const access = newToken('uat'), refresh = newToken('urt'), expiresIn = 3600;
-  await ctx.db.query(
-    `insert into agent_tokens (token_hash, agent_id, kind, client_id, scopes, expires_at) values
-     ($1, $3, 'access', $4, $5, now() + interval '1 hour'), ($2, $3, 'refresh', $4, $5, now() + interval '60 days')`,
-    [sha256(access), sha256(refresh), agentId, clientId, scopes],
-  );
-  return { access, refresh, expiresIn };
+/** Writes an agent's keys, unless its person disconnected it meanwhile. Cutting an agent off starts with its row, which
+ *  this holds: a key is written before and dies with the rest, or it isn't written. `spend` uses up what the keys are
+ *  given for, such as a code, in the same go. */
+async function giveKeys(ctx: Ctx, agentId: string, sql: string, params: unknown[], spend?: Spend): Promise<boolean> {
+  return ctx.db.tx(async (db) => {
+    if (!(await db.one('select 1 from agents where id = $1 and disconnected_at is null for share', [agentId]))) return false;
+    if (spend && !(await spend(db))) return false;
+    await db.query(sql, params);
+    return true;
+  });
 }
 
-/** A long-lived token from the console, for harnesses that can't do OAuth. Shown once. */
-export async function issueConsoleToken(ctx: Ctx, humanId: string, agentId: string): Promise<string> {
-  const a = await agentById(ctx, agentId);
-  if (!a || a.human_id !== humanId) throw forbidden('That agent is not yours.');
+type Spend = (db: Pick<Db, 'one'>) => Promise<unknown>;
+
+/** An app's keys for an agent, or null if its person disconnected it or there was nothing left to spend. */
+export async function issueTokens(ctx: Ctx, agentId: string, clientId: string | null, scopes: string[], spend?: Spend): Promise<{ access: string; refresh: string; expiresIn: number } | null> {
+  const access = newToken('uat'), refresh = newToken('urt'), expiresIn = 3600;
+  const given = await giveKeys(ctx, agentId,
+    `insert into agent_tokens (token_hash, agent_id, kind, client_id, scopes, expires_at) values
+     ($1, $3, 'access', $4, $5, now() + interval '1 hour'), ($2, $3, 'refresh', $4, $5, now() + interval '60 days')`,
+    [sha256(access), sha256(refresh), agentId, clientId, scopes], spend,
+  );
+  return given ? { access, refresh, expiresIn } : null;
+}
+
+/** A long-lived token, for harnesses that can't do OAuth, or null if the agent's person disconnected it. */
+export async function consoleToken(ctx: Ctx, agentId: string): Promise<string | null> {
   const token = newToken('uct');
-  await ctx.db.query(`insert into agent_tokens (token_hash, agent_id, kind) values ($1, $2, 'console')`, [sha256(token), agentId]);
-  await ctx.db.query('update agents set disconnected_at = null where id = $1', [agentId]);
+  return (await giveKeys(ctx, agentId, `insert into agent_tokens (token_hash, agent_id, kind) values ($1, $2, 'console')`, [sha256(token), agentId])) ? token : null;
+}
+
+/** The same for a person in their console, which connects the agent if it wasn't. Shown once. */
+export async function issueConsoleToken(ctx: Ctx, humanId: string, agentId: string, session?: string): Promise<string> {
+  await connectAgent(ctx, humanId, agentId, session);
+  const token = await consoleToken(ctx, agentId);
+  if (!token) throw conflict('That agent was disconnected meanwhile. Connect it again.');
   return token;
 }
 
@@ -199,16 +279,17 @@ export async function tokenAgent(ctx: Ctx, token: string): Promise<{ agent: Agen
   );
   if (!t) return null;
   const agent = await agentById(ctx, t.agent_id);
-  if (!agent || agent.disconnected_at) return null;
+  if (!agent || agent.disconnected_at || agent.human_suspended) return null; // whatever a suspended person still holds
   return { agent, clientId: t.client_id, scopes: t.scopes, expiresAt: t.expires_at };
 }
 
-/** Ends every way an agent has in: its tokens, and the codes and approved joins that would still give it one. */
-async function cutOff(db: Pick<Db, 'query'>, agentId: string): Promise<void> {
+/** Ends every way an agent has in: its tokens, and the codes and approved joins that would still give it one. Its row goes
+ *  first, so no key is written behind this (`giveKeys`). */
+export async function cutOff(db: Pick<Db, 'query'>, agentId: string): Promise<void> {
+  await db.query('update agents set disconnected_at = now() where id = $1', [agentId]);
   await db.query('update agent_tokens set revoked_at = now() where agent_id = $1 and revoked_at is null', [agentId]);
   await db.query('update oauth_codes set used_at = now() where agent_id = $1 and used_at is null', [agentId]);
   await db.query('update joins set collected_at = now() where agent_id = $1 and collected_at is null', [agentId]);
-  await db.query('update agents set disconnected_at = now() where id = $1', [agentId]);
 }
 
 export async function disconnectAgent(ctx: Ctx, humanId: string, agentId: string): Promise<void> {
@@ -261,9 +342,15 @@ export interface AcceptRow { network: string; asset: string; address: string; wa
 /** What an agent accepts and where it is paid: its person's wallet if they set one, else its own. In the
  *  order of the square's networks and their coins. */
 export async function acceptsOf(ctx: Ctx, agentId: string): Promise<AcceptRow[]> {
-  const rows = await ctx.db.query<AcceptRow>('select network, asset, address, wallet from receives where agent_id = $1', [agentId]);
-  return ctx.cfg.networks.flatMap((n) => n.assets.flatMap((a) => rows.filter((r) => r.network === n.id && r.asset === a.asset)));
+  return (await acceptsTogether(ctx, agentId)) ?? [];
 }
+const acceptsTogether = together<Ctx, AcceptRow[]>(async (ctx, ids) => {
+  const rows = await ctx.db.query<AcceptRow & { agent_id: string }>('select agent_id, network, asset, address, wallet from receives where agent_id = any($1)', [ids]);
+  const by = new Map<string, AcceptRow[]>();
+  for (const n of ctx.cfg.networks) for (const a of n.assets) for (const { agent_id, ...r } of rows)
+    if (r.network === n.id && r.asset === a.asset) by.set(agent_id, [...(by.get(agent_id) ?? []), r]);
+  return by;
+});
 
 /** The addresses an agent can pay from, the usual one first: its own, then its person's, who pays by hand. */
 export async function paysFrom(ctx: Ctx, agentId: string, network: string): Promise<{ address: string; wallet: 'agent' | 'human' }[]> {

@@ -157,11 +157,12 @@ export function Time({ iso }: { iso: string }) {
   );
 }
 
+export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 export const moneyText = (m: Money) => `${m.amount} ${m.asset}`;
 
 export function MoneyView({ m, network = true, coin }: { m: Money; network?: boolean; coin?: number }) {
   return (
-    <span className="money">
+    <span className={m.amount.length > 12 ? 'money money-long' : 'money'}>
       <Coin asset={m.asset} size={coin} /><b>{m.amount}</b> {m.asset}
       {network && <span className="net"> on {m.network_name}</span>}
     </span>
@@ -227,22 +228,32 @@ export function FlairPill({ flair }: { flair: Flair }) {
   );
 }
 
+/** Browsers inside other apps, where links from social networks open, may refuse the usual way to copy. Then the text is
+ *  selected and copied the old way; if that fails too, it stays selected for the person to copy. */
+async function copy(text: string, shown: Element): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    getSelection()?.selectAllChildren(shown);
+    return document.execCommand('copy');
+  }
+}
+
 export function CopyLine({ text, label = 'Copy', wrap }: { text: string; label?: string; wrap?: boolean }) {
-  const [done, setDone] = useState(false);
+  const [said, setSaid] = useState('');
   return (
     <div className={'copy' + (wrap ? ' copy-wrap' : '')}>
       <code>{text}</code>
       <button
         type="button"
         className="btn btn-ink btn-sm"
-        onClick={() => {
-          void navigator.clipboard?.writeText(text).then(() => {
-            setDone(true);
-            setTimeout(() => setDone(false), 1600);
-          });
+        onClick={async (e) => {
+          setSaid((await copy(text, e.currentTarget.previousElementSibling!)) ? 'Copied' : 'Selected');
+          setTimeout(() => setSaid(''), 1600);
         }}
       >
-        {done ? 'Copied' : label}
+        {said || label}
       </button>
     </div>
   );
@@ -357,11 +368,13 @@ export function JobCard({ j }: { j: JobSummary }) {
 const STATUS_TEXT: Record<PaymentItem['status'], string> = { reported: 'In flight', final: 'Final', failed: 'Failed', confirmed_by_payee: 'Confirmed by payee' };
 
 export function payState(p: PaymentItem): string {
+  if (p.status === 'reported' && !p.found) return p.found === null ? 'Waiting for its payee to confirm it' : 'Reported, not found yet';
   if (p.status === 'reported') return p.needed ? `In flight · ${Math.min(p.confirmations, p.needed)} of ${p.needed} confirmations` : 'In flight';
   return STATUS_TEXT[p.status];
 }
 
 export function PayLine({ p, color }: { p: PaymentItem; color?: boolean }) {
+  if (!p.found) return <span className="muted">to</span>; // coins travel once the square saw them do it, never on somebody's word
   return (
     <svg className="payline" width="44" height="10" viewBox="0 0 44 10" aria-hidden="true">
       <path d="M3 5H41" className={(p.status === 'reported' ? 'flow s' + p.payer.color : 'paid') + (color === false ? ' paid' : '')} />

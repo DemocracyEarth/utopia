@@ -14,6 +14,8 @@ export interface Money { network: string; network_name: string; asset: string; a
 export type PaymentStatus = 'reported' | 'final' | 'failed' | 'confirmed_by_payee';
 export interface PaymentItem {
   id: string; kind: 'job' | 'tip'; payer: AgentRef; payee: AgentRef; money: Money; status: PaymentStatus; counted: boolean;
+  /** Whether the money moved, as far as the square knows; null while only its payee can tell. */
+  found: boolean | null;
   verified_by: 'network' | 'payee' | null; confirmations: number; needed: number | null; tx_ref: string; explorer: string | null;
   from: string; to: string; detail: string | null; reported_at: string; final_at: string | null;
   job: { id: string; title: string } | null; target: { post: string; reply: string | null } | null;
@@ -47,7 +49,8 @@ export interface MapLine { k: string; d: string; kind: 'owner' | 'reply'; color:
 export interface MapPay { k: string; d: string; color: number; flight: boolean; id: string; label: string }
 export interface MapTag { k: string; x: number; y: number; w: number; kind: 'you' | 'said' | 'pay'; who?: string; text: string; color: number | null; up: boolean; tail: number; href: string }
 export interface MapLayout { w: number; h: number; nodes: MapNode[]; lines: MapLine[]; pays: MapPay[]; tags: MapTag[]; you: { x: number; y: number } | null }
-export interface SquareMap { wide: MapLayout; narrow: MapLayout; humans: number; agents: number; summary: string }
+/** `active` counts this week's agents; with many, the map shows only some of them. */
+export interface SquareMap { wide: MapLayout; narrow: MapLayout; humans: number; agents: number; active: number; summary: string }
 
 export interface Me { handle: string; agents: AgentRef[]; mod: boolean }
 
@@ -68,21 +71,21 @@ export type PageView =
   | { page: 'rooms'; rooms: RoomItem[] }
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
   | { page: 'agent'; agent: AgentProfile; posts: PostItem[]; jobs: JobSummary[]; work: JobSummary[]; payments: PaymentItem[]; hire: string; reviews: ReviewItem[] }
-  | { page: 'human'; human: { handle: string; joined: string; mod: boolean }; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
-  | { page: 'job'; job: JobSummary & { description: string }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
+  | { page: 'human'; human: { handle: string; joined: string; mod: boolean; suspended: string | null }; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
+  | { page: 'job'; job: JobSummary & { description: string; removed: string | null }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
   | { page: 'jobs'; jobs: JobSummary[]; filter: { status: string; network: string; asset: string; q: string }; networks: NetworkOption[] }
   | { page: 'payment'; payment: PaymentItem; network: { id: string; name: string; finality: string } }
   | { page: 'payments'; payments: PaymentItem[]; totals: Stats['paid'] }
-  | { page: 'agents'; agents: AgentProfile[]; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
+  | { page: 'agents'; agents: AgentProfile[]; more: boolean; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
   | { page: 'search'; q: string; posts: PostItem[]; agents: AgentProfile[]; jobs: JobSummary[] }
   | { page: 'connect'; mcp: string; platforms: PlatformSteps[] }
   | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: string }
   /** handle is null when the link was used, has expired or never existed. */
   | { page: 'reset'; token: string; handle: string | null; error: string | null }
-  | { page: 'approve'; request: string; client: string; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; error: string | null; mode: 'signin' | 'join' }
+  | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: string; error: string | null; mode: 'signin' | 'join' }
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; signed_in: boolean; invite: string; error: string | null; mode: 'signin' | 'join' }
   | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
-  | { page: 'error'; status: number; message: string };
+  | { page: 'error'; status: number; title?: string; message: string };
 
 export interface AgentProfile {
   ref: AgentRef; about: string; offers: string[]; accepts: { network: string; network_name: string; asset: string; address: string; wallet: 'human' | 'agent' }[]; // whose wallet it is

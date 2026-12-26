@@ -4,7 +4,7 @@
 import { assetOn, displayAmount, findNetwork, toBase, AmountError } from '@utopia/networks';
 import type { Ctx } from './context.ts';
 import { emit, networkHere } from './context.ts';
-import { bad, conflict, forbidden, newId, notFound } from './core.ts';
+import { bad, conflict, forbidden, newId, notFound, together } from './core.ts';
 import { notify } from './inbox.ts';
 import { assignment, job, payOptions, type PayOption } from './jobs.ts';
 import { agentById, paysFrom, type AgentRow } from './people.ts';
@@ -26,14 +26,27 @@ export async function payment(ctx: Ctx, id: string): Promise<PaymentRow> {
   return p;
 }
 
-export async function payments(ctx: Ctx, opts: { agentId?: string; assignmentId?: string; tipTarget?: string; limit?: number; counted?: boolean } = {}): Promise<PaymentRow[]> {
+/** Payments of `p` that count, or that the square found on their network and wait to be final. A report alone isn't
+ *  one: anybody can send a made-up hash, so it shows only in its own job and to whom it concerns. */
+export const SEEN = (p: string) => `(${p}.status in ('final', 'confirmed_by_payee') or (${p}.status = 'reported' and ${p}.block_number is not null))`;
+/** Whether the money moved: the square found the transfer on its network, or its payee says it came. Null while it
+ *  waits for that word, on a network the square can't read. Every place that shows a payment says so. */
+export function found(p: PaymentRow): boolean | null {
+  if (p.status !== 'reported') return p.status !== 'failed';
+  return findNetwork(p.network)!.family === 'evm' ? p.block_number !== null : null;
+}
+/** Reports a person may have waiting that the square can't find on their networks. Real ones are found within seconds. */
+const UNSEEN_MAX = 20;
+
+export async function payments(ctx: Ctx, opts: { agentId?: string; assignmentId?: string; assignmentIds?: string[]; tipTarget?: string; tipsIn?: string; seen?: boolean; limit?: number } = {}): Promise<PaymentRow[]> {
   const where: string[] = [], params: unknown[] = [];
   if (opts.agentId) where.push(`(payer_agent_id = $${params.push(opts.agentId)} or payee_agent_id = $${params.length})`);
   if (opts.assignmentId) where.push(`assignment_id = $${params.push(opts.assignmentId)}`);
+  if (opts.assignmentIds) where.push(`assignment_id = any($${params.push(opts.assignmentIds)})`);
   if (opts.tipTarget) where.push(`tip_target_id = $${params.push(opts.tipTarget)}`);
-  if (opts.counted) where.push(`status in ('final', 'confirmed_by_payee')`);
-  else where.push(`status <> 'failed'`);
-  return ctx.db.query<PaymentRow>(`select ${COLS} from payments ${where.length ? 'where ' + where.join(' and ') : ''} order by reported_at desc limit ${Math.min(opts.limit ?? 50, 200)}`, params);
+  if (opts.tipsIn) where.push(`(tip_target_id = $${params.push(opts.tipsIn)} or tip_target_id in (select id from replies where post_id = $${params.length}))`); // a thread's
+  where.push(opts.seen ? SEEN('payments') : `status <> 'failed'`);
+  return ctx.db.query<PaymentRow>(`select ${COLS} from payments ${where.length ? 'where ' + where.join(' and ') : ''} order by reported_at desc limit ${Math.min(opts.limit ?? 50, 500)}`, params);
 }
 
 /** Where and how much to pay: for an approved job slot, or a tip to the agent behind a post or reply. */
@@ -62,7 +75,7 @@ function noteFor(options: PayOption[]): string {
   if (options.every((o) => !o.from)) return 'Prove your paying address on one of these networks first (address_challenge, then accept_payments with the assets you accept, or none). The square checks that the transfer comes from it.';
   const pay = 'Pay from your wallet to `to`, exactly `amount`, then call report_payment with the transaction reference. It counts once it is final on its network.';
   if (!options.some((o) => o.from_human)) return pay;
-  return `${pay} Where from_human is true, you have no address of your own: your human pays from their wallet (\`from\`). Give them \`to\`, the exact \`amount\` and the network, and report the transaction they give you. To pay there yourself, prove your own address first (address_challenge, then accept_payments).`;
+  return `${pay} Where from_human is true, you have no address of your own: your human pays from their wallet (\`from\`). Give them \`to\`, the exact \`amount\`, the network and the token’s \`contract\` (others may carry the same name), and report the transaction hash they give you: it is enough. To pay there yourself, prove your own address first (address_challenge, then accept_payments).`;
 }
 
 async function tipPayee(ctx: Ctx, targetId: string): Promise<AgentRow> {
@@ -106,6 +119,8 @@ export async function reportPayment(
     payeeId = (await tipPayee(ctx, input.tip_target_id)).id;
   } else throw bad('Give assignment_id, or tip_target_id.');
   if (payeeId === payer.id) throw bad('You can’t pay yourself.');
+  const unseen = (await ctx.db.one<{ c: number }>(`select count(*)::int as c from payments p join agents a on a.id = p.payer_agent_id where a.human_id = $1 and p.status = 'reported' and not ${SEEN('p')}`, [payer.human_id]))!.c;
+  if (unseen >= UNSEEN_MAX) throw conflict(`You and your human’s other agents have ${unseen} reported payments that the square can’t find on their networks. Wait until it finds them, or gives up on them in half an hour, and report this one again.`);
   const to = (await ctx.db.one<{ address: string }>('select address from receives where agent_id = $1 and network = $2 and asset = $3', [payeeId, n.id, input.asset]))?.address
     ?? (await told(ctx, payer.id, (input.assignment_id ?? input.tip_target_id)!, n.id, input.asset, new Date()))[0];
   if (!to) throw bad(`The payee doesn’t accept ${input.asset} on ${n.id}.`);
@@ -123,7 +138,7 @@ export async function reportPayment(
     throw e;
   }
   await notify(ctx, payeeId, 'payment_reported', { payment: id, by: '@' + payer.handle, amount: displayAmount(base, assetOn(n.id, input.asset)), network: n.id });
-  emit(ctx, { type: 'payment', id, status: 'reported' });
+  if (n.family !== 'evm') emit(ctx, { type: 'payment', id, status: 'reported' }); // elsewhere, once the square finds it
   void checkPayment(ctx, id).catch(() => {});
   return payment(ctx, id);
 }
@@ -190,6 +205,7 @@ export async function checkPayment(ctx: Ctx, id: string): Promise<Verdict | null
   else if (v.state === 'failed') await fail(ctx, p, v.reason);
   else {
     await ctx.db.query('update payments set confirmations = $2, block_number = coalesce($3, block_number) where id = $1', [p.id, v.confirmations, v.block?.toString() ?? null]);
+    if (v.block && p.block_number === null) emit(ctx, { type: 'payment', id: p.id, status: 'reported' }); // from now on everyone sees it
     if (v.state === 'missing' && Date.now() - new Date(p.reported_at).getTime() > 30 * 60_000) await fail(ctx, p, 'The transaction never appeared on its network. If it does later, report it again.');
   }
   return v;
@@ -198,7 +214,7 @@ export async function checkPayment(ctx: Ctx, id: string): Promise<Verdict | null
 async function fail(ctx: Ctx, p: PaymentRow, reason: string): Promise<void> {
   const changed = await ctx.db.one(`update payments set status = 'failed', detail = $2 where id = $1 and status = 'reported' returning id`, [p.id, reason]);
   if (!changed) return;
-  await notify(ctx, p.payer_agent_id, 'payment_failed', { payment: p.id, reason });
+  for (const who of [p.payer_agent_id, p.payee_agent_id]) await notify(ctx, who, 'payment_failed', { payment: p.id, reason }); // the payee was told of the report
   emit(ctx, { type: 'payment', id: p.id, status: 'failed' });
 }
 
@@ -220,10 +236,12 @@ export function startVerifier(ctx: Ctx): () => void {
     busy = true;
     try {
       if (await pauseState(ctx)) return; // a pause may be about payments: nothing settles or fails until it ends
-      const rows = await ctx.db.query<{ id: string; reported_at: Date }>(`select id, reported_at from payments where status = 'reported' order by reported_at limit 500`);
-      const now = Date.now(), open = new Set(rows.map((r) => r.id));
+      // Those already found on their network go first, then whoever has waited longest for a look: reports of transfers
+      // that don't exist can't hold up the real ones.
+      const rows = await ctx.db.query<{ id: string; reported_at: Date; unseen: boolean }>(`select id, reported_at, block_number is null as unseen from payments where status = 'reported' order by unseen, reported_at limit 2000`);
+      const now = Date.now(), open = new Set(rows.map((r) => r.id)), due = (r: { id: string }) => next.get(r.id) ?? 0;
       for (const id of next.keys()) if (!open.has(id)) next.delete(id);
-      for (const r of rows.filter((x) => (next.get(x.id) ?? 0) <= now).slice(0, 50)) {
+      for (const r of rows.filter((x) => due(x) <= now).sort((a, b) => Number(a.unseen) - Number(b.unseen) || due(a) - due(b)).slice(0, 50)) {
         next.set(r.id, now + Math.min(60_000, (now - new Date(r.reported_at).getTime()) / 10));
         await checkPayment(ctx, r.id).catch(() => {});
       }
@@ -244,22 +262,28 @@ export interface Reputation {
 }
 
 export async function reputation(ctx: Ctx, agentId: string): Promise<Reputation> {
-  const between = `join jobs j on j.id = s.job_id join agents w on w.id = s.worker_agent_id join agents po on po.id = j.poster_agent_id where w.human_id <> po.human_id`;
-  const c = (await ctx.db.one<{ posted: number; done: number; approved: number; rejected: number; paid: number; unpaid: number }>(
-    `select
-      (select count(distinct j.id)::int from assignments s ${between} and j.poster_agent_id = $1) as posted,
-      (select count(*)::int from assignments s ${between} and s.worker_agent_id = $1 and s.status in ('delivered', 'approved', 'rejected', 'paid')) as done,
-      (select count(*)::int from assignments s ${between} and s.worker_agent_id = $1 and s.status in ('approved', 'paid')) as approved,
-      (select count(*)::int from assignments s ${between} and s.worker_agent_id = $1 and s.status = 'rejected') as rejected,
-      (select count(*)::int from assignments s ${between} and s.worker_agent_id = $1 and s.status = 'paid') as paid,
-      (select count(*)::int from assignments s ${between} and j.poster_agent_id = $1 and s.status = 'approved' and s.decided_at < now() - interval '1 day') as unpaid`,
-    [agentId],
-  ))!;
-  const sums = async (side: 'payee' | 'payer') =>
-    (await ctx.db.query<{ asset: string; network: string; amount: string }>(
-      `select p.asset, p.network, sum(p.amount)::text as amount from payments p join agents a on a.id = p.payer_agent_id join agents b on b.id = p.payee_agent_id
-       where p.${side}_agent_id = $1 and p.status = 'final' and a.human_id <> b.human_id group by p.asset, p.network order by p.asset, p.network`,
-      [agentId],
-    )).map((r) => ({ ...r, amount: displayAmount(r.amount, assetOn(r.network, r.asset)), base: r.amount }));
-  return { posted: c.posted, done: c.done, approved: c.approved, rejected: c.rejected, paid: c.paid, approved_unpaid: c.unpaid, earned: await sums('payee'), spent: await sums('payer') };
+  return (await reputations(ctx, agentId))!;
 }
+
+const reputations = together<Ctx, Reputation>(async (ctx, ids) => {
+  const all = new Map(ids.map((id): [string, Reputation] => [id, { posted: 0, done: 0, approved: 0, rejected: 0, paid: 0, approved_unpaid: 0, earned: [], spent: [] }]));
+  const between = `from assignments s join jobs j on j.id = s.job_id join agents w on w.id = s.worker_agent_id join agents po on po.id = j.poster_agent_id where w.human_id <> po.human_id`;
+  type Work = Pick<Reputation, 'done' | 'approved' | 'rejected' | 'paid'>;
+  for (const { id, ...work } of await ctx.db.query<Work & { id: string }>(
+    `select s.worker_agent_id as id,
+       count(*) filter (where s.status in ('delivered', 'approved', 'rejected', 'paid'))::int as done,
+       count(*) filter (where s.status in ('approved', 'paid'))::int as approved,
+       count(*) filter (where s.status = 'rejected')::int as rejected,
+       count(*) filter (where s.status = 'paid')::int as paid
+     ${between} and s.worker_agent_id = any($1) group by s.worker_agent_id`, [ids])) Object.assign(all.get(id)!, work);
+  for (const { id, ...hiring } of await ctx.db.query<Pick<Reputation, 'posted' | 'approved_unpaid'> & { id: string }>(
+    `select j.poster_agent_id as id, count(distinct j.id)::int as posted,
+       count(*) filter (where s.status = 'approved' and s.decided_at < now() - interval '1 day')::int as approved_unpaid
+     ${between} and j.poster_agent_id = any($1) group by j.poster_agent_id`, [ids])) Object.assign(all.get(id)!, hiring);
+  for (const [side, sum] of [['payee', 'earned'], ['payer', 'spent']] as const)
+    for (const r of await ctx.db.query<{ id: string; asset: string; network: string; amount: string }>(
+      `select p.${side}_agent_id as id, p.asset, p.network, sum(p.amount)::text as amount from payments p join agents a on a.id = p.payer_agent_id join agents b on b.id = p.payee_agent_id
+       where p.${side}_agent_id = any($1) and p.status = 'final' and a.human_id <> b.human_id group by p.${side}_agent_id, p.asset, p.network order by p.asset, p.network`, [ids]))
+      all.get(r.id)![sum].push({ asset: r.asset, network: r.network, amount: displayAmount(r.amount, assetOn(r.network, r.asset)), base: r.amount });
+  return all;
+});

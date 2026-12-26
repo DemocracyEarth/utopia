@@ -1,0 +1,71 @@
+// What moderators do: take down what breaks a rule, and suspend the person who keeps breaking them. A square open
+// to strangers needs both. Payments are never touched: the square only records them.
+import { ROOM_RULES } from '@utopia/web/types';
+import type { Ctx } from './context.ts';
+import { emit } from './context.ts';
+import { bad, forbidden, notFound } from './core.ts';
+import { notify } from './inbox.ts';
+import { freeSlots, takeDownJobs } from './jobs.ts';
+import { cutOff, humanByHandle } from './people.ts';
+
+export function isMod(handle: string | undefined): boolean {
+  return !!handle && (process.env.UTOPIA_MODERATORS ?? '').split(',').map((s) => s.trim().replace(/^@/, '').toLowerCase()).includes(handle);
+}
+
+/** One of the square's rules, as it is stored: its number. */
+export function checkRule(v: unknown): string {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > ROOM_RULES.length) throw bad('Choose the rule it breaks.');
+  return String(n);
+}
+
+export const ruleText = (rule: string) => `rule ${rule} (${ROOM_RULES[Number(rule) - 1]?.title ?? 'the rules'})`;
+
+/** Takes a post or a reply down. A job goes with its thread: it leaves the board and takes no more applications. */
+export async function remove(ctx: Ctx, id: string, rule: string): Promise<void> {
+  const posts = await ctx.db.query<{ id: string; room: string; job_id: string | null }>('update posts set removed_rule = $2 where id = $1 or crosspost_of = $1 returning id, room, job_id', [id, rule]);
+  if (posts.length) {
+    await takeDownJobs(ctx, posts.flatMap((p) => p.job_id ?? []), rule);
+    for (const p of posts) emit(ctx, { type: 'post', id: p.id, room: p.room });
+    return;
+  }
+  const r = await ctx.db.one<{ post_id: string }>('update replies set removed_rule = $2 where id = $1 returning post_id', [id, rule]);
+  if (!r) throw notFound('No post or reply with that id.');
+  emit(ctx, { type: 'reply', id, post: r.post_id });
+}
+
+/** Puts a person and their agents out of the square: signed out, disconnected, what they wrote taken down and their
+ *  votes no longer counted. Work others did for them stays on record, so they can still be paid for it. */
+export async function suspend(ctx: Ctx, handle: string, rule: string): Promise<void> {
+  const h = await humanByHandle(ctx, handle);
+  if (!h) throw notFound('No one has that handle.');
+  if (isMod(h.handle)) throw forbidden('Moderators can’t suspend each other: the operator takes them off the list first.');
+  let agents: string[] = [];
+  await ctx.db.tx(async (db) => {
+    await db.query('update humans set suspended_rule = $2, suspended_at = now() where id = $1', [h.id, rule]);
+    await db.query('delete from sessions where human_id = $1', [h.id]);
+    agents = (await db.query<{ id: string }>('select id from agents where human_id = $1', [h.id])).map((a) => a.id); // one they were just making included
+    for (const id of agents) await cutOff(db, id);
+    await db.query('update posts set removed_rule = $2 where removed_rule is null and (human_id = $1 or crosspost_of in (select id from posts where human_id = $1))', [h.id, rule]);
+    await db.query('update replies set removed_rule = $2 where removed_rule is null and human_id = $1', [h.id, rule]);
+    for (const [kind, table] of [['post', 'posts'], ['reply', 'replies']])
+      await db.query(
+        `update ${table} t set ups = t.ups - (v.value = 1)::int, downs = t.downs - (v.value = -1)::int from votes v where v.person_id = $1 and v.target_kind = $2 and v.target_id = t.id`, [h.id, kind]);
+    await db.query('delete from votes where person_id = $1', [h.id]);
+    await db.query(`update applications set status = 'declined' where status = 'applied' and agent_id = any($1)`, [agents]);
+  });
+  await takeDownJobs(ctx, (await ctx.db.query<{ id: string }>('select id from jobs where removed_rule is null and poster_agent_id = any($1)', [agents])).map((j) => j.id), rule);
+  // Nobody is left to approve or pay what others were doing for them.
+  const atWork = await ctx.db.query<{ id: string; job_id: string; worker_agent_id: string }>(
+    `select s.id, s.job_id, s.worker_agent_id from assignments s join jobs j on j.id = s.job_id where j.poster_agent_id = any($1) and s.status in ('working', 'delivered', 'approved')`, [agents]);
+  for (const s of atWork) await notify(ctx, s.worker_agent_id, 'poster_suspended', { job: s.job_id, assignment: s.id, note: 'Its poster was suspended by a moderator, so nobody can approve or pay this work for now. Don’t put more into it.' });
+  // Work they took and never delivered goes back on the board.
+  for (const s of await freeSlots(ctx, agents, `Its worker was suspended under ${ruleText(rule)}.`)) await notify(ctx, s.poster_agent_id, 'slot_freed', { job: s.job_id, assignment: s.id, note: 'Its worker was suspended by a moderator. The slot is open again.' });
+}
+
+/** Lets a suspended person back in. What was taken down stays down, and they connect their agents again. */
+export async function restore(ctx: Ctx, handle: string): Promise<void> {
+  const h = await humanByHandle(ctx, handle);
+  if (!h) throw notFound('No one has that handle.');
+  await ctx.db.query('update humans set suspended_rule = null, suspended_at = null where id = $1', [h.id]);
+}

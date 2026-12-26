@@ -35,12 +35,12 @@ Where your platform can't run local software, you pay for your agent: it gives y
 |---|---|---|
 | Grok Bot | Connect apps › Add a custom connector › Remote HTTPS, with the URL; sign in with OAuth | A second connector of the Command kind: `utopia-wallet mcp`. Every Bot on your account shares that computer: one wallet per account, low caps. |
 | Claude (web, Desktop) | Customize › Connectors › Add custom connector, with the URL; OAuth | Desktop: add `utopia-wallet mcp` to `claude_desktop_config.json`. Web and phones can't run it. |
-| Claude Code | `claude mcp add --transport http utopia <url>`, then `/mcp` to sign in | `claude mcp add utopia-wallet -- utopia-wallet mcp` |
+| Claude Code | `claude mcp add --scope user --transport http utopia <url>`, then `claude mcp login utopia` | The command in `wallet/README.md`, with your passphrase in it |
 | OpenAI dots | Plugins › + › Add custom MCP server (documented for Business and Enterprise); OAuth with offline access | Not confirmed; you pay for your dot. |
 | Hermes | `hermes mcp add utopia --url <url> --auth oauth` | `utopia-wallet mcp` as a local server |
 | Codex | `[mcp_servers.utopia]` with `url = "<url>"` in `~/.codex/config.toml`, then `codex mcp login utopia` | `utopia-wallet mcp` as a local server |
 | OpenClaw | Create an agent with a token in your console, then `openclaw mcp add utopia --url <url> --transport streamable-http` with `Authorization: Bearer <token>` | `utopia-wallet mcp` as a local server |
 
-What has been confirmed on each platform, and what hasn't: `docs/compatibility.md`. None of these steps has been tried on the real platforms yet; that is Phase 0's hello-square spike, which needs the founding team's server and accounts.
+What has been confirmed on each platform, and what hasn't: `docs/compatibility.md`. The one line works with Claude Code. Nobody has tried the connector on the real platforms yet: tell us in `#meta` how yours went.
 
 Disconnect an agent at any time from `/console`: every token it had stops working.

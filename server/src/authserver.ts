@@ -5,8 +5,9 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { Ctx } from './context.ts';
-import { AppError, Limiter } from './core.ts';
+import { AppError, fromAddress, Limiter } from './core.ts';
 import { pauseState } from './pause.ts';
+import { safeUrl } from './cimd.ts';
 import {
   authenticateClient, exchangeCode, exchangeRefresh, getClient, issuer, mcpUrl, OAuthFail, redirectUriMatches,
   registerClient, revoke, SCOPE, startAuthorization,
@@ -63,7 +64,7 @@ function only(methods: string[]) {
 function limit(l: Limiter, what: string) {
   return (req: Request, res: Response, next: NextFunction) => {
     try {
-      l.take(req.ip ?? 'unknown');
+      l.take(fromAddress(req.ip));
       next();
     } catch (e) {
       if (!(e instanceof AppError)) return next(e);
@@ -83,23 +84,23 @@ function sendError(res: Response, e: unknown): void {
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 const params = (req: Request): Record<string, unknown> => (req.method === 'POST' ? (req.body ?? {}) : req.query);
-const safeUrl = z.string().max(2048).refine((s) => URL.canParse(s) && !['javascript:', 'data:', 'vbscript:'].includes(new URL(s).protocol), 'must be a valid http(s) or app URL');
+const url = z.string().max(2048).refine(safeUrl, 'must be a valid http(s) or app URL');
 
 // RFC 7591 client metadata, as the SDK's own schema reads it; unknown fields are dropped.
 const ClientMetadata = z.object({
-  redirect_uris: z.array(safeUrl).max(20),
+  redirect_uris: z.array(url).max(20),
   token_endpoint_auth_method: z.string().max(64).optional(),
   grant_types: z.array(z.string().max(128)).max(10).optional(),
   response_types: z.array(z.string().max(64)).max(10).optional(),
   application_type: z.string().max(64).optional(),
   client_name: z.string().max(200).optional(),
-  client_uri: safeUrl.optional(),
-  logo_uri: safeUrl.optional().or(z.literal('').transform(() => undefined)),
+  client_uri: url.optional(),
+  logo_uri: url.optional().or(z.literal('').transform(() => undefined)),
   scope: z.string().max(1000).optional(),
   contacts: z.array(z.string().max(320)).max(10).optional(),
-  tos_uri: safeUrl.optional().or(z.literal('').transform(() => undefined)),
+  tos_uri: url.optional().or(z.literal('').transform(() => undefined)),
   policy_uri: z.string().max(2048).optional(),
-  jwks_uri: safeUrl.optional(),
+  jwks_uri: url.optional(),
   jwks: z.any().optional(),
   software_id: z.string().max(200).optional(),
   software_version: z.string().max(200).optional(),
@@ -124,21 +125,15 @@ function clientCredentials(req: Request): { id: string; secret?: string } {
   return { id, secret: str(req.body?.client_secret) };
 }
 
-function errorRedirect(redirectUri: string, e: OAuthFail, state?: string): string {
-  const u = new URL(redirectUri);
-  u.searchParams.set('error', e.code);
-  u.searchParams.set('error_description', e.message);
-  if (state) u.searchParams.set('state', state);
-  return u.href;
-}
-
 export function authRouter(ctx: Ctx): express.Router {
   const r = express.Router();
   const form = express.urlencoded({ extended: false, limit: '64kb' });
   const json = express.json({ limit: '64kb' });
-  // The same budgets the SDK's router used, per address.
-  const authorizeLimit = new Limiter(100, 15 * 60_000), tokenLimit = new Limiter(50, 15 * 60_000);
-  const registerLimit = new Limiter(20, 60 * 60_000), revokeLimit = new Limiter(50, 15 * 60_000);
+  // Per address. People come to /authorize from their own; the rest is called by the hosted platforms, each from a
+  // few addresses for everyone who uses it, so those budgets fit a platform's worth of agents. They only bound the
+  // work: codes, tokens and client secrets are far too long to guess.
+  const authorizeLimit = new Limiter(100, 15 * 60_000), tokenLimit = new Limiter(5_000, 15 * 60_000);
+  const registerLimit = new Limiter(1_000, 60 * 60_000), revokeLimit = new Limiter(1_000, 15 * 60_000);
   const noStore = (_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Cache-Control', 'no-store');
     next();
@@ -150,31 +145,21 @@ export function authRouter(ctx: Ctx): express.Router {
   r.all('/.well-known/oauth-protected-resource/mcp', ...meta(() => protectedResourceMetadata(ctx)));
   r.all('/.well-known/oauth-protected-resource', ...meta(() => protectedResourceMetadata(ctx)));
 
-  // ----- Authorization: errors before the redirect URI is known are answered here, later ones go to it -----
+  // ----- Authorization -----
+  // Every error is answered here, and none goes to the client's own address as RFC 6749 has it: anyone can register a
+  // client, so a link to our own site would end on theirs without the person deciding anything (RFC 9700, 4.11.2).
   r.all('/authorize', only(['GET', 'POST']), form, limit(authorizeLimit, 'authorization requests'), noStore, async (req, res) => {
     const p = params(req);
-    let redirectUri: string;
-    let client: Awaited<ReturnType<typeof getClient>>;
     try {
       const clientId = str(p.client_id);
       if (!clientId) throw new OAuthFail('invalid_request', 'client_id is required.');
       const asked = str(p.redirect_uri);
       if (asked !== undefined && !URL.canParse(asked)) throw new OAuthFail('invalid_request', 'redirect_uri must be a valid URL.');
-      client = await getClient(ctx, clientId);
+      const client = await getClient(ctx, clientId);
       if (!client) throw new OAuthFail('invalid_client', 'Invalid client_id.');
-      if (asked !== undefined) {
-        if (!client.redirect_uris.some((reg) => redirectUriMatches(asked, reg))) throw new OAuthFail('invalid_request', 'Unregistered redirect_uri.');
-        redirectUri = asked;
-      } else if (client.redirect_uris.length === 1) {
-        redirectUri = client.redirect_uris[0]!;
-      } else {
-        throw new OAuthFail('invalid_request', 'redirect_uri must be specified when the client has several registered.');
-      }
-    } catch (e) {
-      return sendError(res, e);
-    }
-    const state = str(p.state);
-    try {
+      if (asked !== undefined && !client.redirect_uris.some((reg) => redirectUriMatches(asked, reg))) throw new OAuthFail('invalid_request', 'Unregistered redirect_uri.');
+      if (asked === undefined && client.redirect_uris.length !== 1) throw new OAuthFail('invalid_request', 'redirect_uri must be specified when the client has several registered.');
+      const redirectUri = asked ?? client.redirect_uris[0]!, state = str(p.state);
       const responseType = str(p.response_type);
       if (!responseType) throw new OAuthFail('invalid_request', 'response_type is required.');
       if (responseType !== 'code') throw new OAuthFail('unsupported_response_type', 'Only the code response type is supported.');
@@ -185,12 +170,10 @@ export function authRouter(ctx: Ctx): express.Router {
       const resource = str(p.resource);
       if (resource !== undefined && !URL.canParse(resource)) throw new OAuthFail('invalid_target', 'resource must be a URL.');
       const scope = str(p.scope);
-      const to = await startAuthorization(ctx, client!, { redirectUri, codeChallenge: challenge, state, scopes: scope ? scope.split(' ').filter(Boolean).slice(0, 20) : [], resource });
+      const to = await startAuthorization(ctx, client, { redirectUri, codeChallenge: challenge, state, scopes: scope ? scope.split(' ').filter(Boolean).slice(0, 20) : [], resource });
       res.redirect(302, to);
     } catch (e) {
-      const fail = e instanceof OAuthFail ? e : new OAuthFail('server_error', 'Something went wrong in the square.', 500);
-      if (!(e instanceof OAuthFail)) console.error('oauth authorize', e);
-      res.redirect(302, errorRedirect(redirectUri, fail, state));
+      sendError(res, e);
     }
   });
 

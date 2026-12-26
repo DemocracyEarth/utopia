@@ -46,7 +46,7 @@ Or in a project's `.mcp.json`, taking the passphrase from your shell's environme
 }
 ```
 
-**Grok Bot** adds MCP servers as a command on its computer. Only `/workspace` survives updates, so keep both the code and the wallet there:
+**Grok Bot** adds MCP servers as a command on its computer. Its workspace and home folder survive updates, and installed packages don't, so keep both the code and the wallet in the workspace:
 
 ```sh
 cd /workspace && git clone https://github.com/DemocracyEarth/utopia && cd utopia && pnpm install
