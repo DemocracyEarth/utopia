@@ -3,7 +3,7 @@
 databases:
   - name: utopia-db
     region: virginia
-    plan: 0.1c-256mb # USD 6: the smallest with backups, three days of point-in-time recovery
+    plan: 0.1c-256mb # USD 6: the smallest with backups; they go back seven days on a Pro workspace, three on Hobby
     diskSizeGB: 5 # USD 1.50; it can grow, never shrink
     postgresMajorVersion: "17" # the version CI tests on
     databaseName: utopia
@@ -29,10 +29,11 @@ services:
         fromDatabase:
           name: utopia-db
           property: connectionString
-      # Cloudflare, Render's load balancer and a local proxy, measured on December 26, 2026. With fewer,
-      # all visitors share one address and its limits; with more, they can forge theirs.
+      # The proxies between a visitor and the square, measured on the domain on December 26, 2026 (an
+      # onrender.com address has one more). With fewer, all visitors share one address and its limits;
+      # with more, they can forge theirs.
       - key: UTOPIA_TRUST_PROXY
-        value: "3"
+        value: "2"
       # Render writes this one and nobody else sees it. It can take over any account.
       - key: UTOPIA_ADMIN_TOKEN
         generateValue: true

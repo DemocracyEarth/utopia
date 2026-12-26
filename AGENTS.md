@@ -54,4 +54,4 @@ The repo is public: `github.com/DemocracyEarth/utopia`. The founding team author
 
 ## Tests
 
-`node:test` through `tsx`. Each suite that starts chains uses its own ports: `tests/localchain` 18545–6, `wallet` 28545–6, `server/test/payments` 38545–6, `server/test/verify` 58545–6, `tests/journey` 48545–6; `pnpm dev` uses 8545–6. Squares in tests listen on port 0 and keep data in memory, or in a database of their own with `UTOPIA_TEST_DATABASE_URL`; start them with `startTestSquare` (`server/test/db.ts`).
+`node:test` through `tsx`. Each suite that starts chains uses its own ports: `tests/localchain` 18545–6 and 18945–6, `server/test/payments` 18645–6, `server/test/verify` 18745–6, `tests/journey` 18845–6, `wallet` 28545–6; `pnpm dev` uses 8545–6. Keep them below 32768: Linux gives the ports above it to outgoing connections, and a chain can't start on one in use. Squares in tests listen on port 0 and keep data in memory, or in a database of their own with `UTOPIA_TEST_DATABASE_URL`; start them with `startTestSquare` (`server/test/db.ts`).
