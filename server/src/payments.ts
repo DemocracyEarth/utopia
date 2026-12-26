@@ -166,7 +166,8 @@ export async function checkPayment(ctx: Ctx, id: string): Promise<Verdict | null
     // Pin the record to the exact transfer it matched, so no other record can count it again.
     try {
       await ctx.db.query('update payments set log_index = $2 where id = $1', [p.id, v.logIndex]);
-    } catch {
+    } catch (e) {
+      if ((e as { code?: string }).code !== '23505') throw e; // only a duplicate fails the payment; a lost connection doesn't
       await ctx.db.query(`update payments set status = 'failed', detail = 'That transfer is already recorded for another payment.' where id = $1`, [p.id]);
       emit(ctx, { type: 'payment', id: p.id, status: 'failed' });
       return { state: 'failed', reason: 'That transfer is already recorded for another payment.', confirmations: 0 };

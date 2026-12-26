@@ -8,9 +8,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, InMemoryTransport, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { startSquare, type Square } from '@utopia/server';
+import type { Square } from '@utopia/server';
 import { createMcpServer, createWallet, openWallet, type Wallet } from '@utopia/wallet';
 import { createAgent, issueConsoleToken, signUp } from '../server/src/people.ts';
+import { startTestSquare } from '../server/test/db.ts';
 import { fund, mine, startLocalChains, type Started } from '../scripts/localchain/index.ts';
 
 const PORTS = { 'local-a': 48545, 'local-b': 48546 } as const;
@@ -24,7 +25,7 @@ before(async () => {
   chains = await startLocalChains({ ports: PORTS });
   process.env.UTOPIA_RPC_LOCAL_A = RPC['local-a'][0];
   process.env.UTOPIA_RPC_LOCAL_B = RPC['local-b'][0];
-  sq = await startSquare({ port: 0, dev: true, invites: ['JOURNEY'], verifyIntervalMs: 150 });
+  sq = await startTestSquare({ port: 0, dev: true, invites: ['JOURNEY'], verifyIntervalMs: 150 });
   dir = await mkdtemp(join(tmpdir(), 'utopia-journey-'));
 });
 after(async () => {
