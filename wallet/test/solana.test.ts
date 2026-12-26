@@ -1,7 +1,10 @@
 // Real payments between wallets on a local Solana (Surfpool), checked on it: what arrives, what it costs, and what
 // the wallet refuses before anything goes out.
-import { after, before, test } from 'node:test';
+import { after, before, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { base58 } from '@scure/base';
 import { assetOn } from '@utopia/networks';
 import { newKey, noSolana, startLocalSolana, type LocalSolana } from '../../scripts/localchain/solana.ts';
 import type { PayResult } from '../src/index.ts';
@@ -77,4 +80,88 @@ test('the account it opens counts as part of the fee, against what the wallet ha
 test('refuses an address that nobody has the key of: a token account, the system’s own, a token’s contract', { skip: noSolana }, async () => {
   for (const to of [sol.account(newKey().address, USDC), sol.account(from, USDC), '1'.repeat(32), from.slice(0, -2), 'nobody']) refused(await pay(to, '1'), /is not a valid Solana devnet address/);
   refused(await pay(USDC, '1'), /a token’s own contract on Solana devnet/);
+  // A token account can also be at an address that has a key.
+  const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', u64 = (n: bigint) => new Uint8Array(new BigUint64Array([n]).buffer), owner = newKey(), box = newKey();
+  sol.fund(owner.address, SOL);
+  await sol.send([owner, box],
+    { program: '1'.repeat(32), accounts: [{ address: owner.address, signs: true, writes: true }, { address: box.address, signs: true, writes: true }], data: new Uint8Array([0, 0, 0, 0, ...u64(2_039_280n), ...u64(165n), ...base58.decode(TOKEN)]) },
+    { program: TOKEN, accounts: [{ address: box.address, writes: true }, { address: USDC }], data: new Uint8Array([18, ...base58.decode(owner.address)]) });
+  for (const asset of ['USDC', 'SOL']) refused(await pay(box.address, '0.5', asset), /belongs to a program on Solana devnet/);
+});
+
+/** A server between the wallet and the local Solana. `told` answers a call with a status or a text, drops it with null,
+ *  or passes it on when it says nothing. */
+async function between(t: TestContext, told: (method: string, pass: () => Promise<string>) => Promise<string | number | null | void> | string | number | null | void) {
+  const asked: string[] = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const { method, id } = JSON.parse(body) as { method: string; id: string };
+    asked.push(method);
+    const pass = async () => (await fetch(sol.rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text();
+    const said = await told(method, pass);
+    if (said === null) return void req.socket.destroy();
+    if (typeof said === 'number') return void res.writeHead(said).end('busy');
+    res.writeHead(200, { 'content-type': 'application/json' }).end((said || (await pass())).replace(/"id":("[^"]*"|\d+)/, `"id":${JSON.stringify(id)}`));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => (server.closeAllConnections(), server.close()));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, asked };
+}
+/** A wallet with money and with these servers. */
+async function rich(t: TestContext, ...rpc: string[]) {
+  const p = await tempWallet({ networks: [NET], rpc: { [NET]: rpc } });
+  await p.w.setCaps('USDC', { per_payment: '50', per_day: '50', per_counterparty: '50' });
+  sol.fund(await p.w.address(NET), SOL, { [USDC]: 100_000_000n });
+  const buy = (to: string, amount = '1') => p.w.pay({ network: NET, asset: 'USDC', to, amount, counterparty: '@kenji/cobalt', reference: 'job_3' });
+  t.after(p.close);
+  return { ...p, buy, spent: async () => (await p.w.status()).spent_today.USDC ?? '0' };
+}
+
+test('when a server fails, is busy, says nothing or answers with an error, the next one takes its place', { skip: noSolana }, async (t) => {
+  let calls = 0;
+  const timeout = AbortSignal.timeout.bind(AbortSignal), hangs = await between(t, () => new Promise<void>(() => {}));
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => timeout(ms / 20)); // so as not to wait for real
+  const tired = await between(t, () => (++calls > 4 ? 429 : undefined)), lost = await between(t, (m) => (m === 'sendTransaction' ? '{"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"Node is behind"}}' : undefined));
+  for (const first of ['http://127.0.0.1:9', tired.url, lost.url, hangs.url]) {
+    const p = await rich(t, first, sol.rpc), to = newKey().address;
+    assert.equal((await p.w.status()).networks[0]!.balances.find((b) => b.asset === 'USDC')?.balance, '100');
+    const r = await p.buy(to);
+    assert.deepEqual([r.status, 'confirmed' in r && r.confirmed, await usdc(to)], ['sent', true, '1000000'], first);
+  }
+  assert.ok(lost.asked.includes('sendTransaction'));
+  assert.deepEqual([calls, hangs.asked.length], [5, 1], 'one that fails isn’t asked again while another answers');
+});
+
+test('a payment whose answer was lost is looked for, and says which it is if it can’t be found', { skip: noSolana }, async (t) => {
+  // It goes out, and the connection drops before the wallet hears so.
+  const drops = await between(t, async (m, pass) => (m === 'sendTransaction' ? (await pass(), null) : undefined));
+  const p = await rich(t, drops.url), to = newKey().address, r = await p.buy(to);
+  const found = (await sol.call('getSignaturesForAddress', [sol.account(to, USDC)])) as { signature: string }[];
+  assert.deepEqual([sent(r), 'confirmed' in r && r.confirmed, await usdc(to), await p.spent()], [found[0]!.signature, true, '1000000', '1']);
+
+  // Nothing answers from then on, so nobody knows: it says so, with what to look for, and it counts toward the caps.
+  let down = false;
+  const dies = await between(t, (m) => ((down ||= m === 'sendTransaction') ? 503 : undefined)), q = await rich(t, dies.url), v = await q.buy(to);
+  assert.equal(v.status, 'failed');
+  assert.match(v.status === 'failed' ? v.reason : '', /^Sending failed: .*It may have gone out after all, so it counts toward today's caps: look for \w{80,90} on Solana devnet/);
+  assert.ok(v.status === 'failed' && v.tx_ref && v.reason.includes(v.tx_ref));
+  assert.equal(await q.spent(), '1');
+});
+
+test('what fails before it goes out isn’t counted, and two that are the same transaction are one payment', { skip: noSolana }, async (t) => {
+  // The last block it knows is what a payment follows: without it there is none to send.
+  let asked = 0, kept = '';
+  const fails = await between(t, (m) => (m === 'getLatestBlockhash' && ++asked > 1 ? 503 : undefined)), p = await rich(t, fails.url), to = newKey().address, r = await p.buy(to);
+  assert.match(r.status === 'failed' ? r.reason : r.status, /^Nothing was sent: /);
+  assert.deepEqual([r.status === 'failed' && r.tx_ref, fails.asked.includes('sendTransaction'), await p.spent()], [undefined, false, '0']);
+
+  // A server that gives the same block to both, as those that remember their answers for a while do.
+  sol.fund(to, SOL, { [USDC]: 0n });
+  const same = await between(t, async (m, pass) => (m === 'getLatestBlockhash' ? (kept ||= await pass()) : undefined)), q = await rich(t, same.url);
+  const [first, second] = [await q.buy(to), await q.buy(to)];
+  sent(first);
+  assert.match(second.status === 'failed' ? second.reason : second.status, /^Nothing more was paid: Solana devnet takes this for payment pay_\w+/);
+  assert.deepEqual([await usdc(to), await q.spent()], ['1000000', '1']);
+  sent(await q.buy(to, '1.1'));
 });

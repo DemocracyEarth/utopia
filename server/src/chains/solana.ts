@@ -2,6 +2,7 @@
 // read from what each side holds before and after the transaction, which the network itself records. Its instructions
 // can't be trusted for it: a transfer doesn't always name its token, programs move money on another's behalf, and an
 // account can be closed and opened again as another token's within one transaction.
+import { createHash } from 'node:crypto';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { base58, base64, hex } from '@scure/base';
 import type { AssetDef, NetworkDef } from '@utopia/networks';
@@ -59,16 +60,36 @@ async function call(url: string, method: string, params: unknown[]): Promise<unk
 interface Held { accountIndex: number; mint: string; owner: string; uiTokenAmount: { amount: string } }
 interface Tx {
   slot: number;
-  blockTime: number | null;
+  blockTime?: number | null;
   transaction: { signatures: string[]; message: { accountKeys: { pubkey: string }[] } };
-  meta: { err: unknown; preBalances: (number | string)[]; postBalances: (number | string)[]; preTokenBalances: Held[]; postTokenBalances: Held[] };
+  meta: { err: unknown; fee: number; preBalances: (number | string)[]; postBalances: (number | string)[]; preTokenBalances: Held[]; postTokenBalances: Held[] };
 }
 
-/** What a transaction changed in how much of a coin each owner holds, account by account. */
-function changes(tx: Tx, coin: AssetDef): { owner: string; account: number; change: bigint }[] {
-  const { preBalances, postBalances, preTokenBalances, postTokenBalances } = tx.meta;
-  if (coin.kind === 'native') return tx.transaction.message.accountKeys.map((k, i) => ({ owner: k.pubkey, account: i, change: BigInt(postBalances[i]!) - BigInt(preBalances[i]!) }));
-  const held = (list: Held[], sign: bigint) => list.filter((h) => h.mint === coin.contract).map((h) => ({ owner: h.owner, account: h.accountIndex, change: sign * BigInt(h.uiTokenAmount.amount) }));
+const [TOKENS, ACCOUNTS] = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'].map((a) => base58.decode(a)) as [Uint8Array, Uint8Array];
+/** The account where an address keeps a token, which is the one that wallets pay into. It has no key: it is the first
+ *  of these hashes that isn't a point of the curve. */
+export function usual(owner: string, mint: string): string {
+  for (let bump = 255; ; bump--) {
+    const hash = createHash('sha256');
+    for (const part of [base58.decode(owner), TOKENS, base58.decode(mint), Uint8Array.of(bump), ACCOUNTS, 'ProgramDerivedAddress']) hash.update(part);
+    const at = hash.digest();
+    try {
+      ed25519.Point.fromBytes(at);
+    } catch {
+      return base58.encode(at);
+    }
+  }
+}
+
+/** What a transaction changed in how much of a coin each owner holds, account by account. The payee's is what arrives
+ *  where wallets pay them, whoever that account belongs to now: a payee can give it away and say they weren't paid.
+ *  Nothing else is theirs, not even another account in their name, which their wallet may not show. */
+function changes(tx: Tx, coin: AssetDef, payee: string[]): { owner: string; account: number; change: bigint }[] {
+  const { preBalances, postBalances, preTokenBalances, postTokenBalances } = tx.meta, keys = tx.transaction.message.accountKeys.map((k) => k.pubkey);
+  if (coin.kind === 'native') return keys.map((owner, i) => ({ owner, account: i, change: BigInt(postBalances[i]!) - BigInt(preBalances[i]!) }));
+  const theirs = new Map(payee.flatMap((a) => [[usual(a, coin.contract!), a], [a, a]]));
+  const whose = (h: Held) => theirs.get(keys[h.accountIndex]!) ?? (payee.includes(h.owner) ? 'another account of the payee’s' : h.owner);
+  const held = (list: Held[], sign: bigint) => list.filter((h) => h.mint === coin.contract).map((h) => ({ owner: whose(h), account: h.accountIndex, change: sign * BigInt(h.uiTokenAmount.amount) }));
   return [...held(preTokenBalances, -1n), ...held(postTokenBalances, 1n)];
 }
 
@@ -84,7 +105,7 @@ async function read(n: NetworkDef, url: string, claim: Claim): Promise<Verdict> 
   if (tx.meta.err !== null) return failed('The transaction failed on its network.');
   const coin = n.assets.find((a) => a.asset === claim.asset);
   if (!coin) return failed(`${claim.asset} is not on ${n.id}.`);
-  const moved = changes(tx, coin);
+  const moved = changes(tx, coin, claim.to);
   if (!moved.length) return failed(`The transaction exists, but it has no transfer of the official ${claim.asset} contract.`);
   const gained = (owner: string, account?: number) => moved.reduce((sum, m) => (m.owner === owner && (account ?? m.account) === m.account ? sum + m.change : sum), 0n);
   const to = claim.to.find((a) => gained(a) === claim.amount);
@@ -95,7 +116,10 @@ async function read(n: NetworkDef, url: string, claim: Claim): Promise<Verdict> 
   // It may have paid others too, and the network's fee.
   const from = claim.from.find((a) => gained(a) <= -claim.amount);
   if (!from) return failed('The transaction exists, but the money didn’t come from the payer’s proven address.');
-  if (tx.blockTime === null) throw new NoAnswer('no block time');
+  // The network records what each one holds, not who paid whom: if somebody else's went out too, it may have been theirs.
+  const others = [...new Set(moved.map((m) => m.owner))].filter((o) => o !== from).reduce((sum, o) => (gained(o) < 0n ? sum - gained(o) : sum), 0n);
+  if (others > (coin.kind === 'native' ? BigInt(tx.meta.fee) : 0n)) return failed('Somebody else’s money moved in that transaction too, so it doesn’t say who paid. Each payment goes in one of its own.');
+  if (tx.blockTime == null) throw new NoAnswer('no block time');
   const old = tooOld(claim, tx.blockTime * 1000);
   if (old) return old;
   // The account it arrived in is what makes the transfer one of a kind in its transaction.

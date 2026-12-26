@@ -15,7 +15,9 @@ export async function verifyTransfer(n: NetworkDef, claim: Claim): Promise<Verdi
     warn(n, `no RPC is configured (UTOPIA_RPC_${n.id.toUpperCase().replace(/-/g, '_')})`);
     return UNKNOWN;
   }
+  let silent = false;
   const read = (url: string) => kind.read(n, url, claim).catch((e: unknown): Verdict => {
+    silent = true;
     warn(n, `the RPC at ${host(url)} did not answer (${e instanceof Error ? e.name : 'error'})`);
     return UNKNOWN;
   });
@@ -25,7 +27,8 @@ export async function verifyTransfer(n: NetworkDef, claim: Claim): Promise<Verdi
     if (!lacks(a, b!) && !lacks(b!, a)) break;
     [a, b] = [lacks(a, b!) ? b! : a, await read(spare)];
   }
-  return combine(a, b);
+  const v = combine(a, b);
+  return silent && v.state === 'missing' ? UNKNOWN : v; // the one that didn't answer may be the only one that remembers it
 }
 
 const good = (v: Verdict) => v.state === 'final' || v.state === 'pending';
@@ -39,6 +42,8 @@ const lacks = (v: Verdict, other: Verdict) => v.state === 'unknown' || (v.state 
 export function combine(a: Verdict, b?: Verdict): Verdict {
   if (!b) return a;
   const waits = (v: Verdict): Verdict => ({ ...v, state: 'pending' });
+  // Two that matched different transfers haven't agreed on any: with one that lies, the same could count twice.
+  if (good(a) && good(b) && (['logIndex', 'from', 'to'] as const).some((k) => a[k] !== undefined && b[k] !== undefined && a[k] !== b[k])) return { state: 'pending', confirmations: 0 };
   if (a.state === b.state) return a.confirmations <= b.confirmations ? a : b;
   if (a.state === 'unknown' || b.state === 'unknown') {
     const seen = a.state === 'unknown' ? b : a;

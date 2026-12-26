@@ -3,7 +3,7 @@
 import { displayAmount, findNetwork, fromBase, isReal, parseProofMessage, pickNetworks as pick, rpcUrls, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
 import { join } from 'node:path';
 import { DEFAULT_CAPS, capDecimals, normalizeCaps, overCaps, spentToday, type AssetCaps, type Caps } from './caps.ts';
-import { Chains, type Broadcast, type Chain, type Settled } from './chains.ts';
+import { Chains, NotSent, type Broadcast, type Chain, type Settled } from './chains.ts';
 import { FILE, WalletError, defaultHome, ensureDir, exists, readJson, withLock, writeSecure } from './files.ts';
 import { newMnemonic, normalizeMnemonic, openSeed, recordKey, sealSeed, type KeystoreFile } from './keystore.ts';
 import { APPROVAL_TTL_MS, Records, newId, type Approval, type ApprovalView, type PayRequest, type PaymentRecord } from './records.ts';
@@ -19,10 +19,10 @@ export interface PayInput {
 }
 
 export type PayResult =
-  | { status: 'sent'; network: string; asset: string; amount: string; amount_base: string; from: string; to: string; tx_ref: string; log_index?: number }
+  | { status: 'sent'; network: string; asset: string; amount: string; amount_base: string; from: string; to: string; tx_ref: string; log_index?: number; confirmed: boolean } // confirmed: in a block already
   | { status: 'needs_approval'; approval_id: string; reason: string }
   | { status: 'refused'; reason: string } // nothing was sent
-  | { status: 'failed'; reason: string; tx_ref?: string }; // the network failed; with tx_ref, a transaction went out
+  | { status: 'failed'; reason: string; tx_ref?: string }; // the network failed; with tx_ref, a transaction went out, or may have
 
 export type ProofResult =
   | { status: 'signed'; network: string; address: string; signature: string; scheme: string }
@@ -321,10 +321,13 @@ export class Wallet {
       if (approval) await this.#records.putApproval({ ...approval, status: 'used', used: this.now().toISOString(), payment_id: id });
       await this.#records.logPayment({ ...record, at: this.now().toISOString(), status: 'submitting' }); // counts toward the caps from now on
       try {
-        const sent = await v.chain.send(v.asset, v.request.to, v.amount_base);
+        const sent = await v.chain.send(v.asset, v.request.to, v.amount_base), twin = (await this.#records.payments()).find((p) => p.tx_ref === sent.tx_ref);
+        // On Solana, two equal payments made within a moment can be one and the same transaction.
+        if (twin) return { done: await finish({ status: 'failed', reason: `Nothing more was paid: ${v.net.name} takes this for payment ${twin.id}, which was just like it a moment ago. Try again in a minute.` }) };
         await this.#records.logPayment({ id, tx_ref: sent.tx_ref });
         return { sent };
       } catch (e) {
+        if (e instanceof NotSent) return { done: await finish({ status: 'failed', reason: `Nothing was sent: ${this.safeError(e.cause)}.` }) };
         // Some errors come after the transaction went out (a timeout, a dropped connection): count it, to be safe.
         const reason = `Sending failed: ${this.safeError(e)}. Check the balance before trying again: if it went out after all, it already counts toward today's caps.`;
         return { done: await finish({ status: 'failed', reason }, { maybe_sent: true }) };
@@ -336,8 +339,12 @@ export class Wallet {
     const s: Settled = await step.sent.settle().catch(() => ({ ok: true, confirmed: false }));
     const extra = { tx_ref, confirmed: s.confirmed, log_index: s.log_index, fee_base: s.fee_base?.toString() };
     if (!s.ok) return finish({ status: 'failed', reason: `The payment did not go through: ${s.reason ?? 'unknown error'}.`, tx_ref }, extra);
+    if (step.sent.error && !s.confirmed) {
+      const reason = `Sending failed: ${this.safeError(step.sent.error)}. It may have gone out after all, so it counts toward today's caps: look for ${tx_ref} on ${v.net.name} before trying again.`;
+      return finish({ status: 'failed', reason, tx_ref }, { ...extra, maybe_sent: true });
+    }
     const { network, asset, amount, amount_base, to } = v.request;
-    const sent: PayResult = { status: 'sent', network, asset, amount, amount_base, from, to, tx_ref };
+    const sent: PayResult = { status: 'sent', network, asset, amount, amount_base, from, to, tx_ref, confirmed: s.confirmed };
     if (extra.log_index !== undefined) sent.log_index = extra.log_index;
     return finish(sent, extra);
   }

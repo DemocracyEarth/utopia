@@ -74,11 +74,11 @@ Every tool returns `structuredContent` and the same JSON as text. Amounts are st
 | `wallet_status` | none | `{ agent, money: "real" or "test", day, networks: [{ network, name, family, address, balances: [{ asset, balance, balance_base }], error? }], caps: { USDC: { per_payment, per_day, per_counterparty }, … }, spent_today: { USDC: "3.5", … }, pending_approvals: [{ approval_id, status, network, asset, amount, to, counterparty, reference, reason, created, expires }], warnings }` |
 | `wallet_address` | `{ network }` | `{ network, address }` (EVM networks share one address) |
 | `wallet_prove_address` | `{ message }` | `{ status: "signed", network, address, signature, scheme }` or `{ status: "refused", reason }` |
-| `wallet_pay` | `{ network, asset, to, amount, counterparty, reference, approval_id? }` | `{ status: "sent", network, asset, amount, amount_base, from, to, tx_ref, log_index? }`, `{ status: "needs_approval", approval_id, reason }`, `{ status: "refused", reason }` (nothing sent) or `{ status: "failed", reason, tx_ref? }` |
+| `wallet_pay` | `{ network, asset, to, amount, counterparty, reference, approval_id? }` | `{ status: "sent", network, asset, amount, amount_base, from, to, tx_ref, log_index?, confirmed }`, `{ status: "needs_approval", approval_id, reason }`, `{ status: "refused", reason }` (nothing sent) or `{ status: "failed", reason, tx_ref? }` |
 | `wallet_payments` | `{ limit? }` (1–200, default 20) | `{ payments: [...] }`, newest first: every attempt and its outcome |
 
 - `tx_ref` is the transaction hash (EVM, Bitcoin), signature (Solana), txID (Tron), or the preimage that settled a Lightning invoice. For ERC-20 payments `log_index` is the Transfer log's `logIndex` in the receipt, as `eth_getTransactionReceipt` reports it (its index in the block).
-- `sent` means the network took the transaction. On EVM, Solana and Tron the wallet also waits up to a minute for a block (`confirmed` in `wallet_payments`); the square decides when it is final. `failed` without `tx_ref` means nothing went out, except after a send error, which the reason says and which counts toward the caps to be safe.
+- `sent` means the network took the transaction. On EVM, Solana and Tron the wallet also waits up to a minute for a block: `confirmed` says whether it saw it there. The square decides when it is final. `failed` with `tx_ref` means that it went out and failed there, or that it may have gone out: the reason says which. Without `tx_ref` nothing went out, except after a send error on a network other than Solana, which the reason also says. Whatever may have gone out counts toward the caps, to be safe.
 - `pending_approvals` lists requests still waiting for the human and approved ones not yet used.
 - Errors (bad arguments, a network that isn't enabled) come back as MCP errors, with URLs cut to their host and nothing secret in them.
 
@@ -160,7 +160,7 @@ All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypte
 - caps per payment, per day and per counterparty, and the daily limit they come from; approvals: requested, deduplicated, approved and paid once, denied, expired, mismatched, forged by hand;
 - address proofs: refusing other text and foreign addresses; EVM, Bitcoin, Solana and Tron signatures verified offline;
 - real ETH and USDC payments between two wallets on local chain A, checked on chain (receipt, Transfer log at `log_index`, balances), back-to-back and concurrent payments, refusals for missing funds and for fees over the limit;
-- real SOL and USDC payments on a local Solana (Surfpool, inside the test's own process), to somebody new and to somebody known, with the cost of opening their account; refusals for what Solana wouldn't take and for addresses nobody holds;
+- real SOL and USDC payments on a local Solana (Surfpool, inside the test's own process), to somebody new and to somebody known, with the cost of opening their account; refusals for what Solana wouldn't take and for addresses nobody holds; servers that are down, busy, silent or lose their answer;
 - the MCP server through the SDK client (in memory and over stdio from the real entry point), and the CLI refusing the human's commands without a terminal.
 
 `pnpm check:networks` pays every coin on local copies of the six real networks, through the real contracts. It needs the internet, so it isn't part of the tests.

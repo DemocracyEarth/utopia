@@ -46,6 +46,13 @@ test('two providers: final only if both say so, failed only if both see it', () 
   assert.equal(combine(missing, missing).state, 'missing');
 });
 
+test('two providers that matched different transfers haven’t agreed on any: one that lies can’t make one count twice', () => {
+  const match = { ...final, from: 'a', to: 'b' };
+  assert.deepEqual(combine(match, match), match);
+  const others = [{ logIndex: 4 }, { from: 'c' }, { to: 'c' }].flatMap((other) => [final, pending].map((seen) => combine(match, { ...seen, from: 'a', to: 'b', ...other })));
+  for (const v of others) assert.deepEqual(v, { state: 'pending', confirmations: 0 });
+});
+
 test('a transfer only one provider has, because the other is behind or has forgotten it, waits and never fails', () => {
   for (const [a, b] of [[final, missing], [missing, final], [pending, missing]] as const) {
     const v = combine(a, b);

@@ -1,4 +1,5 @@
-// Checks every real network of the registry without moving anything (`pnpm check:networks`, about a minute):
+// Checks every real network of the registry without moving anything (`pnpm check:networks`, about a minute; or only
+// some: `pnpm check:networks solana`):
 // 1. On the network itself, reading only: the chain, each official token contract, today's fees against the most a
 //    wallet pays, and a transfer and a coin payment that strangers already made, which the square's verifier must
 //    call final with each of the network's RPCs.
@@ -11,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPublicClient, erc20Abi, getAddress, http, parseAbiItem, type Address, type PublicClient } from 'viem';
 import { NETWORKS, displayAmount, fromBase, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
+import { usual } from '../server/src/chains/solana.ts';
 import { verifyTransfer, type Claim } from '../server/src/verify.ts';
 import { DEFAULT_CAPS, createWallet, openWallet } from '../wallet/src/index.ts';
 import { anvilBin, rpc, waitForRpc } from './localchain/index.ts';
@@ -18,7 +20,7 @@ import { startLocalSolana } from './localchain/solana.ts';
 
 const TRANSFER = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
 const PASS = 'only for this check';
-const real = NETWORKS.filter((n) => n.enabled && !n.testnet);
+const only = process.argv.slice(2), real = NETWORKS.filter((n) => n.enabled && !n.testnet && (!only.length || only.includes(n.id)));
 const procs: ChildProcess[] = [];
 const lines: string[] = [];
 let failures = 0;
@@ -140,17 +142,18 @@ interface SolanaTx {
   meta: { err: unknown; fee: number; preBalances: number[]; postBalances: number[]; preTokenBalances: Held[]; postTokenBalances: Held[] };
 }
 
-/** A payment of an asset between two strangers, from the network's last seconds: one gains what the other loses. */
+/** A payment of an asset between two strangers, from the network's last seconds: one gains what the other loses, where
+ *  wallets pay them. In SOL, by who also pays the network's fee. */
 async function strangersOnSolana(n: NetworkDef, a: AssetDef): Promise<Claim | undefined> {
   const latest = (await rpc(n.rpc[1]!, 'getSignaturesForAddress', [a.contract ?? '1'.repeat(32), { limit: 100, commitment: 'finalized' }])) as { signature: string; err: unknown }[];
   for (const { signature } of latest.filter((x) => !x.err).slice(0, 40)) {
     const tx = (await rpc(n.rpc[1]!, 'getTransaction', [signature, { commitment: 'finalized', encoding: 'jsonParsed', maxSupportedTransactionVersion: 1 }])) as SolanaTx | null;
     if (!tx || tx.meta.err) continue;
-    const change = new Map<string, bigint>(), add = (who: string, x: bigint) => change.set(who, (change.get(who) ?? 0n) + x), { meta } = tx;
+    const change = new Map<string, bigint>(), add = (who: string, x: bigint) => change.set(who, (change.get(who) ?? 0n) + x), { meta } = tx, keys = tx.transaction.message.accountKeys.map((k) => k.pubkey);
     if (a.contract) for (const [list, sign] of [[meta.preTokenBalances, -1n], [meta.postTokenBalances, 1n]] as const) for (const h of list) h.mint === a.contract && add(h.owner, sign * BigInt(h.uiTokenAmount.amount));
-    else tx.transaction.message.accountKeys.forEach((k, i) => add(k.pubkey, BigInt(meta.postBalances[i]!) - BigInt(meta.preBalances[i]!) + (i ? 0n : BigInt(meta.fee))));
+    else keys.forEach((k, i) => add(k, BigInt(meta.postBalances[i]!) - BigInt(meta.preBalances[i]!) + (i ? 0n : BigInt(meta.fee))));
     const [up, down, ...more] = [...change].filter(([, x]) => x !== 0n).sort(([, x], [, y]) => Number(y - x));
-    if (up && down && !more.length && up[1] === -down[1]) return { txRef: signature, logIndex: 0, asset: a.asset, amount: up[1], from: [down[0]], to: [up[0]], since: new Date(0) };
+    if (up && down && !more.length && up[1] === -down[1] && (a.contract ? keys.includes(usual(up[0], a.contract)) : keys[0] === down[0])) return { txRef: signature, logIndex: 0, asset: a.asset, amount: up[1], from: [down[0]], to: [up[0]], since: new Date(0) };
   }
   return undefined;
 }

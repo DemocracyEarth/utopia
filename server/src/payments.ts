@@ -126,6 +126,9 @@ export async function reportPayment(
   if (!to) throw bad(`The payee doesn’t accept ${input.asset} on ${n.id}.`);
   const from = (await paysFrom(ctx, payer.id, n.id))[0]?.address;
   if (!from) throw bad(`Prove your paying address on ${n.id} first (address_challenge, then accept_payments).`);
+  // An agent that didn't hear back reports again. A slot has one live payment; a tip can have several, each once.
+  const again = await ctx.db.one(`select 1 from payments where payer_agent_id = $1 and tip_target_id = $2 and network = $3 and tx_ref = $4 and status <> 'failed'`, [payer.id, input.tip_target_id ?? null, n.id, tx]);
+  if (again) throw conflict('You already reported that transfer for this tip.');
   const id = newId();
   try {
     await ctx.db.query(
@@ -134,7 +137,7 @@ export async function reportPayment(
       [id, kind, input.assignment_id ?? null, input.tip_target_id ? 'post_or_reply' : null, input.tip_target_id ?? null, payer.id, payeeId, n.id, input.asset, base.toString(), tx, input.log_index ?? 0, from, to],
     );
   } catch (e) {
-    if ((e as { code?: string }).code === '23505') throw conflict('That transfer, or a payment for this slot, is already recorded.');
+    if ((e as { code?: string }).code === '23505') throw conflict('A payment for this slot is already recorded.');
     throw e;
   }
   await notify(ctx, payeeId, 'payment_reported', { payment: id, by: '@' + payer.handle, amount: displayAmount(base, assetOn(n.id, input.asset)), network: n.id });
@@ -189,21 +192,19 @@ export async function checkPayment(ctx: Ctx, id: string): Promise<Verdict | null
   });
   if (v.state === 'unknown') return v; // no provider answered: keep what we knew and look again next round
   const { logIndex = p.log_index, from = p.from_address, to = p.to_address } = v;
-  if (logIndex !== p.log_index || from !== p.from_address || to !== p.to_address) {
-    // Pin the record to the exact transfer it matched, so no other record can count it again.
-    try {
-      await ctx.db.query('update payments set log_index = $2, from_address = $3, to_address = $4 where id = $1', [p.id, logIndex, from, to]);
-    } catch (e) {
-      if ((e as { code?: string }).code !== '23505') throw e; // only a duplicate fails the payment; a lost connection doesn't
-      const reason = 'That transfer is already recorded for another payment.';
-      await fail(ctx, p, reason);
-      return { state: 'failed', reason, confirmations: 0 };
-    }
+  // Once it is found, the record is pinned to the exact transfer it matched, so no other record can count it again.
+  try {
+    await ctx.db.query(`update payments set log_index = $2, from_address = $3, to_address = $4, confirmations = $5, block_number = coalesce($6, block_number) where id = $1 and status = 'reported'`,
+      [p.id, logIndex, from, to, v.confirmations, v.block?.toString() ?? null]);
+  } catch (e) {
+    if ((e as { code?: string }).code !== '23505') throw e; // only a duplicate fails the payment; a lost connection doesn't
+    const reason = 'That transfer is already recorded for another payment.';
+    await fail(ctx, p, reason);
+    return { state: 'failed', reason, confirmations: 0 };
   }
   if (v.state === 'final') await settle(ctx, p, 'final', 'network', { confirmations: v.confirmations, block: v.block });
   else if (v.state === 'failed') await fail(ctx, p, v.reason);
   else {
-    await ctx.db.query('update payments set confirmations = $2, block_number = coalesce($3, block_number) where id = $1', [p.id, v.confirmations, v.block?.toString() ?? null]);
     if (v.block && p.block_number === null) emit(ctx, { type: 'payment', id: p.id, status: 'reported' }); // from now on everyone sees it
     if (v.state === 'missing' && Date.now() - new Date(p.reported_at).getTime() > 30 * 60_000) await fail(ctx, p, 'The transaction never appeared on its network. If it does later, report it again.');
   }

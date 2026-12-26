@@ -2,7 +2,8 @@
 // wallet module per network (EVM, Bitcoin, Solana, Tron, and Spark for Lightning).
 // Modules load lazily, so a wallet that only uses EVM never loads the others.
 import { ed25519 } from '@noble/curves/ed25519.js';
-import { base58 } from '@scure/base';
+import { base58, base64 } from '@scure/base';
+import type { RpcTransport } from '@solana/rpc';
 import WDK, { type IWalletAccount } from '@tetherto/wdk';
 import { validateBitcoinAddress, validateLightningInvoice, validateSparkAddress, validateTronAddress } from '@tetherto/wdk-utils';
 import { decode as decodeInvoice } from '@tetherto/wdk-utils/bolt11';
@@ -22,8 +23,12 @@ export interface Settled {
 
 export interface Broadcast {
   tx_ref: string; // tx hash, Solana signature, Tron txID, or Lightning preimage
+  error?: unknown; // sending it failed, so it may not have gone out: only finding it says that it did
   settle(): Promise<Settled>;
 }
+
+/** The payment failed before anything went out. */
+export class NotSent extends Error {}
 
 export interface Chain {
   readonly net: NetworkDef;
@@ -76,11 +81,11 @@ export class Chains {
     for (const p of this.providers) p.destroy();
   }
 
-  private account(net: NetworkDef, load: () => Promise<{ default: unknown }>, config: object): () => Promise<Account> {
+  private account(net: NetworkDef, load: () => Promise<{ default: unknown }>, config: object | (() => Promise<object>)): () => Promise<Account> {
     const register = once(async () => {
-      const Manager = (await load()).default;
+      const Manager = (await load()).default, c = typeof config === 'function' ? await config() : config;
       // registerWallet's generic signature can't follow each module's own config type, hence the cast.
-      (this.wdk.registerWallet as (id: string, m: unknown, c: object) => WDK).call(this.wdk, net.id, Manager, config);
+      (this.wdk.registerWallet as (id: string, m: unknown, c: object) => WDK).call(this.wdk, net.id, Manager, c);
     });
     return once(async () => {
       await register();
@@ -117,22 +122,25 @@ export class Chains {
         });
       }
       case 'solana': {
-        const maxFee = maxFeeOf(net, MAX_FEE.solana), config = { provider, commitment: 'confirmed' } as const;
-        const acct = this.account(net, () => import('@tetherto/wdk-wallet-solana'), { ...config, transferMaxFee: maxFee, transactionMaxFee: maxFee });
+        const maxFee = maxFeeOf(net, MAX_FEE.solana), out: { last?: string } = {}, rpc = once(() => solanaRpc(urls, (signature) => (out.last = signature)));
+        const acct = this.account(net, () => import('@tetherto/wdk-wallet-solana'), async () => ({ provider: await rpc(), commitment: 'confirmed', transferMaxFee: maxFee, transactionMaxFee: maxFee }));
         return generic(net, acct, needRpc, {
           scheme: 'ed25519',
           maxFee,
           parse: solanaAddress,
           key: (a) => a,
-          wait: { interval: 1_000, timeout: 60_000 },
+          wait: { interval: 1_000, timeout: 45_000 },
+          out,
           refuses: async (a, to, amount, left) => {
+            const r = await rpc(), at = to as Parameters<typeof r.getAccountInfo>[0], show = (x: bigint) => displayAmount(x, net.assets[0]!);
+            // A token account can have a key too, and WDK would open an account for it that nobody controls.
+            const theirs = (await r.getAccountInfo(at, { encoding: 'base64', dataSlice: { offset: 0, length: 0 } }).send()).value;
+            if (theirs && theirs.owner !== '1'.repeat(32)) return `${to} belongs to a program on ${net.name}: it is a token account or the like, not somebody’s address, and what is sent there can be lost.`;
             // Solana takes no account with less than a minimum in SOL, unless it is empty. It would refuse the payment
             // only once sent, when the wallet can't tell whether it went out.
-            const { WalletAccountReadOnlySolana } = await import('@tetherto/wdk-wallet-solana');
-            const least = await ((await acct()) as unknown as SolanaRpc)._rpc.getMinimumBalanceForRentExemption(0n).send(), show = (x: bigint) => displayAmount(x, net.assets[0]!);
+            const least = await r.getMinimumBalanceForRentExemption(0n).send(), has = theirs?.lamports ?? 0n;
             if (left > 0n && left < least) return `It would leave ${show(left)} in this wallet, and ${net.name} takes no less than ${show(least)}, unless it is nothing.`;
-            const has = a.kind === 'native' ? await new WalletAccountReadOnlySolana(to, config).getBalance() : least;
-            return has + amount < least ? `${net.name} takes no account under ${show(least)}, and the payee’s has ${show(has)}: pay at least ${show(least - has)}.` : null;
+            return a.kind === 'native' && has + amount < least ? `${net.name} takes no account under ${show(least)}, and the payee’s has ${show(has)}: pay at least ${show(least - has)}.` : null;
           },
         });
       }
@@ -173,7 +181,32 @@ function solanaAddress(to: string): string | null {
     return null;
   }
 }
-interface SolanaRpc { _rpc: { getMinimumBalanceForRentExemption(bytes: bigint): { send(): Promise<bigint> } } }
+
+/** One client for all of a network's servers. A call goes on to the next one when a server fails, answers with an error
+ *  or takes longer than 10 seconds, which WDK's own failover never does. Passing a payment on is safe: it is the same
+ *  signed transaction, and the network takes it once. `sending` gets its signature before it goes out. */
+async function solanaRpc(urls: string[], sending: (signature: string) => void) {
+  const { createDefaultRpcTransport, createSolanaRpcFromTransport } = await import('@solana/rpc');
+  const servers = urls.map((url): RpcTransport => createDefaultRpcTransport({ url }));
+  const ask: RpcTransport = async <T>(request: Parameters<RpcTransport>[0]) => {
+    const { method, params } = request.payload as { method: string; params: string[] };
+    if (method === 'sendTransaction') sending(base58.encode(base64.decode(params[0]!).slice(1, 65)));
+    let no: T | undefined, failure: unknown;
+    for (const server of [...servers]) {
+      try {
+        const answer = await server<T>({ ...request, signal: AbortSignal.timeout(10_000) });
+        if (!(answer as { error?: unknown }).error) return answer;
+        no ??= answer;
+      } catch (e) {
+        failure ??= e;
+        servers.push(...servers.splice(servers.indexOf(server), 1)); // from now on it is asked last
+      }
+    }
+    if (no) return no;
+    throw failure;
+  };
+  return createSolanaRpcFromTransport(ask);
+}
 
 interface GenericOpts {
   scheme: string;
@@ -181,6 +214,7 @@ interface GenericOpts {
   parse: (to: string) => string | null;
   key: (a: string) => string;
   wait: { interval: number; timeout: number };
+  out?: { last?: string }; // the reference of what last went out, where it is known before it does
   refuses?: Chain['refuses'];
   logIndex?: (receipt: unknown, token: string, from: string, to: string, amount: bigint) => number | undefined;
 }
@@ -206,9 +240,18 @@ function generic(net: NetworkDef, acct: () => Promise<Account>, needRpc: <T>(f: 
       needRpc(async () => {
         const x = await acct();
         const from = await x.getAddress();
-        const { hash } = a.kind === 'native' ? await x.sendTransaction({ to, value: amount }) : await x.transfer({ token: a.contract!, recipient: to, amount });
+        let hash: string, error: unknown;
+        if (o.out) o.out.last = undefined;
+        try {
+          ({ hash } = a.kind === 'native' ? await x.sendTransaction({ to, value: amount }) : await x.transfer({ token: a.contract!, recipient: to, amount }));
+        } catch (e) {
+          if (!o.out) throw e;
+          if (!o.out.last) throw new NotSent('Nothing went out', { cause: e });
+          [hash, error] = [o.out.last, e];
+        }
         return {
           tx_ref: hash,
+          error,
           async settle(): Promise<Settled> {
             const r = await x.waitForTransaction(hash, { target: 'confirmed', ...o.wait }).catch(() => undefined);
             if (!r || r.finality === 'pending') return { ok: true, confirmed: false };

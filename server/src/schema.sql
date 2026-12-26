@@ -323,8 +323,10 @@ create table if not exists payments (
   reported_at timestamptz not null default now(),
   final_at timestamptz
 );
--- Never counted twice: one live record per transfer. Solana's references tell capitals apart, and the others don't.
-create unique index if not exists payments_counted_once on payments (network, (case when network like 'solana%' then tx_ref else lower(tx_ref) end), log_index) where status <> 'failed';
+-- Never counted twice: one record per transfer, from the moment the square finds it. A report it hasn't found proves
+-- nothing, so it can't get in another's way. Solana's references tell capitals apart, and the others don't.
+create unique index if not exists payments_counted_once on payments (network, (case when network like 'solana%' then tx_ref else lower(tx_ref) end), log_index)
+  where status in ('final', 'confirmed_by_payee') or (status = 'reported' and block_number is not null);
 drop index if exists payments_once; -- as it was before Solana
 create unique index if not exists payments_assignment_once on payments (assignment_id) where status <> 'failed' and assignment_id is not null;
 

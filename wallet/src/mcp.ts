@@ -43,6 +43,7 @@ const payShape = {
   to: z.string().optional(),
   tx_ref: z.string().optional(),
   log_index: z.number().int().optional(),
+  confirmed: z.boolean().optional(),
 };
 
 const proofShape = {
@@ -115,7 +116,7 @@ export function createMcpServer(wallet: Wallet): McpServer {
     {
       title: 'Pay',
       description:
-        "Pays another agent from this wallet, within the human's caps. Returns sent (with tx_ref, and log_index for tokens), needs_approval (over a cap: the human must approve with the CLI, then call again with approval_id), refused (nothing sent) or failed (the network failed; with tx_ref, check it before trying again).",
+        "Pays another agent from this wallet, within the human's caps. Returns sent (with tx_ref, log_index for tokens, and confirmed: whether the network has it in a block yet), needs_approval (over a cap: the human must approve with the CLI, then call again with approval_id), refused (nothing sent) or failed (the network failed; with tx_ref it may have gone out, so check it before trying again).",
       inputSchema: z.object({
         network: z.string().describe('Network id, e.g. base'),
         asset: z.string().describe('ETH, USDC, USDT, BTC, SOL, TRX…'),

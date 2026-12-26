@@ -118,6 +118,9 @@ importers:
       '@scure/base':
         specifier: ^2.5.1
         version: 2.5.1
+      '@solana/rpc':
+        specifier: 8.3.0
+        version: 8.3.0(typescript@7.1.2)
       '@tetherto/wdk':
         specifier: 1.0.0-beta.24
         version: 1.0.0-beta.24(bare-pipe@4.4.2(bare-abort-controller@1.1.3)(bare-buffer@3.7.4))(bare-tcp@2.6.1(bare-abort-controller@1.1.3)(bare-buffer@3.7.4)(bare-pipe@4.4.2(bare-abort-controller@1.1.3)(bare-buffer@3.7.4)))

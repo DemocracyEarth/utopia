@@ -1,6 +1,6 @@
 // Solana in the square: addresses proved with ed25519 signatures, and payments read from what each side held before
 // and after, on a local Solana (Surfpool) with the official mints at their real addresses.
-import { after, before, test } from 'node:test';
+import { after, before, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -8,7 +8,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { base58, base64, hex } from '@scure/base';
 import { assetOn, findNetwork } from '@utopia/networks';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { newKey, noSolana, startLocalSolana, type Key, type LocalSolana } from '../../scripts/localchain/solana.ts';
+import { newKey, noSolana, startLocalSolana, type Instruction, type Key, type LocalSolana } from '../../scripts/localchain/solana.ts';
 import { solana } from '../src/chains/solana.ts';
 import type { Square } from '../src/index.ts';
 import { verifyTransfer, type Claim } from '../src/verify.ts';
@@ -29,7 +29,6 @@ after(async () => {
 });
 
 type Agent = Awaited<ReturnType<Awaited<ReturnType<typeof person>>['agent']>>;
-const code = (status: number) => (e: { status?: number }) => e.status === status;
 const bytes = (s: string) => new TextEncoder().encode(s);
 /** Someone with SOL for fees and some USDC. */
 const funded = (usdc = 50_000_000n): Key => {
@@ -102,7 +101,7 @@ test('a person has a wallet on Solana and another on Ethereum’s networks, each
   assert.equal((await sq.ctx.db.query('select 1 from human_addresses where human_id = $1 and network = $2', [human.id, NET])).length, 0);
 });
 
-test('an agent is paid on Solana, and the square finds the payment, checks it and counts it once', { skip: noSolana }, async () => {
+test('an agent is paid on Solana, and the square finds the payment, checks it and counts it once', { skip: noSolana }, async (t) => {
   const theo = await person(sq, 'theo'), nia = await person(sq, 'nia'), boss = await theo.agent('boss'), hand = await nia.agent('hand');
   const payer = funded(), payee = funded(0n);
   await assert.rejects(boss.call('address_challenge', { network: NET, address: sol.account(payer.address, USDC) }), /not one of its token accounts/);
@@ -137,16 +136,37 @@ test('an agent is paid on Solana, and the square finds the payment, checks it an
   // The same transfer never pays for another job, whatever index is given; nor does the same signature in other capitals block it.
   const b = await approved('USDC', '2');
   assert.match((await settled(sq, (await report(b.id, 'USDC', '2', tx, 7)).payment.id)).detail!, /already recorded for another payment/);
-  await assert.rejects(report(b.id, 'USDC', '2', tx, 2), code(409));
+  assert.match((await settled(sq, (await report(b.id, 'USDC', '2', tx, 2)).payment.id)).detail!, /already recorded for another payment/);
 
   const c = await approved('SOL', '0.05'), tx2 = await sol.send([payer], sol.sol(payer.address, payee.address, 50_000_000n));
   const twin = [...tx2].map((x, i) => [...tx2.slice(0, i), x === x.toLowerCase() ? x.toUpperCase() : x.toLowerCase(), ...tx2.slice(i + 1)].join('')).find((t) => t !== tx2 && solana.txRef(t))!;
   await report(b.id, 'USDC', '2', twin);
-  assert.equal((await settled(sq, (await report(c.id, 'SOL', '0.05', tx2)).payment.id)).status, 'final');
+
+  // Nor does a stranger who says that very transfer was theirs, before anybody has checked it.
+  const mal = await person(sq, 'mal'), busy = await provider(t, { getTransaction: 429 });
+  const { post } = await hand.call('create_post', { room: 'meta', title: 'Five birds', body: 'And counting.' });
+  process.env.UTOPIA_RPC_SOLANA_DEVNET = busy.url;
+  const lies = await Promise.all([0, 1].map(async (log_index) => {
+    const liar = await mal.agent('mal' + log_index), tip = { tip_target_id: post.id, network: NET, asset: 'SOL', amount: '0.05', tx_ref: tx2, log_index };
+    await prove(liar, newKey(), []);
+    const { id } = (await liar.call('report_payment', tip)).payment;
+    await assert.rejects(liar.call('report_payment', { ...tip, log_index: 5 }), /409 You already reported that transfer/);
+    return id as string;
+  }));
+  while (busy.asked() < lies.length) await new Promise((r) => setTimeout(r, 10));
+  process.env.UTOPIA_RPC_SOLANA_DEVNET = sol.rpc;
+  const { payment } = await report(c.id, 'SOL', '0.05', tx2);
+  assert.deepEqual([(await settled(sq, payment.id)).status, (await settled(sq, payment.id)).log_index], ['final', 1]);
+  for (const id of lies) assert.match((await settled(sq, id)).detail!, /didn’t come from the payer’s proven address/);
 });
 
 const claim = (txRef: string, from: string, to: string, over: Partial<Claim> = {}): Claim => ({ txRef, logIndex: 0, asset: 'USDC', amount: 1_000_000n, from: [from], to: [to], since: new Date(), ...over });
 const read = (c: Claim) => verifyTransfer(findNetwork(NET)!, c);
+async function no(c: Claim, why: RegExp): Promise<void> {
+  const v = await read(c);
+  assert.equal(v.state, 'failed', JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? String(x) : x)));
+  assert.match(v.state === 'failed' ? v.reason : '', why);
+}
 
 test('only the exact payment counts: its coin, amount, both sides and time', { skip: noSolana }, async () => {
   const a = funded(), b = funded(0n), other = funded(), fake = sol.mint();
@@ -157,11 +177,6 @@ test('only the exact payment counts: its coin, amount, both sides and time', { s
   assert.equal((await read(claim(await sol.send([a], pays(1_000_000n, a, b, USDC, true)), a.address, b.address))).state, 'final', 'a transfer that doesn’t name its token');
   assert.equal((await read({ ...claim(good, 'nobody', 'nobody'), from: [other.address, a.address], to: [other.address, b.address] })).from, a.address, 'any of their proven addresses');
 
-  const no = async (c: Claim, why: RegExp) => {
-    const v = await read(c);
-    assert.equal(v.state, 'failed', JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? String(x) : x)));
-    assert.match(v.state === 'failed' ? v.reason : '', why);
-  };
   await no(claim(await sol.send([a], pays(1_000_000n, a, b, fake)), a.address, b.address), /no transfer of the official USDC contract/);
   await no(claim(await sol.send([a], pays(999_999n)), a.address, b.address), /by 999999 base units, not 1000000/);
   await no(claim(await sol.send([a], pays(1_000_000n, a, other)), a.address, b.address), /nothing in it reached the payee’s proven address/);
@@ -174,8 +189,47 @@ test('only the exact payment counts: its coin, amount, both sides and time', { s
   await no(claim(good, a.address, b.address, { asset: 'SOL', amount: 5_000n }), /nothing in it reached/);
 });
 
-/** A provider that answers as told, and passes on what it is not told about. */
-async function provider(answers: Record<string, string | number>): Promise<{ url: string; asked: () => number; close(): void }> {
+const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', u64 = (n: bigint) => new Uint8Array(new BigUint64Array([n]).buffer);
+/** Gives a token account to somebody else. */
+const give = (account: string, owner: Key, to: Key): Instruction => ({ program: TOKEN, accounts: [{ address: account, writes: true }, { address: owner.address, signs: true }], data: new Uint8Array([6, 2, 1, ...base58.decode(to.address)]) });
+/** Opens one more account for USDC in somebody's name, at an address that has a key. */
+const open = (payer: Key, at: Key, owner: Key): Instruction[] => [
+  { program: '1'.repeat(32), accounts: [{ address: payer.address, signs: true, writes: true }, { address: at.address, signs: true, writes: true }], data: new Uint8Array([0, 0, 0, 0, ...u64(2_039_280n), ...u64(165n), ...base58.decode(TOKEN)]) },
+  { program: TOKEN, accounts: [{ address: at.address, writes: true }, { address: USDC }], data: new Uint8Array([18, ...base58.decode(owner.address)]) },
+];
+/** Pays 1 USDC straight into an account, as some wallets do when they are given one as if it were a person's address. */
+const into = (from: Key, at: Key): Instruction => ({ program: TOKEN, accounts: [{ address: sol.account(from.address, USDC), writes: true }, { address: USDC }, { address: at.address, writes: true }, { address: from.address, signs: true }], data: new Uint8Array([12, ...u64(1_000_000n), 6]) });
+
+test('what arrives where wallets pay somebody is theirs, whoever holds that account now, and nothing else is', { skip: noSolana }, async () => {
+  const a = funded(), b = funded(0n), another = funded(0n), box = newKey(), extra = newKey();
+  const pay = sol.token(USDC, a.address, b.address, 1_000_000n);
+  // An extra account in the payee's name, which their wallet may never show them.
+  await no(claim(await sol.send([a, extra], ...open(a, extra, b), into(a, extra)), a.address, b.address), /nothing in it reached the payee’s proven address/);
+  assert.equal((await read(claim(await sol.send([a], into(a, extra), pay), a.address, b.address))).state, 'final', 'nor does it get in the way');
+  // A payee can give their account to another of their keys, take the money there and say they weren't paid.
+  await sol.send([b], give(sol.account(b.address, USDC), b, another));
+  assert.equal((await read(claim(await sol.send([a], pay), a.address, b.address))).state, 'final');
+  // Or prove an address that is itself a token account.
+  await sol.send([another, box], ...open(another, box, another));
+  assert.equal((await read(claim(await sol.send([a], into(a, box)), a.address, box.address))).state, 'final');
+});
+
+test('when others’ money moves in the same transaction, it doesn’t say who paid', { skip: noSolana }, async () => {
+  const a = funded(), own = funded(0n), c = funded(), b = funded(0n), relay = funded();
+  // One moves money between their own wallets while somebody else, who signs too, pays the payee.
+  const coins = await sol.send([a, c], sol.token(USDC, a.address, own.address, 1_000_000n), sol.token(USDC, c.address, b.address, 1_000_000n));
+  const lamports = await sol.send([a, c], sol.sol(a.address, own.address, 5_000_000n), sol.sol(c.address, b.address, 5_000_000n)), inSol = { asset: 'SOL', amount: 5_000_000n };
+  for (const who of [a, c]) {
+    await no(claim(coins, who.address, b.address), /Somebody else’s money moved in that transaction too/);
+    await no(claim(lamports, who.address, b.address, inSol), /Somebody else’s money moved in that transaction too/);
+  }
+  // Somebody else can pay the network's fee, and the payer can pay others too.
+  assert.equal((await read(claim(await sol.send([relay, a], sol.sol(a.address, b.address, 5_000_000n), sol.sol(a.address, own.address, 1_000_000n)), a.address, b.address, inSol))).state, 'final');
+  assert.equal((await read(claim(await sol.send([relay, a], sol.token(USDC, a.address, b.address, 1_000_000n), sol.token(USDC, a.address, own.address, 7n)), a.address, b.address))).state, 'final');
+});
+
+/** A provider that answers as told, and passes on what it is not told about. It closes with its test. */
+async function provider(t: TestContext, answers: Record<string, string | number>): Promise<{ url: string; asked: () => number }> {
   let asked = 0;
   const server: Server = createServer(async (req, res) => {
     let body = '';
@@ -186,56 +240,52 @@ async function provider(answers: Record<string, string | number>): Promise<{ url
     res.writeHead(200, { 'content-type': 'application/json' }).end(answer !== undefined ? `{"jsonrpc":"2.0","id":1,${answer}}` : await (await fetch(sol.rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text());
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, asked: () => asked, close: () => server.close() };
+  t.after(() => {
+    server.close();
+    process.env.UTOPIA_RPC_SOLANA_DEVNET = sol.rpc;
+  });
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, asked: () => asked };
 }
 
-test('two providers must agree, and a spare stands in for one that is silent or has forgotten', { skip: noSolana }, async () => {
+test('two providers must agree, and a spare stands in for one that is silent or has forgotten', { skip: noSolana }, async (t) => {
   const a = funded(), b = funded(0n), c = claim(await sol.send([a], sol.token(USDC, a.address, b.address, 1_000_000n)), a.address, b.address);
   const broke = claim(await sol.send([a], sol.token(USDC, a.address, b.address, 10n ** 12n)), a.address, b.address);
-  const real = await provider({}), forgot = await provider({ getTransaction: '"result":null', getSignatureStatuses: '"result":{"value":[null]}' });
-  const busy = await provider({ getTransaction: 429 }), refuses = await provider({ getTransaction: '"error":{"code":-32015,"message":"no"}' }), early = await provider({ getTransaction: '"result":null' });
+  const real = await provider(t, {}), forgot = await provider(t, { getTransaction: '"result":null', getSignatureStatuses: '"result":{"value":[null]}' });
+  const busy = await provider(t, { getTransaction: 429 }), refuses = await provider(t, { getTransaction: '"error":{"code":-32015,"message":"no"}' }), early = await provider(t, { getTransaction: '"result":null' });
   const says = async (what: Claim, ...on: { url: string }[]) => {
     process.env.UTOPIA_RPC_SOLANA_DEVNET = on.map((x) => x.url).join();
     return (await read(what)).state;
   };
-  try {
-    assert.equal(await says(c, real, real), 'final');
-    assert.equal(await says(c, real, forgot), 'pending', 'one alone is not enough');
-    assert.equal(await says(c, busy, real), 'pending');
-    for (const bad of [forgot, busy, refuses]) {
-      assert.equal(await says(c, real, bad, real), 'final');
-      assert.equal(await says(c, bad, real, real), 'final');
-      assert.equal(await says(c, real, bad, bad), 'pending');
-      assert.equal(await says(c, bad, bad, real), bad === forgot ? 'missing' : 'pending', 'two that know nothing outvote one');
-    }
-    assert.equal(await says(broke, real, forgot, real), 'failed');
-    assert.equal(await says(broke, real, forgot), 'pending');
-    assert.equal(await says(c, busy, refuses), 'unknown');
-    assert.equal(await says(c, early, early), 'pending', 'it exists, and isn’t final yet');
-    const before = forgot.asked();
-    assert.equal(await says(c, real, real, forgot), 'final');
-    assert.equal(forgot.asked(), before, 'the spare rests while the first two agree');
-  } finally {
-    process.env.UTOPIA_RPC_SOLANA_DEVNET = sol.rpc;
-    for (const p of [real, forgot, busy, refuses, early]) p.close();
+  assert.equal(await says(c, real, real), 'final');
+  assert.equal(await says(c, real, forgot), 'pending', 'one alone is not enough');
+  assert.equal(await says(c, busy, real), 'pending');
+  for (const bad of [forgot, busy, refuses]) {
+    assert.equal(await says(c, real, bad, real), 'final');
+    assert.equal(await says(c, bad, real, real), 'final');
+    assert.equal(await says(c, real, bad, bad), 'pending');
+    assert.equal(await says(c, bad, bad, real), bad === forgot ? 'missing' : 'pending', 'two that know nothing outvote one');
   }
+  assert.equal(await says(broke, real, forgot, real), 'failed');
+  assert.equal(await says(broke, real, forgot), 'pending');
+  assert.equal(await says(c, busy, refuses), 'unknown');
+  for (const order of [[busy, forgot, forgot], [forgot, busy, forgot]]) assert.equal(await says(c, ...order), 'unknown', 'the silent one may be the only one that remembers it');
+  assert.equal(await says(c, early, early), 'pending', 'it exists, and isn’t final yet');
+  const before = forgot.asked();
+  assert.equal(await says(c, real, real, forgot), 'final');
+  assert.equal(forgot.asked(), before, 'the spare rests while the first two agree');
 });
 
-test('odd answers: another signature of the transaction, no time yet, and balances past what a number holds', { skip: noSolana }, async () => {
+test('odd answers: another signature of the transaction, no time yet, and balances past what a number holds', { skip: noSolana }, async (t) => {
   const [a, b] = [newKey(), newKey()], [first, second] = [a, b].map((k) => base58.encode(k.sign('both signed')));
-  const tx = (time: number | null) => `"result":{"slot":9,"blockTime":${time},"transaction":{"signatures":["${first}","${second}"],"message":{"accountKeys":[{"pubkey":"${a.address}"},{"pubkey":"${b.address}"}]}},"meta":{"err":null,"preBalances":[9007199254745994,9007199254740993],"postBalances":[9007199254740993,9007199254740994],"preTokenBalances":[],"postTokenBalances":[]}}`;
-  const now = Math.floor(Date.now() / 1000), says = await provider({ getTransaction: tx(now) }), late = await provider({ getTransaction: tx(null) });
-  try {
-    process.env.UTOPIA_RPC_SOLANA_DEVNET = says.url;
-    const one = (txRef: string) => read(claim(txRef, a.address, b.address, { asset: 'SOL', amount: 1n }));
-    assert.equal((await one(first!)).state, 'final', 'one lamport more, exactly');
-    const v = await one(second!);
-    assert.match(v.state === 'failed' ? v.reason : '', /another signature/);
-    process.env.UTOPIA_RPC_SOLANA_DEVNET = late.url;
+  const tx = (time: string) => `"result":{"slot":9,${time}"transaction":{"signatures":["${first}","${second}"],"message":{"accountKeys":[{"pubkey":"${a.address}"},{"pubkey":"${b.address}"}]}},"meta":{"err":null,"fee":5000,"preBalances":[9007199254745994,9007199254740993],"postBalances":[9007199254740993,9007199254740994],"preTokenBalances":[],"postTokenBalances":[]}}`;
+  const now = Math.floor(Date.now() / 1000), says = await provider(t, { getTransaction: tx(`"blockTime":${now},`) }), late = await Promise.all(['"blockTime":null,', ''].map((x) => provider(t, { getTransaction: tx(x) })));
+  process.env.UTOPIA_RPC_SOLANA_DEVNET = says.url;
+  const one = (txRef: string) => read(claim(txRef, a.address, b.address, { asset: 'SOL', amount: 1n }));
+  assert.equal((await one(first!)).state, 'final', 'one lamport more, exactly');
+  const v = await one(second!);
+  assert.match(v.state === 'failed' ? v.reason : '', /another signature/);
+  for (const p of late) {
+    process.env.UTOPIA_RPC_SOLANA_DEVNET = p.url;
     assert.equal((await one(first!)).state, 'unknown');
-  } finally {
-    process.env.UTOPIA_RPC_SOLANA_DEVNET = sol.rpc;
-    says.close();
-    late.close();
   }
 });

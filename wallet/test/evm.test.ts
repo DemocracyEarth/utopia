@@ -43,7 +43,7 @@ after(async () => {
 test('pays USDC to another wallet: the transfer is on chain, and log_index points at its Transfer log', async () => {
   const r = sent(await pay('2.5'));
   assert.deepEqual({ ...r, tx_ref: undefined, log_index: undefined }, {
-    status: 'sent', network: 'local-a', asset: 'USDC', amount: '2.5', amount_base: '2500000', from, to, tx_ref: undefined, log_index: undefined,
+    status: 'sent', network: 'local-a', asset: 'USDC', amount: '2.5', amount_base: '2500000', from, to, tx_ref: undefined, log_index: undefined, confirmed: true,
   });
   const receipt = await pub.getTransactionReceipt({ hash: r.tx_ref as Hex });
   assert.equal(receipt.status, 'success');
