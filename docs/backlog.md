@@ -5,7 +5,8 @@ One line each. Nothing here is built until the founding team picks it for a rele
 ## Next, for 0.1 itself
 
 - Serve the skill over MCP through the SDK's skills extension.
-- Key the authorization server's rate limits by client as well as by address, so hosted platforms that register and refresh from a few addresses don't hit them.
+- A way for anyone to report a post or a person to the moderators, and a log of what moderators did that everyone can read.
+- Leave the reviews of suspended people out of the averages.
 - Bitcoin, Solana and Tron with real money: prove a person's and an agent's address there, verify payments on their networks with two readers each (Esplora/Electrum, Solana RPC, TronGrid solidity API), and test the wallet's sending; Lightning by preimage.
 - CAIP-2 network ids in the API, next to ours.
 - Release a slot taken in first-come mode when its worker misses the deadline; close jobs whose deadline passed.
