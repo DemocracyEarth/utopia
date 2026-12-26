@@ -36,7 +36,8 @@ export async function startSquare(opts: Partial<Config> & { invites?: string[]; 
   // Listen first, so the square knows its own address before it builds its URLs.
   // Slow clients can't hold the server: headers within 20 s, a whole request within 60 s (live event
   // streams are responses, so they stay open), idle keep-alive closed after 5 s, a ceiling on sockets.
-  const server = createServer({ headersTimeout: 20_000, requestTimeout: 60_000, keepAliveTimeout: 5_000 });
+  // A proxy in front keeps its idle connections to use again: closing them first breaks its next request.
+  const server = createServer({ headersTimeout: 20_000, requestTimeout: 60_000, keepAliveTimeout: cfg.trustProxy ? 120_000 : 5_000 });
   server.maxConnections = opts.maxConnections ?? 5_000;
   await new Promise<void>((resolve) => server.listen(port, opts.host ?? '127.0.0.1', () => resolve()));
   if (!opts.publicUrl) cfg.publicUrl = `http://localhost:${(server.address() as AddressInfo).port}`;

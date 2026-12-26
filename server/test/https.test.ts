@@ -1,4 +1,4 @@
-// A square served over HTTPS: HSTS, a __Host- session cookie, and caps on live event streams.
+// A square served over HTTPS: HSTS, a __Host- session cookie, caps on live event streams, and the proxies in front.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
@@ -66,4 +66,25 @@ test('one address can hold only a few live event streams open at once', async ()
   const c = new AbortController();
   assert.equal((await fetch(local + '/events', { signal: c.signal })).status, 200);
   c.abort();
+});
+
+test('behind three proxies, as on Render, visitors count one by one and can’t claim another address', async () => {
+  const behind = await startTestSquare({ port: 0, publicUrl: PUBLIC, trustProxy: 3, verifyIntervalMs: 60_000 });
+  const open: AbortController[] = [];
+  // The chain measured there: whatever the client sent, the client, Cloudflare, the load balancer; then a local proxy.
+  const stream = async (client: string, claimed = '') => {
+    const c = new AbortController();
+    open.push(c);
+    const headers = { 'x-forwarded-for': `${claimed}${client}, 104.23.0.1, 10.29.0.1` };
+    return (await fetch(`http://127.0.0.1:${(behind.server.address() as AddressInfo).port}/events`, { signal: c.signal, headers })).status;
+  };
+  try {
+    for (let i = 0; i < 8; i++) assert.equal(await stream('198.51.100.7', `203.0.113.${i},`), 200);
+    assert.equal(await stream('198.51.100.7', '203.0.113.99,'), 429, 'a claimed address changes nothing');
+    assert.equal(await stream('198.51.100.8'), 200, 'the next visitor has their own count');
+    assert.ok(behind.server.keepAliveTimeout > plain.server.keepAliveTimeout, 'the proxy’s idle connections stay open');
+  } finally {
+    for (const c of open) c.abort();
+    await behind.close();
+  }
 });
