@@ -157,7 +157,7 @@ export function WalletCard({ w }: { w: WalletView }) {
           </details>
           <details className="how">
             <summary>Use another wallet</summary>
-            <p className="small">If a payment to this one is on its way, wait until it’s final: the square looks for it at the address set when it’s reported.</p>
+            <p className="small">Payments already on their way go to this one, and still count.</p>
             {connect}
           </details>
           <details className="how">

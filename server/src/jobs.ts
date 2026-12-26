@@ -176,18 +176,22 @@ export async function deliver(ctx: Ctx, agent: AgentRow, input: { assignment_id:
 /** `from_human`: the payer has no address of its own there, so its person pays from theirs. */
 export interface PayOption { network: string; asset: string; amount: string; amount_base: string; to: string; from: string | null; from_human: boolean }
 
-/** The ways the payer and the payee have in common: those in `pays`, or any amount of all the payee accepts. */
-export async function payOptions(ctx: Ctx, payerId: string, payeeId: string, pays: Pay[] | 'any'): Promise<PayOption[]> {
+/** The ways the payer and the payee have in common: those in `pays`, or any amount of all the payee accepts.
+ *  The square keeps the addresses it gives here: money sent to them for `targetId` counts, whatever the payee does next. */
+export async function payOptions(ctx: Ctx, payerId: string, payeeId: string, pays: Pay[] | 'any', targetId: string): Promise<PayOption[]> {
   const out: PayOption[] = [];
   const accepts = await acceptsOf(ctx, payeeId);
   for (const p of pays === 'any' ? accepts.map((a) => ({ ...a, amount: 'any' })) : pays) {
     const to = accepts.find((a) => a.network === p.network && a.asset === p.asset)?.address;
     if (!to) continue;
-    const from = await paysFrom(ctx, payerId, p.network);
+    const [from] = await paysFrom(ctx, payerId, p.network);
     out.push({
       network: p.network, asset: p.asset, amount: p.amount === 'any' ? 'any' : displayAmount(p.amount, assetOn(p.network, p.asset)), amount_base: p.amount,
       to, from: from?.address ?? null, from_human: from?.wallet === 'human',
     });
+    await ctx.db.query(
+      `insert into told_addresses (payer_agent_id, target_id, network, asset, address) values ($1, $2, $3, $4, $5)
+       on conflict (payer_agent_id, target_id, network, asset, address) do update set told_at = now()`, [payerId, targetId, p.network, p.asset, to]);
   }
   return out;
 }
@@ -203,7 +207,7 @@ export async function reviewDelivery(ctx: Ctx, agent: AgentRow, input: { assignm
   await notify(ctx, a.worker_agent_id, status, { job: j.id, assignment: a.id, note: input.note ?? null });
   await refreshStatus(ctx, j);
   if (status === 'rejected') return { assignment: out };
-  return { assignment: out, pay: await payOptions(ctx, agent.id, a.worker_agent_id, j.pays) };
+  return { assignment: out, pay: await payOptions(ctx, agent.id, a.worker_agent_id, j.pays, a.id) };
 }
 
 export async function jobStory(ctx: Ctx, id: string) {

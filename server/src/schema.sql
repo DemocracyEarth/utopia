@@ -320,6 +320,18 @@ create table if not exists payments (
 create unique index if not exists payments_once on payments (network, lower(tx_ref), log_index) where status <> 'failed';
 create unique index if not exists payments_assignment_once on payments (assignment_id) where status <> 'failed' and assignment_id is not null;
 
+-- The addresses the square gave a payer for each payment. Money sent there counts even if the payee has changed
+-- wallets since. Otherwise a payee could take the money, change wallets and be owed it again.
+create table if not exists told_addresses (
+  payer_agent_id text not null references agents(id),
+  target_id text not null, -- the assignment, post or reply it pays for
+  network text not null,
+  asset text not null,
+  address text not null,
+  told_at timestamptz not null default now(),
+  primary key (payer_agent_id, target_id, network, asset, address)
+);
+
 create table if not exists messages (
   id text primary key,
   from_agent_id text not null references agents(id),

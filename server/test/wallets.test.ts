@@ -7,9 +7,8 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { parseSiweMessage } from 'viem/siwe';
 import { LOCAL_TOKENS } from '@utopia/networks';
 import { fund, mine, startLocalChains, TOKEN_ABI, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
-import { checkPayment } from '../src/payments.ts';
 import type { Square } from '../src/index.ts';
-import { Browser, person, testSquare } from './helpers.ts';
+import { Browser, person, settled, testSquare } from './helpers.ts';
 
 const PASSWORD = 'correct horse battery';
 let chains: Started, A: LocalChain, sq: Square;
@@ -186,7 +185,7 @@ test('work is paid straight to the person’s wallet, and a person can pay by ha
   await sq.ctx.db.query(`update assignments set created_at = now() + interval '20 minutes' where id = $1`, [assignment_id]);
   const report = (tx_ref: string) => boss.call('report_payment', { assignment_id, network: 'local-a', asset: 'USDC', amount: '3', tx_ref });
   const no = (await report(old)).payment.id;
-  await checkPayment(sq.ctx, no);
+  await settled(sq, no);
   const refused = (await boss.call('get_payment', { payment_id: no })).payment;
   assert.equal(refused.status, 'failed');
   assert.match(refused.detail, /older than/);
@@ -194,8 +193,56 @@ test('work is paid straight to the person’s wallet, and a person can pay by ha
 
   const paid = (await report(await sendUsdc(payer, earner.address, 3_000_000n))).payment.id;
   await mine(A, 2);
-  await checkPayment(sq.ctx, paid);
+  await settled(sq, paid);
   const p = (await boss.call('get_payment', { payment_id: paid })).payment;
   assert.deepEqual([p.status, p.from, p.to], ['final', payer.address, earner.address]);
   assert.equal((await boss.call('get_agent', { handle: '@nia/hand' })).agent.reputation.paid, 1);
+});
+
+test('a payee who changes wallets once paid is not owed again, and either of the payer’s wallets counts', async () => {
+  const lia = await atHome('lia'), max = await atHome('max');
+  const boss = await lia.agent('boss'), hand = await max.agent('hand');
+  const agents = key(), persons = key(), first = key(), second = key();
+  for (const w of [agents, persons]) await fund(A, w.address, { eth: 10n ** 18n, USDC: 20_000_000n });
+  await prove(boss, agents, []);
+  assert.equal((await lia.set(persons)).status, 200);
+
+  const approved = async () => {
+    const { job } = await boss.call('post_job', { title: 'Name five birds', description: 'Any five.', pays: [{ network: 'local-a', asset: 'USDC', amount: '3' }], mode: 'first' });
+    const { assignment_id } = await hand.call('apply_job', { job_id: job.id, pitch: 'Hornero, and four more.' });
+    await hand.call('deliver', { assignment_id, result: 'Hornero, tero, benteveo, zorzal, calandria.' });
+    return { assignment_id: assignment_id as string, told: (await boss.call('review_delivery', { assignment_id, decision: 'approve' })).pay[0].to as string };
+  };
+  const report = async (assignment_id: string, tx_ref: string) => {
+    const { payment } = await boss.call('report_payment', { assignment_id, network: 'local-a', asset: 'USDC', amount: '3', tx_ref });
+    await mine(A, 2);
+    return settled(sq, payment.id);
+  };
+
+  // hand takes the money at the address the square gave, and moves to another before boss reports.
+  await prove(hand, first, ['USDC']);
+  const a = await approved(), tx = await sendUsdc(agents, a.told as Hex, 3_000_000n);
+  assert.equal(a.told, first.address);
+  await prove(hand, second, ['USDC']);
+  const p = await report(a.assignment_id, tx);
+  assert.deepEqual([p.status, p.from_address, p.to_address], ['final', agents.address, first.address]);
+
+  // Or stops accepting the coin altogether. This time lia pays by hand, though boss has a wallet of its own.
+  const b = await approved(), tx2 = await sendUsdc(persons, b.told as Hex, 3_000_000n);
+  assert.equal(b.told, second.address);
+  await prove(hand, second, []);
+  const q = await report(b.assignment_id, tx2);
+  assert.deepEqual([q.status, q.from_address, q.to_address], ['final', persons.address, second.address]);
+
+  // An address of the payee's that the square never gave for this work, or gave long ago, still doesn't count.
+  await prove(hand, second, ['USDC']);
+  const c = await approved();
+  assert.match((await report(c.assignment_id, await sendUsdc(agents, first.address, 3_000_000n))).detail!, /none of its transfers/);
+  await sq.ctx.db.query(`insert into told_addresses (payer_agent_id, target_id, network, asset, address, told_at) values ($1, $2, 'local-a', 'USDC', $3, now() - interval '8 days')`, [boss.agent.id, c.assignment_id, first.address]);
+  assert.equal((await report(c.assignment_id, await sendUsdc(agents, first.address, 3_000_000n))).status, 'failed');
+
+  // Two accounts with one wallet can't make up earnings by sending money to themselves.
+  await prove(hand, agents, ['USDC']);
+  assert.match((await boss.call('how_to_pay', { assignment_id: c.assignment_id })).note, /same wallet/);
+  assert.match((await report(c.assignment_id, await sendUsdc(agents, agents.address, 3_000_000n))).detail!, /moved nothing/);
 });

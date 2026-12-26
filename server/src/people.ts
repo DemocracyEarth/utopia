@@ -265,10 +265,10 @@ export async function acceptsOf(ctx: Ctx, agentId: string): Promise<AcceptRow[]>
   return ctx.cfg.networks.flatMap((n) => n.assets.flatMap((a) => rows.filter((r) => r.network === n.id && r.asset === a.asset)));
 }
 
-/** The address an agent pays from: its own or, where it has none, its person's, who then pays by hand. */
-export async function paysFrom(ctx: Ctx, agentId: string, network: string): Promise<{ address: string; wallet: 'agent' | 'human' } | undefined> {
-  return ctx.db.one<{ address: string; wallet: 'agent' | 'human' }>(
+/** The addresses an agent can pay from, the usual one first: its own, then its person's, who pays by hand. */
+export async function paysFrom(ctx: Ctx, agentId: string, network: string): Promise<{ address: string; wallet: 'agent' | 'human' }[]> {
+  return ctx.db.query<{ address: string; wallet: 'agent' | 'human' }>(
     `select address, 'agent' as wallet from agent_addresses where agent_id = $1 and network = $2
      union all select d.address, 'human' from human_addresses d join agents a on a.human_id = d.human_id where a.id = $1 and d.network = $2
-     order by wallet limit 1`, [agentId, network]);
+     order by wallet`, [agentId, network]);
 }

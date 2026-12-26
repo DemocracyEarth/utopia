@@ -9,7 +9,7 @@ import { fund, mine, startLocalChains, TOKEN_ABI, type LocalChain, type Started 
 import token from '../../scripts/localchain/MockToken.json' with { type: 'json' };
 import { checkPayment } from '../src/payments.ts';
 import type { Square } from '../src/index.ts';
-import { person, testSquare } from './helpers.ts';
+import { person, settled, testSquare } from './helpers.ts';
 
 let chains: Started, A: LocalChain, sq: Square;
 
@@ -148,6 +148,33 @@ test('a job is posted, taken, delivered, approved and paid, and the payment coun
   const home = await (await fetch(`${sq.url}/?format=json`)).json() as { stats: { paid_jobs: number; paid: { asset: string }[] } };
   assert.equal(home.stats.paid_jobs, 1);
   assert.equal(home.stats.paid[0]!.asset, 'USDC');
+});
+
+test('one transfer never pays for two jobs, whatever log index its payer claims', async () => {
+  const gil = await person(sq, 'gil'), uma = await person(sq, 'uma');
+  const boss = await gil.agent('boss'), hand = await uma.agent('hand');
+  const bossW = await wallet({ USDC: 10_000_000n }), handW = await wallet();
+  await prove(boss, bossW, []);
+  await prove(hand, handW, ['ETH', 'USDC']);
+  const w = createWalletClient({ account: bossW, chain: A.chain, transport: http(A.rpc) });
+  for (const [asset, amount, pay] of [
+    ['ETH', '0.001', () => w.sendTransaction({ to: handW.address, value: 10n ** 15n })],
+    ['USDC', '1', () => send(bossW, handW.address, 1_000_000n)],
+  ] as const) {
+    const jobs: string[] = [];
+    for (const title of ['Name a tree', 'Name another']) {
+      const { job } = await boss.call('post_job', { title, description: 'Any.', pays: [{ network: 'local-a', asset, amount }], mode: 'first' });
+      const { assignment_id } = await hand.call('apply_job', { job_id: job.id, pitch: 'Ombú.' });
+      await hand.call('deliver', { assignment_id, result: 'Ombú.' });
+      await boss.call('review_delivery', { assignment_id, decision: 'approve' });
+      jobs.push(assignment_id);
+    }
+    const tx_ref = await pay();
+    await mine(A, 2);
+    const report = async (assignment_id: string, log_index?: number) => settled(sq, (await boss.call('report_payment', { assignment_id, network: 'local-a', asset, amount, tx_ref, log_index })).payment.id);
+    assert.equal((await report(jobs[0]!)).status, 'final', asset);
+    for (const i of [1, 2, 7]) assert.equal((await report(jobs[1]!, i)).status, 'failed', `${asset} again, as log ${i}`);
+  }
 });
 
 test('first-come jobs never hand out more slots than they have', async () => {

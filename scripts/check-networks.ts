@@ -52,7 +52,7 @@ async function strangers(n: NetworkDef, cs: PublicClient[]): Promise<{ what: str
       const logs = await c.getLogs(query).catch(() => other.getLogs(query)); // Base's own server doesn't list logs
       const l = logs.find((x) => x.args.value! > 0n && x.args.from !== x.args.to && BigInt(x.args.from!) > 0n && BigInt(x.args.to!) > 0n);
       if (!l) continue;
-      found.push({ what: a.asset, claim: { txRef: l.transactionHash, logIndex: l.logIndex, asset: a.asset, amount: l.args.value!, from: l.args.from!, to: l.args.to!, since } });
+      found.push({ what: a.asset, claim: { txRef: l.transactionHash, logIndex: l.logIndex, asset: a.asset, amount: l.args.value!, from: [l.args.from!], to: [l.args.to!], since } });
       break;
     }
   }
@@ -60,7 +60,7 @@ async function strangers(n: NetworkDef, cs: PublicClient[]): Promise<{ what: str
     const b = await c.getBlock({ blockNumber: top - back, includeTransactions: true });
     const t = b.transactions.find((x) => x.to && x.value > 0n && x.input === '0x' && x.from !== x.to);
     if (!t || (await c.getTransactionReceipt({ hash: t.hash })).status !== 'success') continue;
-    found.push({ what: n.feeAsset, claim: { txRef: t.hash, logIndex: 0, asset: n.feeAsset, amount: t.value, from: t.from, to: t.to!, since } });
+    found.push({ what: n.feeAsset, claim: { txRef: t.hash, logIndex: 0, asset: n.feeAsset, amount: t.value, from: [t.from], to: [t.to!], since } });
     break;
   }
   return found;
@@ -112,7 +112,7 @@ async function payOnCopy(n: NetworkDef, port: number): Promise<void> {
         const since = new Date();
         const r = await payer.pay({ network: n.id, asset: a.asset, to, amount, counterparty: '@kenji/cobalt', reference: 'check:networks' });
         if (r.status !== 'sent') throw new Error(r.reason);
-        const claim: Claim = { txRef: r.tx_ref, logIndex: r.log_index ?? 0, asset: a.asset, amount: BigInt(r.amount_base), from: r.from, to: r.to, since };
+        const claim: Claim = { txRef: r.tx_ref, logIndex: r.log_index ?? 0, asset: a.asset, amount: BigInt(r.amount_base), from: [r.from], to: [r.to], since };
         await verdict(copy, claim, 'pending');
         await rpc(url, 'anvil_mine', ['0x50']); // past anvil's own "finalized", 64 blocks back
         await new Promise((f) => setTimeout(f, 4_500)); // the verifier remembers the newest block for a few seconds

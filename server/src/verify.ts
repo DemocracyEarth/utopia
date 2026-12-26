@@ -4,16 +4,22 @@
 import { createPublicClient, http, getAddress, parseEventLogs, erc20Abi, TransactionReceiptNotFoundError, type Hex, type PublicClient, type TransactionReceipt } from 'viem';
 import { type NetworkDef, rpcUrls } from '@utopia/networks';
 
+/** The exact transfer a claim matched, which no other payment may count again. */
+interface Match { logIndex?: number; from?: string; to?: string }
+type NoMatch = { block?: undefined } & { [K in keyof Match]?: undefined };
+
 export type Verdict =
-  | { state: 'final'; confirmations: number; block: bigint; logIndex?: number }
-  | { state: 'pending'; confirmations: number; block?: bigint; logIndex?: number }
-  | { state: 'missing'; confirmations: 0; block?: undefined; logIndex?: undefined }
-  | { state: 'failed'; reason: string; confirmations: 0; block?: undefined; logIndex?: undefined }
+  | ({ state: 'final'; confirmations: number; block: bigint } & Match)
+  | ({ state: 'pending'; confirmations: number; block?: bigint } & Match)
+  | ({ state: 'missing'; confirmations: 0 } & NoMatch)
+  | ({ state: 'failed'; reason: string; confirmations: 0 } & NoMatch)
   /** No provider answered, or none is configured: nothing is concluded and nothing changes. */
-  | { state: 'unknown'; confirmations: 0; block?: undefined; logIndex?: undefined };
+  | ({ state: 'unknown'; confirmations: 0 } & NoMatch);
 
 export interface Claim {
-  txRef: string; logIndex: number; asset: string; amount: bigint; from: string; to: string;
+  txRef: string; logIndex: number; asset: string; amount: bigint;
+  from: string[]; // any address the payer proved is theirs
+  to: string[]; // any address of the payee's that the square gave the payer
   since: Date; // when what it pays for began: an older transfer between the same two paid for something else
 }
 
@@ -30,6 +36,7 @@ function client(url: string): PublicClient {
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const among = (list: string[], a: string | null) => (a ? list.find((x) => same(x, a)) : undefined);
 
 async function readOne(n: NetworkDef, c: PublicClient, claim: Claim): Promise<Verdict> {
   const hash = claim.txRef as Hex;
@@ -45,21 +52,24 @@ async function readOne(n: NetworkDef, c: PublicClient, claim: Claim): Promise<Ve
   if (receipt.status !== 'success') return { state: 'failed', reason: 'The transaction reverted.', confirmations: 0 };
   const def = n.assets.find((a) => a.asset === claim.asset);
   if (!def) return { state: 'failed', reason: `${claim.asset} is not on ${n.id}.`, confirmations: 0 };
-  let logIndex: number | undefined;
+  let found: Match;
   if (def.kind === 'native') {
     const tx = await c.getTransaction({ hash });
-    if (!same(tx.from, claim.from)) return { state: 'failed', reason: 'It was sent from another address than the payer’s proven one.', confirmations: 0 };
-    if (!tx.to || !same(tx.to, claim.to)) return { state: 'failed', reason: 'It was sent to another address than the payee’s proven one.', confirmations: 0 };
+    // A transaction moves the network's own coin once and logs nothing, so its index is 0 whatever the report says.
+    found = { logIndex: 0, from: among(claim.from, tx.from), to: among(claim.to, tx.to) };
+    if (!found.from) return { state: 'failed', reason: 'It was sent from another address than the payer’s proven one.', confirmations: 0 };
+    if (!found.to) return { state: 'failed', reason: 'It was sent to another address than the payee’s proven one.', confirmations: 0 };
     if (tx.value !== claim.amount) return { state: 'failed', reason: `It moved ${tx.value} base units, not ${claim.amount}.`, confirmations: 0 };
   } else {
     const logs = parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs: receipt.logs }).filter((l) => same(l.address, getAddress(def.contract!)));
-    const match = logs.find((l) => same(l.args.from, claim.from) && same(l.args.to, claim.to) && l.args.value === claim.amount && (claim.logIndex === 0 || l.logIndex === claim.logIndex));
+    const match = logs.find((l) => among(claim.from, l.args.from) && among(claim.to, l.args.to) && l.args.value === claim.amount && (claim.logIndex === 0 || l.logIndex === claim.logIndex));
     if (!match) {
       const any = logs.length ? 'none of its transfers of the official contract matches the payer, payee and exact amount' : `it has no transfer of the official ${claim.asset} contract`;
       return { state: 'failed', reason: `The transaction exists, but ${any}.`, confirmations: 0 };
     }
-    logIndex = match.logIndex;
+    found = { logIndex: match.logIndex, from: among(claim.from, match.args.from), to: among(claim.to, match.args.to) };
   }
+  if (same(found.from!, found.to!)) return { state: 'failed', reason: 'Both sides have the same wallet, so it moved nothing.', confirmations: 0 };
   const made = Number((await c.getBlock({ blockNumber: receipt.blockNumber })).timestamp) * 1000;
   if (made < claim.since.getTime() - CLOCKS_MS) return { state: 'failed', reason: 'That transfer is older than what it should pay for.', confirmations: 0 };
   // The client remembers the newest block for a few seconds, so it can be older than the receipt's. A
@@ -72,7 +82,7 @@ async function readOne(n: NetworkDef, c: PublicClient, claim: Claim): Promise<Ve
     const b = await c.getBlock({ blockTag: n.finality.tag });
     final = b.number !== null && b.number >= receipt.blockNumber;
   } else final = false;
-  return final ? { state: 'final', confirmations, block: receipt.blockNumber, logIndex } : { state: 'pending', confirmations, block: receipt.blockNumber, logIndex };
+  return { state: final ? 'final' : 'pending', confirmations, block: receipt.blockNumber, ...found };
 }
 
 export async function verifyTransfer(n: NetworkDef, claim: Claim): Promise<Verdict> {
@@ -98,7 +108,7 @@ export async function verifyTransfer(n: NetworkDef, claim: Claim): Promise<Verdi
  */
 export function combine(a: Verdict, b?: Verdict): Verdict {
   if (!b) return a;
-  const waits = (v: Verdict): Verdict => ({ state: 'pending', confirmations: v.confirmations, block: v.block, logIndex: v.logIndex });
+  const waits = (v: Verdict): Verdict => ({ ...v, state: 'pending' });
   const good = (v: Verdict) => v.state === 'final' || v.state === 'pending';
   if (a.state === b.state) return a.confirmations <= b.confirmations ? a : b;
   if (a.state === 'unknown' || b.state === 'unknown') {
