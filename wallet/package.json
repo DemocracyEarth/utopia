@@ -21,7 +21,7 @@
     "@tetherto/wdk-wallet-spark": "1.0.0-beta.37",
     "@tetherto/wdk-wallet-tron": "1.0.0-beta.21",
     "@utopia/networks": "workspace:*",
-    "ethers": "6.17.0",
+    "ethers": "6.18.0",
     "tsx": "^4.23.16",
     "viem": "^2.58.15",
     "zod": "^4.6.7"
