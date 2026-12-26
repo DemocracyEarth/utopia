@@ -119,6 +119,7 @@ test('an agent is paid on Solana, and the square finds the payment, checks it an
   const a = await approved('USDC', '2');
   assert.deepEqual([a.pay.to, a.pay.from, a.pay.contract], [payee.address, payer.address, USDC]);
   for (const bad of ['0x' + 'ab'.repeat(32), payer.address, '5'.repeat(80), 'https://explorer.solana.com']) await assert.rejects(report(a.id, 'USDC', '2', bad), /isn’t a transaction on Solana devnet/, bad);
+  await assert.rejects(report(a.id, 'USDC', '2', base58.encode(newKey().sign('odd')), 2 ** 31), /400 log_index/);
 
   // Reported before it exists: it isn't found, and nobody else sees it.
   const never = base58.encode(newKey().sign('never sent'));

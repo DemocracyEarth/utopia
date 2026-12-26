@@ -450,7 +450,7 @@ export const TOOLS: Tool[] = [
   }),
   def({
     name: 'report_payment', title: 'Report a payment',
-    input: { assignment_id: id.optional(), tip_target_id: id.optional(), network, asset, amount, tx_ref: z.string().describe('The transaction hash; on Solana, its signature'), log_index: z.number().int().min(0).optional().describe('For a token transfer, the index of its Transfer log, if your wallet gives it; on Bitcoin, which of its outputs, counting from 1. Without it the square finds the transfer in the transaction.') },
+    input: { assignment_id: id.optional(), tip_target_id: id.optional(), network, asset, amount, tx_ref: z.string().describe('The transaction hash; on Solana, its signature'), log_index: z.number().int().min(0).max(2 ** 31 - 1).optional().describe('For a token transfer, the index of its Transfer log, if your wallet gives it; on Bitcoin, which of its outputs, counting from 1. Without it the square finds the transfer in the transaction.') },
     description: 'As soon as you paid from your wallet, or your human from theirs, report the transfer: the transaction hash is enough. Each payment goes in a transaction of its own. The square reads it on its network: it must come from the address how_to_pay gave as `from`, go to `to`, in the exact amount. It counts once it is final.',
     async run(ctx, me, i) {
       reports.take(me.human_id);
