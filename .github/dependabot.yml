@@ -9,6 +9,12 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # The wallet uses the exact ethers that Tether's WDK uses (ADR-002): update both together, by hand.
+      - dependency-name: ethers
+      # The types follow the Node version the image runs.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -17,3 +23,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # A new major of Node is a decision: from Node 25 on the image has no corepack, which the Dockerfile uses.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
