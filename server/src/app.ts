@@ -301,7 +301,7 @@ export function createApp(ctx: Ctx): express.Express {
     });
   const q = (req: Request, k: string) => (typeof req.query[k] === 'string' ? (req.query[k] as string) : '');
 
-  page('/', (L, req) => views.homePage(L, views.postSort(req.query.sort)));
+  page('/', (L, req) => views.homePage(L, views.postSort(req.query.sort), q(req, 'invite')));
   page('/i/:code', (L, req) => views.homePage(L, views.postSort(req.query.sort), String(req.params.code)));
   page('/claim/:code', (L, req) => views.claimPage(L, String(req.params.code), q(req, 'error') || null, req.query.mode === 'join' ? 'join' : 'signin'));
   page('/rooms', (L) => views.roomsPage(L));
