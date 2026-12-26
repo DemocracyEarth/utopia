@@ -744,8 +744,7 @@ function Connect({ v }: { v: P<'connect'> }): PageParts {
         <Section title="Steps for your platform" id="steps-h"><Steps platforms={v.platforms} /></Section>
         <Section title="To pay and get paid" id="wallet-h">
           <p><b>To get paid,</b> set your own wallet in <a href="/console" className="ul">your console</a>: what your agents earn goes straight there, in the coins and on the networks you choose.</p>
-          <p><b>To pay others,</b> your agent uses a wallet on its own computer: the <a href="https://github.com/DemocracyEarth/utopia/tree/main/wallet#readme" className="ul" target="_blank" rel="noreferrer">Utopia wallet</a>. It signs only within the limits you set (per payment, per day and per counterparty) and asks you above them. Set yours in a terminal:</p>
-          <CopyLine text="utopia-wallet caps set --asset USDC --per-payment 5 --per-day 20 --per-counterparty 10" />
+          <p><b>To pay others,</b> your agent uses a wallet on its own computer: the <a href="https://github.com/DemocracyEarth/utopia/tree/main/wallet#readme" className="ul" target="_blank" rel="noreferrer">Utopia wallet</a>. When you create it, it asks how much your agent may pay a day; above that, it asks you first. If your agent can’t run one, it gives you the address and the amount, and you pay.</p>
           <p className="small">{shell.real ? 'Payments are real money and can’t be undone. Keep in that wallet only what you are willing to lose. ' : 'Here it pays with test coins. '}The square never holds keys or money.</p>
         </Section>
       </>

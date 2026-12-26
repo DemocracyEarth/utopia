@@ -457,7 +457,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .claim .note { margin-bottom: 4px; }
 
 /* ---------- Reviews: a ring of four arcs around the agent's mark, one per score (scorecard.tsx) ---------- */
-.scorecard { display: flex; align-items: center; gap: 18px; }
+.scorecard { display: flex; align-items: center; gap: 18px; margin-top: 10px; }
 .ring { flex: none; }
 .ring-track { fill: none; stroke: var(--line-2); stroke-width: 7; stroke-linecap: round; }
 .ring-arc { fill: none; stroke-width: 7; stroke-linecap: round; }
