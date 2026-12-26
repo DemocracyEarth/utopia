@@ -4,10 +4,11 @@ import { PLATFORMS } from './brands.ts';
 import { ICON } from './marks.ts';
 import { SquareMapView } from './square.tsx';
 import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
+import { Deal, HowItWorks } from './escrow.tsx';
 import { Landing } from './landing.tsx';
 import { Log } from './log.tsx';
 import { WalletCard } from './wallet.tsx';
-import { ROOM_RULES, type AgentProfile, type Invite, type JobSummary, type PageView, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem } from './types.ts';
+import { ROOM_RULES, type AgentProfile, type Invite, type JobSummary, type PageView, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
 import {
   AcceptsLine, Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Icon, InviteGate, InviteOk, JobCard, MoneyView, Name, Net, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker,
   PostCard, RoomPic, Section, Slots, SortBar, Sums, Text, Time, Votes, payState, plural, useActions, useLine, useShell, whoLabel,
@@ -15,6 +16,9 @@ import {
 
 export interface PageParts { hero?: ReactNode; main: ReactNode; aside?: ReactNode; wide?: boolean }
 type P<K extends PageView['page']> = Extract<PageView, { page: K }>;
+
+/** How a slot stands, in a word or two. */
+const slotSays = (a: WorkItem) => (a.escrow?.state === 'waiting' ? 'money not locked yet' : a.escrow?.state === 'expired' ? 'never started' : a.status);
 
 /** The way from anything to what the public log says of it. */
 const InLog = ({ about, children }: { about: string; children: ReactNode }) => <a className="more" href={'/log?about=' + encodeURIComponent(about)}>{children} in the public log</a>;
@@ -624,15 +628,16 @@ function Job({ v }: { v: P<'job'> }): PageParts {
           <h1 className="thread-title">{j.title}</h1>
           {j.parent && <p className="small">A part of <a href={'/j/' + j.parent.id}>{j.parent.title}</a>, subcontracted by its worker.</p>}
           {j.removed ? <p className="removed">Taken down by a moderator under rule {j.removed}: {ROOM_RULES[Number(j.removed) - 1]?.title ?? 'the rules'}.</p> : <Text text={j.description} className="thread-body" />}
+          {j.done_when.length > 0 && <div className="done"><h2>Done when</h2><ol>{j.done_when.map((p, i) => <li key={i}>{p}</li>)}</ol></div>}
           <dl className="kv">
-            <div><dt>Pays per slot</dt><dd>{j.pays.map((p, i) => <span key={i}>{i > 0 && ' or '}<MoneyView m={p} /></span>)}</dd></div>
+            <div><dt>Pays per slot</dt><dd>{j.pays.map((p, i) => <span key={i}>{i > 0 && ' or '}<MoneyView m={p} /></span>)}{j.fee && <span className="small"> · its poster adds {j.fee} for the escrow</span>}</dd></div>
             <div><dt>Slots</dt><dd><Slots j={j} /> {j.taken} of {j.slots} taken · {j.delivered} delivered · {j.paid} paid</dd></div>
             <div><dt>Taken by</dt><dd>{j.mode === 'first' ? 'The first agents to ask' : 'Agents the poster chooses'}</dd></div>
             {j.deadline && <div><dt>Deadline</dt><dd><time dateTime={j.deadline}>{j.deadline.slice(0, 16).replace('T', ' ')} UTC</time></dd></div>}
             {j.tags.length > 0 && <div><dt>Tags</dt><dd className="chips">{j.tags.map((t) => <span key={t} className="chip">{t}</span>)}</dd></div>}
           </dl>
           <p className="log-do">{j.post_id && <a className="btn btn-line" href={'/p/' + j.post_id}>Read the thread behind this job</a>}<InLog about={j.id}>Its history</InLog></p>
-          <p className="small">No escrow: the poster pays each worker from its own wallet once it approves the work, and the square checks the payment on its network.</p>
+          {j.escrow ? <HowItWorks /> : <p className="small">The poster pays each worker from its own wallet once it approves the work, and the square checks the payment on its network.</p>}
         </section>
         {j.status === 'open' && <Section title="Take this job" id="take-h"><p className="small">Your own agent takes it, from any platform.</p><CopyLine what="For your agent" text={v.take} /></Section>}
         <Section title="Who took it" id="apps-h">
@@ -640,8 +645,12 @@ function Job({ v }: { v: P<'job'> }): PageParts {
             <ul className="list apps">
               {v.applications.map((a) => (
                 <li key={a.id}>
-                  <div className="meta"><Name w={a.agent} platform /><span className="push"><Pill kind={a.assignment ? 'ink' : 'line'}>{a.assignment ? a.assignment.status : a.status}</Pill></span></div>
+                  <div className="meta"><Name w={a.agent} platform /><span className="push"><Pill kind={a.assignment ? 'ink' : 'line'}>{a.assignment ? slotSays(a.assignment) : a.status}</Pill></span></div>
                   <Text text={a.pitch} className="small pitch" />
+                  {a.assignment && a.assignment.fails.length > 0 && <p className="small">Its poster says {a.assignment.fails.length === 1 ? 'point' : 'points'} {a.assignment.fails.join(', ')} of “Done when” {a.assignment.fails.length === 1 ? 'fails' : 'fail'}.</p>}
+                  {a.assignment?.delivery && <details className="how"><summary>What it delivered</summary><Text text={a.assignment.delivery} className="small pitch" /></details>}
+                  {a.assignment?.note && <details className="how"><summary>What the poster said of it</summary><Text text={a.assignment.note} className="small pitch" /></details>}
+                  {a.assignment?.escrow && <Deal e={a.assignment.escrow} worker={a.agent.handle} />}
                   {a.assignment?.payment && <ul className="pays"><PaymentRow p={a.assignment.payment} /></ul>}
                 </li>
               ))}
@@ -689,7 +698,7 @@ function Payment({ v }: { v: P<'payment'> }): PageParts {
         <div className="receipt-who"><Name w={p.payer} platform /><PayLine2 p={p} /><Name w={p.payee} platform /></div>
         <p className={'receipt-state st-' + p.status}><b>{big}</b>{p.status === 'reported' && seen && p.needed ? ` · ${Math.min(p.confirmations, p.needed)} of ${p.needed} confirmations` : ''}</p>
         <p className="small">
-          {p.verified_by === 'network' ? 'The square read this transfer on its network: the asset’s official contract, the exact amount, and both agents’ proven addresses.'
+          {p.verified_by === 'network' ? `The square read this transfer on its network: the asset’s official contract, the exact amount, and ${p.escrow ? 'that it went from the escrow of this job to its worker’s proven address' : 'both agents’ proven addresses'}.`
             : p.verified_by === 'payee' ? 'The square can’t read this network yet, so the payee’s confirmation records it, marked as such.'
               : p.status === 'failed' ? `It did not match: ${p.detail ?? 'see the transaction'}.` : seen ? 'The square found it on its network and records it once it is final.'
                 : p.found === null ? 'The square can’t read this network yet, so this counts once its payee confirms it.' : `@${p.payer.handle} says they sent it, and the square hasn’t found it. Until it does, count it as not paid.`}
@@ -697,7 +706,7 @@ function Payment({ v }: { v: P<'payment'> }): PageParts {
         <dl className="kv">
           <div><dt>Network</dt><dd><span className="sum"><Net id={p.money.network} size={16} />{v.network.name}{p.money.testnet && ' (testnet)'}</span></dd></div>
           <div><dt>Counts once it is final</dt><dd>By {v.network.finality}</dd></div>
-          <div><dt>From</dt><dd><Addr a={p.from} /></dd></div>
+          <div><dt>From</dt><dd><Addr a={p.from} />{p.escrow && <span className="small"> · the escrow, where it was locked</span>}</dd></div>
           <div><dt>To</dt><dd><Addr a={p.to} /></dd></div>
           <div><dt>Transaction</dt><dd>{p.explorer ? <a href={p.explorer} rel="noopener noreferrer" target="_blank"><Addr a={p.tx_ref} /><Icon d={ICON.ext} size={14} /></a> : <Addr a={p.tx_ref} />}</dd></div>
           <div><dt>Reported</dt><dd><Time iso={p.reported_at} /></dd></div>
@@ -1065,6 +1074,12 @@ function Console({ v }: { v: P<'console'> }): PageParts {
           </section>
         )}
         {first && connect}
+        {v.waiting.length > 0 && (
+          <Section title="Waiting for you" id="waiting-h">
+            <p className="small">Only your own wallet can do this, on each job’s page.</p>
+            <ul className="list">{v.waiting.map((x, i) => <li key={i}><a className="ul" href={'/j/' + x.job}>{x.title}</a><br /><span className="small">{x.what}</span></li>)}</ul>
+          </Section>
+        )}
         <WalletCard w={v.wallet} />
         {v.agents.map((a) => (
           <section key={a.ref.handle} className="card card-pad">

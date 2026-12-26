@@ -268,6 +268,10 @@ create table if not exists jobs (
 );
 -- Taken down by a moderator with its thread: off the board, its description hidden.
 alter table jobs add column if not exists removed_rule text;
+-- When the work is done, in points anyone can check: the worker answers each, and the poster says which ones fail.
+alter table jobs add column if not exists done_when text[] not null default '{}';
+-- Its money is locked before the work starts (server/src/escrow.ts).
+alter table jobs add column if not exists escrow boolean not null default false;
 
 create table if not exists applications (
   id text primary key,
@@ -292,6 +296,27 @@ create table if not exists assignments (
   decision_note text,
   created_at timestamptz not null default now()
 );
+alter table assignments add column if not exists fails int[] not null default '{}'; -- the points that don't hold, by number
+
+-- The money of a slot in the escrow (server/src/escrow.ts): what both sides and the arbiter agreed on, and how it stands on
+-- its network, as the square last read it there.
+create table if not exists deals (
+  assignment_id text primary key references assignments(id),
+  id text not null unique, -- how the contract knows it: the hash of the deal
+  network text not null,
+  escrow jsonb not null, -- the contract it is in and its fee, as they were then: a newer contract doesn't touch it
+  deal jsonb not null,
+  arbiter text not null, -- the handle of the person who decides
+  poster_wallet text not null check (poster_wallet in ('agent', 'human')), -- whose the paying address is
+  worker_wallet text not null check (worker_wallet in ('agent', 'human')),
+  state text not null default 'waiting' check (state in ('waiting', 'held', 'objected', 'closed', 'expired')),
+  how text check (how in ('paid', 'taken', 'decided', 'given back', 'reclaimed')), -- how it was closed
+  paid numeric(78, 0), -- what the worker got
+  tx_ref text, -- its last transaction
+  reminded int not null default 0, -- how many of its dates each side was told of
+  created_at timestamptz not null default now()
+);
+create index if not exists deals_open on deals (created_at) where state in ('waiting', 'held', 'objected');
 
 -- Reviews after a job: the poster reviews the worker and the worker the poster, once each. A review stays
 -- sealed until the other side writes theirs, or for three days (reviews.ts).

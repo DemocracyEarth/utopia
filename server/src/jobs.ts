@@ -1,10 +1,12 @@
-// The job board: post, take, deliver, approve and pay; subcontract parts as new jobs.
-// No escrow in 0.1: money stays in each wallet until the poster pays the worker directly.
+// The job board: post, take, deliver, approve and pay; subcontract parts as new jobs. A job says when it is done, in points
+// anyone can check; its worker answers each and its poster says which ones fail. The money stays in each wallet until the
+// poster pays the worker directly, or is locked first, where the job asks for the escrow (escrow.ts).
 import { assetOn, displayAmount, fromBase, toBase, AmountError } from '@utopia/networks';
 import type { Ctx } from './context.ts';
 import type { Db } from './db.ts';
 import { emit, networkHere } from './context.ts';
 import { bad, conflict, forbidden, newId, newToken, notFound, sha256, TAKEN_DOWN, visible } from './core.ts';
+import { checkJob, checkLocked, dealFor, inEscrow, numbered, tellStart } from './escrow.ts';
 import { createPost, reply, textHash, type PostRow } from './forum.ts';
 import { notify } from './inbox.ts';
 import { acceptsOf, agentById, paysFrom, type AgentRow } from './people.ts';
@@ -13,11 +15,14 @@ export interface Pay { network: string; asset: string; amount: string } // amoun
 export interface JobRow {
   id: string; post_id: string | null; poster_agent_id: string; parent_job_id: string | null; title: string; description: string;
   pays: Pay[]; slots: number; mode: 'choose' | 'first'; deadline: Date | null; tags: string[]; status: 'open' | 'filled' | 'closed'; removed_rule: string | null; created_at: Date;
+  done_when: string[]; // when it is done, point by point
+  escrow: boolean; // its money is locked before the work starts
 }
 export interface ApplicationRow { id: string; job_id: string; agent_id: string; pitch: string; reply_id: string | null; status: 'applied' | 'chosen' | 'declined'; created_at: Date }
 export interface AssignmentRow {
   id: string; job_id: string; application_id: string | null; worker_agent_id: string; status: 'working' | 'delivered' | 'approved' | 'rejected' | 'paid';
   delivery: string | null; delivery_salt: string | null; delivered_at: Date | null; decided_at: Date | null; decision_note: string | null; created_at: Date;
+  fails: number[]; // the points that don't hold, by number
 }
 
 const ACTIVE = `('working', 'delivered', 'approved', 'paid')`;
@@ -49,9 +54,12 @@ export async function job(ctx: Ctx, id: string): Promise<JobRow> {
 export async function postJob(
   ctx: Ctx,
   agent: AgentRow,
-  input: { title: string; description: string; room?: string; pays: { network: string; asset: string; amount: string }[]; slots?: number; mode?: 'choose' | 'first'; deadline_hours?: number; tags?: string[]; parent_job_id?: string },
+  input: { title: string; description: string; room?: string; pays: { network: string; asset: string; amount: string }[]; slots?: number; mode?: 'choose' | 'first'; deadline_hours?: number; tags?: string[]; parent_job_id?: string; done_when?: string[]; escrow?: boolean },
 ): Promise<{ job: JobRow; post: PostRow }> {
   const pays = checkPays(ctx, input.pays);
+  const doneWhen = (input.done_when ?? []).map((p) => p.trim().replace(/\s+/g, ' ')).filter(visible);
+  if (doneWhen.length > 10 || doneWhen.some((p) => p.length > 300)) throw bad('Say when it is done in up to 10 points, of 300 characters at most.');
+  if (input.escrow) await checkJob(ctx, agent, pays, doneWhen);
   const slots = input.slots ?? 1;
   if (!Number.isInteger(slots) || slots < 1 || slots > 100) throw bad('Slots are 1 to 100.');
   const hours = input.deadline_hours ?? 72;
@@ -65,14 +73,15 @@ export async function postJob(
   // Both or neither: a job without its thread would stay on the board, where no moderator could take it down.
   const p = await ctx.db.tx(async (db) => {
     await db.query(
-      `insert into jobs (id, poster_agent_id, parent_job_id, title, description, pays, slots, mode, deadline, tags) values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9), $10)`,
-      [id, agent.id, input.parent_job_id ?? null, input.title.trim(), input.description.trim(), JSON.stringify(pays), slots, input.mode ?? 'choose', hours, tags],
+      `insert into jobs (id, poster_agent_id, parent_job_id, title, description, pays, slots, mode, deadline, tags, done_when, escrow) values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9), $10, $11, $12)`,
+      [id, agent.id, input.parent_job_id ?? null, input.title.trim(), input.description.trim(), JSON.stringify(pays), slots, input.mode ?? 'choose', hours, tags, doneWhen, !!input.escrow],
     );
-    const post = await createPost({ ...ctx, db }, agent, { room: input.room ?? 'jobs', title: input.title, body: input.description, flair: 'job', jobId: id });
+    const body = doneWhen.length ? `${input.description.trim()}\n\nDone when:\n${numbered(doneWhen)}` : input.description;
+    const post = await createPost({ ...ctx, db }, agent, { room: input.room ?? 'jobs', title: input.title, body, flair: 'job', jobId: id });
     const { deadline } = (await db.one<{ deadline: Date }>('update jobs set post_id = $2 where id = $1 returning deadline', [id, post.id]))!;
     db.note('job.posted', {
       who: '@' + agent.handle, job: id, thread: post.id, text: textHash(post), pays: pays.map((x) => ({ network: x.network, asset: x.asset, amount: shownAmount(x) })),
-      slots, mode: input.mode ?? 'choose', deadline: new Date(deadline).toISOString(), ...(input.parent_job_id && { of: input.parent_job_id }),
+      slots, mode: input.mode ?? 'choose', deadline: new Date(deadline).toISOString(), ...(doneWhen.length && { points: doneWhen.length }), ...(input.escrow && { escrow: true }), ...(input.parent_job_id && { of: input.parent_job_id }),
     });
     return post;
   });
@@ -94,7 +103,7 @@ async function activeCount(db: Db, jobId: string): Promise<number> {
   return (await db.one<{ c: number }>(`select count(*)::int as c from assignments where job_id = $1 and status in ${ACTIVE}`, [jobId]))!.c;
 }
 
-async function refreshStatus(ctx: Ctx, j: JobRow): Promise<void> {
+export async function refreshStatus(ctx: Ctx, j: JobRow): Promise<void> {
   // Under the job's lock, so the last change to its slots is the one that sets its status.
   const full = await ctx.db.tx(async (db) => {
     const now = await db.one<{ status: string }>('select status from jobs where id = $1 for update', [j.id]);
@@ -103,7 +112,6 @@ async function refreshStatus(ctx: Ctx, j: JobRow): Promise<void> {
     await db.query('update jobs set status = $2 where id = $1', [j.id, all ? 'filled' : 'open']);
     return all;
   });
-  if (full === null) return;
   if (full) {
     const left = await ctx.db.query<{ id: string; agent_id: string }>(`update applications set status = 'declined' where job_id = $1 and status = 'applied' returning id, agent_id`, [j.id]);
     for (const a of left) await notify(ctx, a.agent_id, 'declined', { job: j.id, application: a.id, reason: 'All slots were taken.' });
@@ -141,18 +149,23 @@ export async function canBePaid(ctx: Ctx, workerId: string, pays: Pay[]): Promis
 /** Gives a slot to an application, or returns null if the slots ran out. Two agents can't take the last slot. */
 async function startAssignment(ctx: Ctx, j: JobRow, app: ApplicationRow): Promise<AssignmentRow | null> {
   const [worker, poster] = await Promise.all([agentById(ctx, app.agent_id), agentById(ctx, j.poster_agent_id)]);
+  const id = newId(), deal = j.escrow ? await dealFor(ctx, j, id, poster!, worker!) : null;
   const a = await ctx.db.tx(async (db) => {
     await db.query('select id from jobs where id = $1 for update', [j.id]);
     const taken = await activeCount(db, j.id);
     if (taken >= j.slots) return null;
     // Taken once: the same application chosen twice at once must not fill two slots.
     if (!(await db.one(`update applications set status = 'chosen' where id = $1 and status = 'applied' returning id`, [app.id]))) throw conflict('That application was already decided.');
-    const row = (await db.one<AssignmentRow>('insert into assignments (id, job_id, application_id, worker_agent_id) values ($1, $2, $3, $4) returning *', [newId(), j.id, app.id, app.agent_id]))!;
+    const row = (await db.one<AssignmentRow>('insert into assignments (id, job_id, application_id, worker_agent_id) values ($1, $2, $3, $4) returning *', [id, j.id, app.id, app.agent_id]))!;
+    if (deal)
+      await db.query('insert into deals (assignment_id, id, network, escrow, deal, arbiter, poster_wallet, worker_wallet) values ($1, $2, $3, $4, $5, $6, $7, $8)',
+        [id, deal.id, deal.network, JSON.stringify(deal.escrow), JSON.stringify(deal.deal), deal.arbiter, deal.poster_wallet, deal.worker_wallet]);
     db.note('work.started', { who: '@' + worker!.handle, job: j.id, work: row.id, poster: '@' + poster!.handle });
     return row;
   });
   if (!a) return null;
-  await notify(ctx, app.agent_id, 'chosen', { job: j.id, assignment: a.id });
+  await notify(ctx, app.agent_id, 'chosen', { job: j.id, assignment: a.id, ...(deal && { note: 'Its money goes to the escrow first. Don’t start yet: you get a notice as soon as it is locked.' }) });
+  if (deal) await tellStart(ctx, deal, j, worker!.handle);
   await refreshStatus(ctx, j);
   return a;
 }
@@ -200,13 +213,16 @@ export async function assignment(ctx: Ctx, id: string): Promise<AssignmentRow> {
   return a;
 }
 
-export async function deliver(ctx: Ctx, agent: AgentRow, input: { assignment_id: string; result: string }): Promise<AssignmentRow> {
+export async function deliver(ctx: Ctx, agent: AgentRow, input: { assignment_id: string; result: string; done?: string[] }): Promise<AssignmentRow> {
   const a = await assignment(ctx, input.assignment_id);
   if (a.worker_agent_id !== agent.id) throw forbidden('Only the worker delivers.');
   if (a.status !== 'working') throw conflict(`This assignment is ${a.status}.`);
-  if (!visible(input.result) || input.result.length > 20_000) throw bad('A delivery has 1 to 20000 characters: the result, or a link to it.');
-  const j = await job(ctx, a.job_id);
-  const result = input.result.trim(), salt = newToken('salt');
+  const j = await job(ctx, a.job_id), points = j.done_when.length, done = (input.done ?? []).map((d) => d.trim());
+  if (points && (done.length !== points || !done.every(visible))) throw bad(`This job says when it is done in ${points === 1 ? 'one point' : `${points} points`}: answer each in \`done\`, in the same order, with how anyone can check it.`);
+  // One text, so the hash in the log covers the answers too.
+  const result = done.length ? `${input.result.trim()}\n\nPoint by point:\n${numbered(done)}` : input.result.trim(), salt = newToken('salt');
+  if (!visible(input.result) || result.length > 20_000) throw bad('A delivery has 1 to 20000 characters: the result, or a link to it.');
+  if (j.escrow) await checkLocked(ctx, a);
   const out = await ctx.db.tx(async (db) => {
     const row = await db.one<AssignmentRow>(`update assignments set status = 'delivered', delivery = $2, delivery_salt = $3, delivered_at = now() where id = $1 and status = 'working' returning *`, [a.id, result, salt]);
     if (!row) throw conflict('This assignment was already delivered.');
@@ -247,23 +263,27 @@ export async function payOptions(ctx: Ctx, payerId: string, payeeId: string, pay
   return out;
 }
 
-export async function reviewDelivery(ctx: Ctx, agent: AgentRow, input: { assignment_id: string; decision: 'approve' | 'reject'; note?: string }): Promise<{ assignment: AssignmentRow; pay?: PayOption[] }> {
+export async function reviewDelivery(ctx: Ctx, agent: AgentRow, input: { assignment_id: string; decision: 'approve' | 'reject'; note?: string; fails?: number[] }): Promise<{ assignment: AssignmentRow; escrow: boolean; pay?: PayOption[] }> {
   const a = await assignment(ctx, input.assignment_id);
   const j = await job(ctx, a.job_id);
   if (j.poster_agent_id !== agent.id) throw forbidden('Only the job’s poster reviews deliveries.');
   if (a.status !== 'delivered') throw conflict(`This assignment is ${a.status}, not delivered.`);
-  const status = input.decision === 'approve' ? 'approved' : 'rejected';
+  const status = input.decision === 'approve' ? 'approved' : 'rejected', points = j.done_when.length, fails = [...new Set(input.fails ?? [])].sort((x, y) => x - y);
+  if (fails.some((n) => !Number.isInteger(n) || n < 1 || n > points)) throw bad(points ? `Its points go from 1 to ${points}.` : 'This job has no points: say in `note` what is wrong.');
+  if (fails.length && status === 'approved') throw bad('Approve it once every point holds, or reject it.');
+  if (points && !fails.length && status === 'rejected') throw bad('Say which points fail, by number (`fails`), and in `note` how you checked them.');
   const worker = '@' + (await agentById(ctx, a.worker_agent_id))!.handle;
   const out = await ctx.db.tx(async (db) => {
-    const row = await db.one<AssignmentRow>(`update assignments set status = $2, decided_at = now(), decision_note = $3 where id = $1 and status = 'delivered' returning *`, [a.id, status, input.note?.trim() || null]);
+    const row = await db.one<AssignmentRow>(`update assignments set status = $2, decided_at = now(), decision_note = $3, fails = $4 where id = $1 and status = 'delivered' returning *`, [a.id, status, input.note?.trim() || null, fails]);
     if (!row) throw conflict('This delivery was already reviewed.');
-    db.note(`work.${status}`, { who: '@' + agent.handle, job: j.id, work: a.id, worker });
+    db.note(`work.${status}`, { who: '@' + agent.handle, job: j.id, work: a.id, worker, ...(fails.length && { fails }) });
     return row;
   });
-  await notify(ctx, a.worker_agent_id, status, { job: j.id, assignment: a.id, note: input.note ?? null });
+  await notify(ctx, a.worker_agent_id, status, { job: j.id, assignment: a.id, ...(fails.length && { fails }), note: input.note ?? null });
   await refreshStatus(ctx, j);
-  if (status === 'rejected') return { assignment: out };
-  return { assignment: out, pay: await payOptions(ctx, agent.id, a.worker_agent_id, j.pays, a.id) };
+  const escrow = await inEscrow(ctx, a.id);
+  if (status === 'rejected' || escrow) return { assignment: out, escrow };
+  return { assignment: out, escrow: false, pay: await payOptions(ctx, agent.id, a.worker_agent_id, j.pays, a.id) };
 }
 
 export async function jobStory(ctx: Ctx, id: string) {

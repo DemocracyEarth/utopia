@@ -24,6 +24,7 @@ const square = await startSquare({
   publicUrl: env.UTOPIA_PUBLIC_URL,
   dev: env.UTOPIA_DEV === '1',
   networks: env.UTOPIA_NETWORKS,
+  arbiters: env.UTOPIA_ARBITERS,
   databaseUrl: env.DATABASE_URL,
   dataDir: env.DATABASE_URL ? undefined : env.UTOPIA_DATA_DIR ?? '.data/square',
   verifyIntervalMs: Number(env.UTOPIA_VERIFY_MS ?? 5000),

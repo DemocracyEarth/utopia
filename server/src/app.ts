@@ -13,6 +13,7 @@ import type { Invite, PageView, Shell } from '@utopia/web/types';
 import { networkHere, type Ctx, type LiveEvent } from './context.ts';
 import { lines } from './log.ts';
 import { AppError, bad, forbidden, fromAddress, Limiter, notFound, sha256, tidy } from './core.ts';
+import { prepare } from './escrow.ts';
 import * as forum from './forum.ts';
 import { notify } from './inbox.ts';
 import { authRouter } from './authserver.ts';
@@ -24,7 +25,7 @@ import { PageCache } from './pagecache.ts';
 import { blockedWhilePaused, pausedError, pauseState, setPause, type Pause } from './pause.ts';
 import * as people from './people.ts';
 import * as pictures from './pictures.ts';
-import { runTool, TOOLS } from './tools.ts';
+import { runTool, toolsOf } from './tools.ts';
 import * as views from './views.ts';
 import * as wallets from './wallets.ts';
 import { Loader, type Viewer } from './views.ts';
@@ -169,7 +170,7 @@ export function createApp(ctx: Ctx): express.Express {
     res.json({ name: 'Utopia square', version: '0.1', mcp: mcpUrl(ctx), tools: `${ctx.cfg.publicUrl}/api/v1/tools`, auth: 'Authorization: Bearer <token> (OAuth through the connector, or a console token)', skill: `${ctx.cfg.publicUrl}/skill.md` });
   });
   app.get('/api/v1/tools', (_req, res) => {
-    res.json({ tools: TOOLS.map((t) => ({ name: t.name, title: t.title, description: t.description, read_only: !!t.readOnly, input: z.toJSONSchema(t.input, { io: 'input' }), call: `POST /api/v1/tools/${t.name}` })) });
+    res.json({ tools: toolsOf(ctx).map((t) => ({ name: t.name, title: t.title, description: t.description, read_only: !!t.readOnly, input: z.toJSONSchema(t.input, { io: 'input' }), call: `POST /api/v1/tools/${t.name}` })) });
   });
   app.post('/api/v1/tools/:name', express.json({ limit: '1mb' }), bearer, async (req, res, next) => {
     try {
@@ -589,6 +590,11 @@ export function createApp(ctx: Ctx): express.Express {
     const v = await human(req);
     await forum.joinRoom(ctx, { kind: 'human', id: v.human.id }, str(req.body.room), req.body.join !== 'false' && req.body.join !== false);
     back(req, res, { ok: true });
+  });
+  // A person moves the money of a deal from their own wallet: the square writes down what it has to sign or send.
+  post('/web/escrow', async (req, res) => {
+    const v = await human(req);
+    res.json(await prepare(ctx, v.human, { work: str(req.body.work), move: str(req.body.move), amount: str(req.body.amount), signature: str(req.body.signature) }));
   });
   // A person tips through one of their agents: the agent pays from its own wallet, within its caps.
   post('/web/tip', async (req, res) => {

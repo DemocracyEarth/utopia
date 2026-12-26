@@ -5,11 +5,11 @@ import type { WalletView } from './types.ts';
 import { AcceptsLine, Addr, Coin, CopyLine, Net, useActions } from './ui.tsx';
 
 interface Provider { request(call: { method: string; params?: unknown[] }): Promise<unknown> }
-interface Found { info: { uuid: string; name: string; icon: string }; provider: Provider }
+export interface Found { info: { uuid: string; name: string; icon: string }; provider: Provider }
 type Proof = NonNullable<WalletView['proof']>;
 
 /** The wallets in this browser: each announces itself (EIP-6963); an older one only sits at window.ethereum. */
-function useWallets(): Found[] {
+export function useWallets(): Found[] {
   const [found, setFound] = useState<Found[]>([]);
   useEffect(() => {
     const on = (e: Event) => {

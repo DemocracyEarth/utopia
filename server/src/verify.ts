@@ -101,6 +101,17 @@ export async function verifyTransfer(n: NetworkDef, claim: Claim): Promise<Verdi
   return combine(verdicts[0]!, verdicts[1]);
 }
 
+/** What each of a network's two providers answers to the same question, or null if one of them doesn't: the square acts only
+ *  on what both say. */
+export async function askBoth<T>(n: NetworkDef, ask: (c: PublicClient) => Promise<T>): Promise<T[] | null> {
+  const urls = rpcUrls(n).slice(0, 2);
+  const answers = await Promise.all(urls.map((u) => ask(client(u)).catch((e: unknown) => {
+    warn(n, `the RPC at ${host(u)} did not answer (${e instanceof Error ? e.name : 'error'})`);
+    return null;
+  })));
+  return urls.length && !answers.includes(null) ? (answers as T[]) : null;
+}
+
 /**
  * Two providers' readings as one. A payment is final only if both say so, failed only if both see the
  * failure, and missing only if neither has seen it: providers learn of a transaction at different times, and

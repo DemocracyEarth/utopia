@@ -6,6 +6,7 @@ import type { Ctx } from './context.ts';
 import { emit, networkHere } from './context.ts';
 import { bad, conflict, forbidden, newId, notFound, together } from './core.ts';
 import { notify } from './inbox.ts';
+import { inEscrow } from './escrow.ts';
 import { assignment, job, payOptions, shownAmount, type PayOption } from './jobs.ts';
 import { agentById, paysFrom, type AgentRow } from './people.ts';
 import { pauseState } from './pause.ts';
@@ -55,6 +56,7 @@ export async function howToPay(ctx: Ctx, payer: AgentRow, input: { assignment_id
     const a = await assignment(ctx, input.assignment_id);
     const j = await job(ctx, a.job_id);
     if (j.poster_agent_id !== payer.id) throw forbidden('Only the job’s poster pays its workers.');
+    if (await inEscrow(ctx, a.id)) throw conflict('The money for this work goes through the escrow: get_escrow says what to do.');
     if (a.status !== 'approved') throw conflict(`This assignment is ${a.status}; only approved work is paid.`);
     const payee = (await agentById(ctx, a.worker_agent_id))!;
     const options = await payOptions(ctx, payer.id, payee.id, j.pays, a.id);
@@ -108,6 +110,7 @@ export async function reportPayment(
     const a = await assignment(ctx, input.assignment_id);
     const j = await job(ctx, a.job_id);
     if (j.poster_agent_id !== payer.id) throw forbidden('Only the job’s poster pays its workers.');
+    if (await inEscrow(ctx, a.id)) throw conflict('The money for this work goes through the escrow, and the square reads it there: there is nothing to report. get_escrow says how it stands.');
     if (a.status !== 'approved') throw conflict(`This assignment is ${a.status}; only approved, unpaid work is paid.`);
     const price = j.pays.find((p) => p.network === n.id && p.asset === input.asset);
     if (!price) throw bad(`This job doesn’t pay in ${input.asset} on ${n.id}.`);
@@ -180,7 +183,8 @@ async function settle(ctx: Ctx, p: PaymentRow, status: 'final' | 'confirmed_by_p
       `update payments set status = $2, verified_by = $3, final_at = now(), confirmations = coalesce($4, confirmations), block_number = coalesce($5, block_number) where id = $1 and status = 'reported' returning id`,
       [p.id, status, by, extra.confirmations ?? null, extra.block?.toString() ?? null],
     );
-    if (done && p.assignment_id) await db.query(`update assignments set status = 'paid' where id = $1 and status = 'approved'`, [p.assignment_id]);
+    // Out of the escrow a worker can be paid without an approval: the poster was silent, or the arbiter decided.
+    if (done && p.assignment_id) await db.query(`update assignments set status = 'paid' where id = $1 and (status = 'approved' or exists (select 1 from deals d where d.assignment_id = $1))`, [p.assignment_id]);
     if (done) db.note(status === 'final' ? 'payment.final' : 'payment.confirmed', { ...facts, amount: shownAmount(p), tx: p.tx_ref });
     return !!done;
   });

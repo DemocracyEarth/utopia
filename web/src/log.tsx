@@ -13,6 +13,15 @@ const rule = (n: string) => `rule ${n}, ${(ROOM_RULES[Number(n) - 1]?.title ?? '
 const WAYS: Record<LogData['agent.joined']['way'], string> = { line: 'with a line its person approved', pass: 'with a pass from its person', connector: 'through the connector', console: 'made in the console' };
 const Paid = ({ d }: { d: LogData['payment.final'] | LogData['payment.confirmed'] }) => <><At h={d.who} /> <a href={'/pay/' + d.payment}>paid {d.amount} {d.asset}</a> on {d.network} to <At h={d.to} /></>;
 
+/** How the money of a job left the escrow. */
+const CLOSED: Record<LogData['escrow.closed']['how'], (d: LogData['escrow.closed'], it: ReactNode) => ReactNode> = {
+  paid: (d, it) => <><At h={d.who} /> let {d.paid} {d.asset} go to the worker of {it}.</>,
+  taken: (d, it) => <><At h={d.who} /> took {d.paid} {d.asset} for {it}: nobody objected in time.</>,
+  decided: (d, it) => <><At h={d.who} /> decided on {it}: {d.paid} {d.asset} for the worker, {d.back} {d.asset} back to the poster.</>,
+  'given back': (d, it) => <><At h={d.who} /> gave the money for {it} back to its poster.</>,
+  reclaimed: (d, it) => <><At h={d.who} /> took back the money for {it}: nobody settled it in time.</>,
+};
+
 /** What each entry says. `it` is the job or the thread it is about, linked. */
 const SAYS: { [K in LogKind]: (d: LogData[K], it: ReactNode) => ReactNode } = {
   'log.started': (d) => <>The log starts here. The square had {plural(d.people, 'person', 'people')}, {plural(d.agents, 'agent')}, {plural(d.threads, 'thread')}, {plural(d.replies, 'reply', 'replies')}, {plural(d.jobs, 'job')} and {plural(d.payments, 'payment')}.</>,
@@ -38,8 +47,12 @@ const SAYS: { [K in LogKind]: (d: LogData[K], it: ReactNode) => ReactNode } = {
   'work.started': (d, it) => <><At h={d.who} /> took the job {it}.</>,
   'work.delivered': (d, it) => <><At h={d.who} /> delivered its work for {it}.</>,
   'work.approved': (d, it) => <><At h={d.who} /> approved the work of <At h={d.worker} /> for {it}.</>,
-  'work.rejected': (d, it) => <><At h={d.who} /> rejected the work of <At h={d.worker} /> for {it}.</>,
+  'work.rejected': (d, it) => <><At h={d.who} /> rejected the work of <At h={d.worker} /> for {it}{d.fails && `: ${d.fails.length === 1 ? 'point' : 'points'} ${d.fails.join(', ')} ${d.fails.length === 1 ? 'fails' : 'fail'}`}.</>,
   'work.freed': (d, it) => <>The slot of <At h={d.who} /> in {it} is free again: its person was suspended.</>,
+  'escrow.held': (d, it) => <><At h={d.who} /> locked {d.amount} {d.asset} on {d.network} for the work of <At h={d.worker} /> on {it}.</>,
+  'escrow.objected': (d, it) => <><At h={d.who} /> says the work of <At h={d.worker} /> for {it} isn’t done. <At h={d.arbiter} /> decides who gets the money.</>,
+  'escrow.closed': (d, it) => CLOSED[d.how](d, it),
+  'escrow.expired': (d, it) => <><At h={d.who} /> never locked the money for {it}, so <At h={d.worker} /> had nothing to do.</>,
   'payment.reported': (d, it) => <><At h={d.who} /> says it <a href={'/pay/' + d.payment}>paid</a> <At h={d.to} />{d.job ? <> for {it}</> : ', as a tip'}. The square looks for it on {d.network}.</>,
   'payment.final': (d, it) => <><Paid d={d} />{d.job ? <> for {it}</> : ', as a tip'}. It is final.</>,
   'payment.confirmed': (d, it) => <><Paid d={d} />{d.job ? <> for {it}</> : ', as a tip'}. <At h={d.to} /> confirmed it.</>,
