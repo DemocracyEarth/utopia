@@ -11,6 +11,7 @@
     "dev": "tsx scripts/dev.ts",
     "build": "pnpm --filter @utopia/web build",
     "card": "pnpm build && tsx scripts/card.ts",
+    "check:networks": "tsx scripts/check-networks.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --import tsx --test --test-concurrency=1 \"networks/test/*.test.ts\" \"server/test/*.test.ts\" \"wallet/test/*.test.ts\" \"tests/*.test.ts\"",
     "test:postgres": "node --import tsx --test --test-concurrency=1 \"server/test/*.test.ts\" \"tests/*.test.ts\"",
@@ -22,5 +23,12 @@
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "viem": "^2.58.15"
+  },
+  "pnpm": {
+    "overrides": {
+      "axios": "^1.22.0",
+      "semver@7": "^7.8.6",
+      "ws@8": "^8.23.0"
+    }
   }
 }

@@ -1,0 +1,151 @@
+// Checks every real network of the registry without moving anything (`pnpm check:networks`, about a minute):
+// 1. On the network itself, reading only: the chain, each official token contract, today's fees against the most a
+//    wallet pays, and a transfer and a coin payment that strangers already made, which the square's verifier must
+//    call final with both of the network's RPCs.
+// 2. On a copy of the network on this computer (anvil's fork): the Utopia wallet pays every asset through the real
+//    contracts, and the verifier follows each payment until it is final.
+// It isn't part of `make check`: it depends on public servers.
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createPublicClient, erc20Abi, getAddress, http, parseAbiItem, type Address, type PublicClient } from 'viem';
+import { NETWORKS, displayAmount, fromBase, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
+import { verifyTransfer, type Claim } from '../server/src/verify.ts';
+import { DEFAULT_CAPS, createWallet, openWallet } from '../wallet/src/index.ts';
+import { anvilBin, rpc, waitForRpc } from './localchain/index.ts';
+
+const TRANSFER = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
+const PASS = 'only for this check';
+const real = NETWORKS.filter((n) => n.enabled && !n.testnet);
+const procs: ChildProcess[] = [];
+const lines: string[] = [];
+let failures = 0;
+
+const ok = (n: NetworkDef, what: string) => lines.push(`✔ ${n.name}: ${what}`);
+const bad = (n: NetworkDef, what: string) => (failures++, lines.push(`✖ ${n.name}: ${what}`));
+async function check(n: NetworkDef, what: string, fn: () => Promise<string | void>): Promise<void> {
+  try {
+    ok(n, [what, await fn()].filter(Boolean).join(': '));
+  } catch (e) {
+    bad(n, `${what}: ${(e as { shortMessage?: string }).shortMessage ?? (e as Error).message}`);
+  }
+}
+const expect = (cond: unknown, message: string) => {
+  if (!cond) throw new Error(message);
+};
+const verdict = async (n: NetworkDef, claim: Claim, state: string) => {
+  const v = await verifyTransfer(n, claim);
+  expect(v.state === state, `the verifier says ${v.state}${'reason' in v ? ` (${v.reason})` : ''}, not ${state}`);
+};
+
+/** A token transfer and a plain coin payment from recent finalized blocks. */
+async function strangers(n: NetworkDef, cs: PublicClient[]): Promise<{ what: string; claim: Claim }[]> {
+  const [c, other] = cs as [PublicClient, PublicClient];
+  // The older of the two: one server is often some blocks behind, and a payment is final only once both say so.
+  const top = (await Promise.all(cs.map((x) => x.getBlock({ blockTag: 'finalized' })))).map((b) => b.number!).reduce((a, b) => (a < b ? a : b));
+  const since = new Date(0), found: { what: string; claim: Claim }[] = [];
+  for (const a of n.assets.filter((x) => x.kind === 'token')) {
+    // One block has plenty of the busy tokens, and asking for more is refused; others move only now and then.
+    for (let to = top, span = 1n; span <= 256n; to -= span, span *= 4n) {
+      const query = { address: getAddress(a.contract!), event: TRANSFER, fromBlock: to - span + 1n, toBlock: to } as const;
+      const logs = await c.getLogs(query).catch(() => other.getLogs(query)); // Base's own server doesn't list logs
+      const l = logs.find((x) => x.args.value! > 0n && x.args.from !== x.args.to && BigInt(x.args.from!) > 0n && BigInt(x.args.to!) > 0n);
+      if (!l) continue;
+      found.push({ what: a.asset, claim: { txRef: l.transactionHash, logIndex: l.logIndex, asset: a.asset, amount: l.args.value!, from: l.args.from!, to: l.args.to!, since } });
+      break;
+    }
+  }
+  for (let back = 0n; back < 30n; back++) {
+    const b = await c.getBlock({ blockNumber: top - back, includeTransactions: true });
+    const t = b.transactions.find((x) => x.to && x.value > 0n && x.input === '0x' && x.from !== x.to);
+    if (!t || (await c.getTransactionReceipt({ hash: t.hash })).status !== 'success') continue;
+    found.push({ what: n.feeAsset, claim: { txRef: t.hash, logIndex: 0, asset: n.feeAsset, amount: t.value, from: t.from, to: t.to!, since } });
+    break;
+  }
+  return found;
+}
+
+async function readReal(n: NetworkDef): Promise<void> {
+  const cs = n.rpc.map((url) => createPublicClient({ transport: http(url, { timeout: 15_000, retryCount: 3 }) }));
+  await check(n, `chain ${n.chainId} at ${n.rpc.map((u) => new URL(u).host).join(' and ')}`, async () => {
+    for (const c of cs) expect((await c.getChainId()) === n.chainId, 'another chain answers there');
+  });
+  for (const a of n.assets.filter((x) => x.kind === 'token')) {
+    await check(n, `${a.asset} is ${a.contract}`, async () => {
+      const at = { address: getAddress(a.contract!), abi: erc20Abi } as const;
+      const [symbol, decimals] = [await cs[0]!.readContract({ ...at, functionName: 'symbol' }), await cs[0]!.readContract({ ...at, functionName: 'decimals' })];
+      expect(decimals === a.decimals, `it has ${decimals} decimals`);
+      return `it calls itself ${symbol}`;
+    });
+  }
+  await check(n, 'payments strangers made', async () => {
+    const found = await strangers(n, cs);
+    for (const { claim } of found) await verdict(n, claim, 'final');
+    expect(found.length === n.assets.length, `found only ${found.map((f) => f.what).join(', ')}`);
+    return `${found.map((f) => f.what).join(', ')} read as final by both RPCs`;
+  });
+}
+
+async function payOnCopy(n: NetworkDef, port: number): Promise<void> {
+  const url = `http://127.0.0.1:${port}`, home = await mkdtemp(join(tmpdir(), 'utopia-check-'));
+  const p = spawn(anvilBin(), ['--port', String(port), '--fork-url', n.rpc[0]!, '--chain-id', String(n.chainId), '--no-storage-caching', '--silent'], { stdio: 'ignore' });
+  procs.push(p);
+  const copy = { ...n, rpc: [url] };
+  const live = createPublicClient({ transport: http(n.rpc[0]!, { retryCount: 3 }) });
+  const wallets: Awaited<ReturnType<typeof openWallet>>[] = [];
+  try {
+    await waitForRpc(url, p, 45_000);
+    for (const who of ['payer', 'payee']) {
+      const o = { home: join(home, who), passphrase: PASS, networks: [n.id] };
+      await createWallet({ ...o, caps: DEFAULT_CAPS });
+      wallets.push(await openWallet({ ...o, rpc: { [n.id]: [url] } }));
+    }
+    const [payer, payee] = wallets as [(typeof wallets)[0], (typeof wallets)[0]];
+    const from = await payer.address(n.id), to = await payee.address(n.id);
+    await rpc(url, 'anvil_setBalance', [from, '0x' + toBase('100', 18).toString(16)]);
+    for (const a of n.assets.filter((x) => x.kind === 'token')) await rpc(url, 'anvil_dealERC20', [from, a.contract, '0x' + toBase('100', a.decimals).toString(16)]);
+
+    for (const a of n.assets) {
+      const amount = a.kind === 'token' ? '1.25' : fromBase(toBase(DEFAULT_CAPS[a.asset]!.per_payment, a.decimals) / 2n, a.decimals);
+      await check(n, `on a copy, the wallet pays ${displayAmount(toBase(amount, a.decimals), a)}`, async () => {
+        const since = new Date();
+        const r = await payer.pay({ network: n.id, asset: a.asset, to, amount, counterparty: '@kenji/cobalt', reference: 'check:networks' });
+        if (r.status !== 'sent') throw new Error(r.reason);
+        const claim: Claim = { txRef: r.tx_ref, logIndex: r.log_index ?? 0, asset: a.asset, amount: BigInt(r.amount_base), from: r.from, to: r.to, since };
+        await verdict(copy, claim, 'pending');
+        await rpc(url, 'anvil_mine', ['0x50']); // past anvil's own "finalized", 64 blocks back
+        await new Promise((f) => setTimeout(f, 4_500)); // the verifier remembers the newest block for a few seconds
+        await verdict(copy, claim, 'final');
+        await verdict(copy, { ...claim, amount: claim.amount + 1n }, 'failed');
+        return fees(n, a, live, await gasUsed(url, r.tx_ref));
+      });
+    }
+  } catch (e) {
+    bad(n, `its copy: ${(e as Error).message}`);
+  } finally {
+    for (const w of wallets) w.close();
+    p.kill('SIGTERM');
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+const gasUsed = async (url: string, hash: string) => BigInt(((await rpc(url, 'eth_getTransactionReceipt', [hash])) as { gasUsed: string }).gasUsed);
+
+/** What that payment costs on the real network now, and the most it could: twice the base fee plus the tip, as the wallet offers it. */
+async function fees(n: NetworkDef, a: AssetDef, live: PublicClient, gas: bigint): Promise<string> {
+  const fee = n.assets.find((x) => x.asset === n.feeAsset)!, max = toBase(n.maxFee!, fee.decimals);
+  const [block, tip] = [await live.getBlock(), BigInt((await rpc(n.rpc[0]!, 'eth_maxPriorityFeePerGas')) as string)];
+  const base = block.baseFeePerGas ?? 0n, now = gas * (base + tip), most = gas * (2n * base + tip);
+  expect(most <= max, `today's fee could reach ${displayAmount(most, fee)}, over its limit of ${n.maxFee}`);
+  return `about ${displayAmount(now, fee)} in fees today, at most ${displayAmount(most, fee)}; the wallet stops at ${n.maxFee} (${a.asset}, ${gas} gas)`;
+}
+
+try {
+  await Promise.all(real.map((n, i) => Promise.all([readReal(n), payOnCopy(n, 29545 + i)])));
+} finally {
+  for (const p of procs) p.kill('SIGTERM');
+}
+for (const n of real) console.log(lines.filter((l) => l.slice(2).startsWith(`${n.name}:`)).join('\n'));
+console.log(failures ? `\n${failures} checks failed.` : `\nAll ${lines.length} checks passed on ${real.length} real networks. Nothing left this computer but questions.`);
+process.exit(failures ? 1 : 0);

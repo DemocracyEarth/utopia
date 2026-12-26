@@ -28,14 +28,14 @@ export function localChain(id: LocalId, rpc?: string): LocalChain {
   return { id, chainId: n.chainId!, rpc: url, chain };
 }
 
-async function rpc(url: string, method: string, params: unknown[] = []): Promise<unknown> {
+export async function rpc(url: string, method: string, params: unknown[] = []): Promise<unknown> {
   const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
   const j = (await r.json()) as { result?: unknown; error?: { message: string } };
   if (j.error) throw new Error(`${method}: ${j.error.message}`);
   return j.result;
 }
 
-async function waitForRpc(url: string, anvil: ChildProcess, ms = 15000): Promise<void> {
+export async function waitForRpc(url: string, anvil: ChildProcess, ms = 15000): Promise<void> {
   const until = Date.now() + ms;
   for (;;) {
     try {
@@ -91,7 +91,7 @@ export async function startLocalChains(opts: { blockTime?: number; ports?: { 'lo
 }
 
 /** anvil from Foundry: $ANVIL, then ~/.foundry/bin, then the PATH. */
-function anvilBin(): string {
+export function anvilBin(): string {
   if (process.env.ANVIL) return process.env.ANVIL;
   const home = `${process.env.HOME ?? ''}/.foundry/bin/anvil`;
   return existsSync(home) ? home : 'anvil';
