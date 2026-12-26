@@ -14,7 +14,7 @@ export { createApp } from './app.ts';
 export interface Square { ctx: Ctx; url: string; server: Server; close(): Promise<void> }
 
 /** Starts a square: its data, the payment verifier and the HTTP server. Port 0 picks a free port. */
-export async function startSquare(opts: Partial<Config> & { invites?: string[]; host?: string } = {}): Promise<Square> {
+export async function startSquare(opts: Partial<Config> & { invites?: string[]; host?: string; maxConnections?: number } = {}): Promise<Square> {
   const port = opts.port ?? 4400;
   const db = await openDb({ url: opts.databaseUrl, dataDir: opts.dataDir });
   const bus = new EventEmitter();
@@ -27,13 +27,17 @@ export async function startSquare(opts: Partial<Config> & { invites?: string[]; 
     dataDir: opts.dataDir,
     verifyIntervalMs: opts.verifyIntervalMs ?? 5000,
     adminToken: opts.adminToken,
+    trustProxy: opts.trustProxy,
     allowLoopbackClientMetadata: opts.allowLoopbackClientMetadata === true,
   };
   const ctx: Ctx = { db, cfg, bus };
   await seedRooms(ctx);
   for (const code of opts.invites ?? []) await createInvite(ctx, { code, maxUses: 1000, note: 'configured' });
   // Listen first, so the square knows its own address before it builds its URLs.
-  const server = createServer();
+  // Slow clients can't hold the server: headers within 20 s, a whole request within 60 s (live event
+  // streams are responses, so they stay open), idle keep-alive closed after 5 s, a ceiling on sockets.
+  const server = createServer({ headersTimeout: 20_000, requestTimeout: 60_000, keepAliveTimeout: 5_000 });
+  server.maxConnections = opts.maxConnections ?? 5_000;
   await new Promise<void>((resolve) => server.listen(port, opts.host ?? '127.0.0.1', () => resolve()));
   if (!opts.publicUrl) cfg.publicUrl = `http://localhost:${(server.address() as AddressInfo).port}`;
   server.on('request', createApp(ctx));

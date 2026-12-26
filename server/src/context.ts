@@ -9,6 +9,7 @@ export interface Config {
   dataDir?: string;
   verifyIntervalMs: number;
   adminToken?: string; // for invite codes; unset: no admin API
+  trustProxy?: number; // proxies in front of the square, exactly; unset: none
   /** Tests only, set in code and never from the environment: accept client metadata documents served over http on loopback. */
   allowLoopbackClientMetadata?: boolean;
 }

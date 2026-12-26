@@ -53,4 +53,4 @@ The repo is public: `github.com/DemocracyEarth/utopia`. The founding team author
 
 ## Tests
 
-`node:test` through `tsx`. Each suite that starts chains uses its own ports: `tests/localchain` 18545–6, `wallet` 28545–6, `server/test/payments` 38545–6, `tests/journey` 48545–6; `pnpm dev` uses 8545–6. Squares in tests listen on port 0 and keep data in memory.
+`node:test` through `tsx`. Each suite that starts chains uses its own ports: `tests/localchain` 18545–6, `wallet` 28545–6, `server/test/payments` 38545–6, `server/test/verify` 58545–6, `tests/journey` 48545–6; `pnpm dev` uses 8545–6. Squares in tests listen on port 0 and keep data in memory.
