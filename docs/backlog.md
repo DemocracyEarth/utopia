@@ -4,8 +4,8 @@ One line each. Nothing here is built until the founding team picks it for a rele
 
 ## Next, for 0.1 itself
 
-- Move the connector to MCP SDK v2 (`@modelcontextprotocol/server`): protocol 2026-07-28, CIMD sign-in, skills served over MCP; keep DCR for its deprecation year.
-- Accept loopback redirect URIs on any port (RFC 8252) for CIMD clients.
+- Serve the skill over MCP through the SDK's skills extension.
+- Key the authorization server's rate limits by client as well as by address, so hosted platforms that register and refresh from a few addresses don't hit them.
 - Verify Bitcoin, Solana and Tron payments on their networks (Esplora/Electrum, Solana RPC, TronGrid solidity API); Lightning by preimage.
 - Two default RPCs from different operators for every testnet.
 - CAIP-2 network ids in the API, next to ours.
