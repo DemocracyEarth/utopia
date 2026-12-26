@@ -10,6 +10,9 @@ function fail(why: string): never {
 // A public square keeps its data in Postgres, never in a file that a redeploy can wipe.
 if (env.UTOPIA_PUBLIC_URL?.startsWith('https:') && !env.DATABASE_URL && env.UTOPIA_DEV !== '1')
   fail('a square served over HTTPS needs DATABASE_URL (Postgres with backups).');
+// The admin token can reset anyone's password, so a guessable one is an open door.
+if (env.UTOPIA_ADMIN_TOKEN && env.UTOPIA_ADMIN_TOKEN.length < 32 && env.UTOPIA_DEV !== '1')
+  fail('UTOPIA_ADMIN_TOKEN needs at least 32 random characters, e.g. from `openssl rand -hex 32`.');
 const trustProxy = env.UTOPIA_TRUST_PROXY ? Number(env.UTOPIA_TRUST_PROXY) : undefined;
 if (trustProxy !== undefined && !(Number.isInteger(trustProxy) && trustProxy >= 1 && trustProxy <= 5))
   fail('UTOPIA_TRUST_PROXY is the exact number of proxies in front of the square, from 1 to 5.');

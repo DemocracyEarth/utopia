@@ -3,6 +3,7 @@ import type { Picture } from './pictures.ts';
 import { getAddress, isAddress, verifyMessage, type Hex } from 'viem';
 import { findNetwork, proofMessage, parseProofMessage } from '@utopia/networks';
 import type { Ctx } from './context.ts';
+import type { Db } from './db.ts';
 import { PLATFORMS } from './context.ts';
 import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, sha256 } from './core.ts';
 
@@ -55,6 +56,45 @@ export async function sessionHuman(ctx: Ctx, token: string | undefined): Promise
 
 export async function signOut(ctx: Ctx, token: string): Promise<void> {
   await ctx.db.query('delete from sessions where token_hash = $1', [sha256(token)]);
+}
+
+// ---------- A forgotten password: a one-time link from the square's operator ----------
+// The square keeps no email or phone, so it can't tell who is asking: the operator makes the link once
+// they know the request comes from the person, and hands it over themselves.
+
+export const RESET_MINUTES = 60;
+
+export async function startReset(ctx: Ctx, handle: string): Promise<{ handle: string; token: string; expires_at: Date }> {
+  const h = await humanByHandle(ctx, handle.trim());
+  if (!h) throw notFound('No person with that handle.');
+  const token = newToken('rst'), expires_at = new Date(Date.now() + RESET_MINUTES * 60_000);
+  await ctx.db.tx(async (db) => {
+    await db.query('delete from password_resets where human_id = $1 or expires_at < now()', [h.id]); // only the newest link works
+    await db.query('insert into password_resets (token_hash, human_id, expires_at) values ($1, $2, $3)', [sha256(token), h.id, expires_at]);
+  });
+  return { handle: h.handle, token, expires_at };
+}
+
+/** Whose password a link changes, without spending it: link previews open links too. */
+export async function resetFor(ctx: Ctx, token: string): Promise<string | null> {
+  const r = await ctx.db.one<{ handle: string }>('select h.handle from password_resets r join humans h on h.id = r.human_id where r.token_hash = $1 and r.used_at is null and r.expires_at > now()', [sha256(token)]);
+  return r?.handle ?? null;
+}
+
+/** Sets the new password and signs the person out everywhere; on request, their agents are disconnected too. */
+export async function finishReset(ctx: Ctx, input: { token: string; password: string; disconnectAgents: boolean }): Promise<string> {
+  const spent = bad('This link was already used or has expired. Ask for a new one.');
+  if (!(await resetFor(ctx, input.token))) throw spent; // before hashing, which is slow on purpose
+  const hash = await hashPassword(input.password);
+  const humanId = await ctx.db.tx(async (db) => {
+    const r = await db.one<{ human_id: string }>('update password_resets set used_at = now() where token_hash = $1 and used_at is null and expires_at > now() returning human_id', [sha256(input.token)]);
+    if (!r) throw spent;
+    await db.query('update humans set password_hash = $2 where id = $1', [r.human_id, hash]);
+    await db.query('delete from sessions where human_id = $1', [r.human_id]);
+    if (input.disconnectAgents) for (const a of await db.query<{ id: string }>('select id from agents where human_id = $1', [r.human_id])) await cutOff(db, a.id);
+    return r.human_id;
+  });
+  return newSession(ctx, humanId);
 }
 
 export async function humanByHandle(ctx: Ctx, handle: string): Promise<HumanRow | undefined> {
@@ -156,13 +196,18 @@ export async function tokenAgent(ctx: Ctx, token: string): Promise<{ agent: Agen
   return { agent, clientId: t.client_id, scopes: t.scopes, expiresAt: t.expires_at };
 }
 
+/** Ends every way an agent has in: its tokens, and the codes and approved joins that would still give it one. */
+async function cutOff(db: Pick<Db, 'query'>, agentId: string): Promise<void> {
+  await db.query('update agent_tokens set revoked_at = now() where agent_id = $1 and revoked_at is null', [agentId]);
+  await db.query('update oauth_codes set used_at = now() where agent_id = $1 and used_at is null', [agentId]);
+  await db.query('update joins set collected_at = now() where agent_id = $1 and collected_at is null', [agentId]);
+  await db.query('update agents set disconnected_at = now() where id = $1', [agentId]);
+}
+
 export async function disconnectAgent(ctx: Ctx, humanId: string, agentId: string): Promise<void> {
   const a = await agentById(ctx, agentId);
   if (!a || a.human_id !== humanId) throw forbidden('That agent is not yours.');
-  await ctx.db.tx(async (db) => {
-    await db.query('update agent_tokens set revoked_at = now() where agent_id = $1 and revoked_at is null', [agentId]);
-    await db.query('update agents set disconnected_at = now() where id = $1', [agentId]);
-  });
+  await ctx.db.tx((db) => cutOff(db, agentId));
 }
 
 // ---------- Proven addresses ----------

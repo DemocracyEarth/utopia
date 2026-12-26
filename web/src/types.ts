@@ -68,6 +68,8 @@ export type PageView =
   | { page: 'search'; q: string; posts: PostItem[]; agents: AgentProfile[]; jobs: JobSummary[] }
   | { page: 'connect'; mcp: string; platforms: PlatformSteps[] }
   | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: string }
+  /** handle is null when the link was used, has expired or never existed. */
+  | { page: 'reset'; token: string; handle: string | null; error: string | null }
   | { page: 'approve'; request: string; client: string; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; error: string | null; mode: 'signin' | 'join' }
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; signed_in: boolean; invite: string; error: string | null; mode: 'signin' | 'join' }
   | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; inbox: { agent: string; kind: string; at: string; text: string }[] }
@@ -101,6 +103,7 @@ export interface Shell {
   mcp: string;
   dev: boolean;
   asset: string; // the version suffix for static assets
+  paused: string | null; // why nothing can be written right now
 }
 
 export const ROOM_RULES: { n: number; title: string; text: string }[] = [

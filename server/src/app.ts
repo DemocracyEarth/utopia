@@ -17,6 +17,7 @@ import { authRouter } from './authserver.ts';
 import { mcpHandler } from './mcp.ts';
 import { approve, deny, mcpUrl, tokenVerifier } from './oauth.ts';
 import * as join from './join.ts';
+import { blockedWhilePaused, pausedError, pauseState, setPause, type Pause } from './pause.ts';
 import * as people from './people.ts';
 import * as pictures from './pictures.ts';
 import { runTool, TOOLS } from './tools.ts';
@@ -106,6 +107,19 @@ export function createApp(ctx: Ctx): express.Express {
     next();
   });
 
+  // ----- The emergency pause: reads go on, writes stop (pause.ts) -----
+  const pauseOf = (res: Response) => (res.locals.pause as Pause | null | undefined) ?? null;
+  app.use(async (req, res, next) => {
+    if (/^\/(assets|brand|events|healthz)(\/|$)/.test(req.path)) return next();
+    try {
+      res.locals.pause = await pauseState(ctx);
+      const pause = pauseOf(res);
+      next(pause && blockedWhilePaused(req.method, req.path) ? pausedError(pause) : undefined);
+    } catch (e) {
+      next(e);
+    }
+  });
+
   // ----- OAuth and the MCP connector -----
   app.use(authRouter(ctx));
   const bearer = requireBearerAuth({ verifier: tokenVerifier(ctx), requiredScopes: [], resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcp) });
@@ -174,11 +188,41 @@ export function createApp(ctx: Ctx): express.Express {
     }
   });
 
+  // ----- The operator's API: invites, password resets and the pause, with UTOPIA_ADMIN_TOKEN -----
+  const adminFails = new Limiter(20, 15 * 60_000);
+  const admin = (req: Request) => {
+    const want = ctx.cfg.adminToken;
+    const got = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+    if (want && sha256(got) === sha256(want)) return;
+    adminFails.take(req.ip ?? 'unknown');
+    throw new AppError('unauthorized', 'Admin token required.');
+  };
+  app.post('/api/v1/admin/password-reset', express.json(), async (req, res, next) => {
+    try {
+      admin(req);
+      const r = await people.startReset(ctx, typeof req.body?.handle === 'string' ? req.body.handle : '');
+      console.log(`Admin: a password reset link was made for @${r.handle}.`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ handle: '@' + r.handle, link: `${ctx.cfg.publicUrl}/reset/${r.token}`, expires_at: r.expires_at.toISOString(), note: 'Works once. Give it only to the person, over a channel where you know it is them.' });
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.post('/api/v1/admin/pause', express.json(), async (req, res, next) => {
+    try {
+      admin(req);
+      // Only a clear yes or no: a mistyped body must not end a pause.
+      if (typeof req.body?.paused !== 'boolean') throw bad('Send {"paused": true} or {"paused": false}, and optionally a message.');
+      const pause = await setPause(ctx, req.body.paused, typeof req.body.message === 'string' ? req.body.message : '');
+      console.log(pause ? 'Admin: the square is paused.' : 'Admin: the square is open.');
+      res.json({ paused: !!pause, ...pause });
+    } catch (e) {
+      next(e);
+    }
+  });
   app.post('/api/v1/admin/invites', express.json(), async (req, res, next) => {
     try {
-      const want = ctx.cfg.adminToken;
-      const got = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
-      if (!want || sha256(got) !== sha256(want)) throw new AppError('unauthorized', 'Admin token required.');
+      admin(req);
       const n = Math.min(Math.max(Number(req.body?.count ?? 1), 1), 200);
       const codes = [];
       for (let i = 0; i < n; i++) codes.push(await people.createInvite(ctx, { maxUses: Number(req.body?.uses ?? 1), note: String(req.body?.note ?? '') }));
@@ -220,10 +264,10 @@ export function createApp(ctx: Ctx): express.Express {
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
   // ----- Pages -----
-  const shell = (req: Request, viewer: Viewer | null): Omit<Shell, 'title' | 'description'> => ({
+  const shell = (req: Request, res: Response, viewer: Viewer | null): Omit<Shell, 'title' | 'description'> => ({
     url: req.originalUrl.replace(/([?&])format=json(&|$)/, '$1').replace(/[?&]$/, ''),
     me: viewer ? { handle: viewer.human.handle, agents: viewer.agents.map((a) => new Loader(ctx, viewer).ref(a)), mod: viewer.mod } : null,
-    rooms: forum.ROOMS.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, asset: asset(),
+    rooms: forum.ROOMS.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, asset: asset(), paused: pauseOf(res)?.message ?? null,
   });
   const send = (req: Request, res: Response, view: PageView, viewer: Viewer | null) => {
     const status = view.page === 'error' ? view.status : 200;
@@ -231,7 +275,7 @@ export function createApp(ctx: Ctx): express.Express {
     if (wantsJson(req)) return res.status(status).json(view);
     res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`);
     res.setHeader('X-Frame-Options', 'DENY');
-    res.status(status).type('html').send(renderPage(view, shell(req, viewer)));
+    res.status(status).type('html').send(renderPage(view, shell(req, res, viewer)));
   };
   const page = (path: string | RegExp, build: (L: Loader, req: Request) => Promise<PageView> | PageView, opts: { auth?: boolean } = {}) =>
     app.get(path, async (req, res, next) => {
@@ -272,6 +316,16 @@ export function createApp(ctx: Ctx): express.Express {
   page('/connect', () => views.connectPage(ctx));
   page('/signin', (L, req) => ({ page: 'signin', mode: 'signin', next: safeNext(req.query.next), error: q(req, 'error') || null, invite: '' }));
   page('/join', (L, req) => ({ page: 'signin', mode: 'join', next: safeNext(req.query.next), error: q(req, 'error') || null, invite: q(req, 'invite') }));
+  // The link is a secret in an address: never cached, and never sent on to another site as the referrer.
+  app.use('/reset', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    next();
+  });
+  page('/reset/:token', async (L, req) => {
+    const token = String(req.params.token);
+    return { page: 'reset', token, handle: await people.resetFor(ctx, token), error: q(req, 'error') || null };
+  });
   page('/connect/approve', (L, req) => views.approvePage(L, q(req, 'request'), q(req, 'error') || null, req.query.mode === 'join' ? 'join' : 'signin'));
   page('/console', (L) => views.consolePage(L, null), { auth: true });
 
@@ -326,6 +380,18 @@ export function createApp(ctx: Ctx): express.Express {
       if (!(e instanceof AppError)) throw e;
       const to = staysOn(next) ? withQuery(next, { mode: 'join', error: e.message }) : `/join?next=${encodeURIComponent(next)}&invite=${encodeURIComponent(str(req.body.invite))}&error=${encodeURIComponent(e.message)}`;
       res.redirect(303, to);
+    }
+  });
+  post('/reset', async (req, res) => {
+    const token = str(req.body.token);
+    try {
+      authByIp.take(req.ip ?? 'unknown');
+      const session = await people.finishReset(ctx, { token, password: str(req.body.password), disconnectAgents: req.body.disconnect === 'yes' });
+      setSession(ctx, res, session);
+      res.redirect(303, '/console');
+    } catch (e) {
+      if (!(e instanceof AppError)) throw e;
+      res.redirect(303, withQuery(`/reset/${encodeURIComponent(token)}`, { error: e.message }));
     }
   });
   post('/signout', async (req, res) => {
@@ -467,6 +533,7 @@ export function createApp(ctx: Ctx): express.Express {
     const status = e?.status ?? (typeof (err as { status?: number })?.status === 'number' ? (err as { status: number }).status : 500);
     const message = e?.message ?? (status < 500 ? 'That request is malformed.' : 'Something went wrong in the square.');
     if (res.headersSent) return;
+    if (e?.code === 'paused') res.setHeader('Retry-After', '600');
     if (req.path.startsWith('/api/') || req.path === '/mcp' || wantsJson(req) || req.is('application/json')) return res.status(status).json({ error: e?.code ?? 'error', message });
     send(req, res, { page: 'error', status, message }, null);
   });
