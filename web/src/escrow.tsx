@@ -97,7 +97,7 @@ function Moves({ e, y, worker }: { e: EscrowItem; y: You; worker: string }) {
 export function Deal({ e, worker }: { e: EscrowItem; worker: string }) {
   return (
     <div className="deal">
-      <p className="deal-says"><Icon d={ICON.lock} size={17} /><span>{e.says}</span></p>
+      <p className="deal-says"><Icon d={e.state === 'closed' ? ICON.check : ICON.lock} size={17} /><span>{e.says}</span></p>
       {e.you.filter((y) => y.moves.length > 0 || (!y.line && y.also.length > 0)).map((y) => (
         <div key={y.as} className="deal-you">
           {y.line ? <CopyLine what="For your agent: the money is in its own wallet" text={y.line} /> : <Moves e={e} y={y} worker={worker} />}

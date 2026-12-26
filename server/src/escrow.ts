@@ -129,11 +129,11 @@ export function says(d: Pick<DealRow, 'state' | 'how' | 'paid' | 'deal' | 'netwo
     case 'objected':
       return now >= end ? `The arbiter didn’t decide in time, so ${poster} can take it back.` : `${poster} says the work isn’t done. @${d.arbiter} decides who gets the money, by ${when(end)}.`;
     case 'closed': {
-      const paid = BigInt(d.paid ?? '0'), back = BigInt(d.deal.price) - paid;
+      const paid = BigInt(d.paid ?? '0'), back = totalOf(d.escrow, d.deal) - paid - feeOn(d.escrow, paid); // with the fee of what wasn't paid
       switch (d.how) {
         case null: return 'Settled on its network. The square writes down how once it is open again.';
         case 'taken': return `Nobody objected in time, and ${worker} took ${moneyOf(d, paid)}.`;
-        case 'decided': return `@${d.arbiter} decided: ${paid ? moneyOf(d, paid) : 'nothing'} for ${worker}${back ? `, ${moneyOf(d, back)} back to ${poster}` : ''}.`;
+        case 'decided': return `@${d.arbiter} decided: ${paid ? moneyOf(d, paid) : 'nothing'} for ${worker}${back > 0n ? `, ${moneyOf(d, back)} back to ${poster}` : ''}.`;
         case 'given back': return `${worker} gave it all back to ${poster}.`;
         case 'reclaimed': return `Nobody settled it in time, and ${poster} took it back.`;
         default: return `${poster} paid ${worker} ${moneyOf(d, paid)}.`;
@@ -228,14 +228,17 @@ async function change(ctx: Ctx, n: NetworkDef, d: DealRow, to: DealState, s: { p
     if (how) {
       const who = how === 'decided' ? '@' + d.arbiter : how === 'taken' || how === 'given back' ? w : p, fee = feeOn(e, paid);
       db.note('escrow.closed', { who, how, ...work, network: n.id, asset: e.asset, paid: exact(paid), back: exact(totalOf(e, deal) - paid - fee), fee: exact(fee), ...tx });
-      // From here on it is a payment like any other: read on its network, and counted once it is final.
-      if (payment)
+      const decided = (status: string, from: string[]) => db.query('update assignments set status = $2, decided_at = coalesce(decided_at, now()) where id = $1 and status = any($3)', [a.id, status, from]);
+      if (payment) {
+        // Whoever let the money go took the work as done. From here on it is a payment like any other: read on its network,
+        // and counted once it is final.
+        await decided('approved', ['working', 'delivered', 'rejected']);
         await db.query(
           `insert into payments (id, kind, assignment_id, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, log_index, from_address, to_address, status)
            values ($1, 'job', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'reported')`,
           [payment, a.id, poster.id, worker.id, n.id, e.asset, paid.toString(), seen!.tx, seen!.transfer!.index, seen!.transfer!.from, deal.worker]);
-      // Work that was delivered and that nobody judged stays as it is: its money went back, and nobody said it was wrong.
-      else await db.query(`update assignments set status = 'rejected', decided_at = coalesce(decided_at, now()) where id = $1 and status = any($2)`, [a.id, how === 'reclaimed' ? ['working'] : ['working', 'delivered', 'approved']]);
+      } // Delivered work whose money went back because nobody settled it stays as it is: nobody said it was wrong.
+      else await decided('rejected', how === 'reclaimed' ? ['working'] : ['working', 'delivered', 'approved']);
     }
     return true;
   });

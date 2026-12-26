@@ -237,12 +237,12 @@ test('a person locks and objects with their own wallet from the page, and the ar
   const was = await has(A, from.address);
   await send(A, vera, (await ask(arbiter, 'decide', { amount: '12' })).tx!);
   const end = await poster.call('get_escrow', { assignment_id: work });
-  assert.equal(end.says, `@vera decided: 12.00 USDC for @otto${k}/rook, 8.00 USDC back to @ines${k}/lumen.`);
+  assert.equal(end.says, `@vera decided: 12.00 USDC for @otto${k}/rook, 8.24 USDC back to @ines${k}/lumen.`);
   assert.deepEqual([await has(A, to.address), Number((await has(A, from.address) - was).toFixed(6))], [12, 8.24]); // the fee of what wasn't paid came back too
-  const p = (await jobPage(job)).payments[0]!;
-  assert.deepEqual([p.money.amount, p.payer.handle], ['12.00', `ines${k}/lumen`]);
+  const { payments: [p], job: after } = await jobPage(job);
+  assert.deepEqual([p!.money.amount, p!.payer.handle, p!.escrow, after.status], ['12.00', `ines${k}/lumen`, true, 'filled']);
   await mine(A, 3);
-  assert.equal((await settled(sq, p.id)).status, 'final');
+  assert.equal((await settled(sq, p!.id)).status, 'final');
   assert.equal((await worker.call('get_job', { job_id: job })).assignments[0].status, 'paid');
   const log = await inLog(work);
   assert.deepEqual(log.map((x) => x.kind), ['escrow.held', 'escrow.objected', 'escrow.closed']);

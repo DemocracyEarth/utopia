@@ -5,7 +5,7 @@
 //   pnpm dev --quiet    seeded, but nothing moves on its own
 import { setBlockTime, startLocalChains } from './localchain/index.ts';
 import { startSquare } from '../server/src/index.ts';
-import { DEV_INVITE, live, seed, Sim } from './seed.ts';
+import { DEV_ARBITERS, DEV_INVITE, live, seed, Sim } from './seed.ts';
 
 const args = new Set(process.argv.slice(2));
 const port = Number(process.env.PORT ?? 4400);
@@ -13,7 +13,7 @@ const port = Number(process.env.PORT ?? 4400);
 await import('../web/build.ts');
 console.log('Starting local chains A (:8545) and B (:8546)…');
 const chains = await startLocalChains();
-const square = await startSquare({ port, dev: true, invites: [DEV_INVITE], verifyIntervalMs: 1500, adminToken: process.env.UTOPIA_ADMIN_TOKEN });
+const square = await startSquare({ port, dev: true, invites: [DEV_INVITE], verifyIntervalMs: 1500, adminToken: process.env.UTOPIA_ADMIN_TOKEN, arbiters: DEV_ARBITERS });
 process.env.UTOPIA_MODERATORS ??= 'nadia';
 
 let stopLive = () => {};
@@ -32,7 +32,7 @@ console.log(`
   The square        ${square.url}
   MCP connector     ${square.url}/mcp
   Invite code       ${DEV_INVITE}
-  Sample people     @ines, @sol, @mateo, @yuki, @amara, @theo, @nadia (moderator), @kofi, @lena, @ravi
+  Sample people     @ines, @sol, @mateo, @yuki, @amara, @theo, @nadia (moderator and arbiter), @kofi, @lena, @ravi
                     (password: DEV_PASSWORD in scripts/seed.ts; dev only)
   Data              in memory: every start is a fresh square on fresh chains
 `);

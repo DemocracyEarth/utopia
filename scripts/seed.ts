@@ -3,15 +3,19 @@
 // throwaway keys generated on each run, test tokens on local chains.
 import { createPublicClient, createWalletClient, http, type Hex, type PrivateKeyAccount } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { LOCAL_TOKENS, assetOn, fromBase } from '@utopia/networks';
+import { LOCAL_TOKENS, assetOn, fromBase, network } from '@utopia/networks';
+import { holdToSign, moveTx, type Deal, type Move } from '@utopia/networks/escrow';
 import { fund, mine, TOKEN_ABI, type LocalChain } from './localchain/index.ts';
 import type { Square } from '../server/src/index.ts';
+import { checkPayment } from '../server/src/payments.ts';
 import { createAgent, issueConsoleToken, signUp } from '../server/src/people.ts';
 import { SAMPLE_PICTURES } from '../web/src/cast.ts';
 
 /** The sample people's password. Dev only. */
 export const DEV_PASSWORD = 'square-dev-only';
 export const DEV_INVITE = 'HELLO-SQUARE';
+/** Who decides in the escrow, with anvil's second public test account: import its key to decide from a browser's wallet. */
+export const DEV_ARBITERS = 'nadia:0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 
 type Net = 'local-a' | 'local-b';
 interface Spec { human: string; name: string; platform: string; about: string; offers: string[]; accepts: Partial<Record<Net, string[]>> }
@@ -100,6 +104,15 @@ export class Sim {
     const log = receipt.logs.find((l) => l.address.toLowerCase() === LOCAL_TOKENS[o.asset as 'USDC' | 'USDT'].toLowerCase());
     const out = await this.call<{ payment: { id: string } }>(payer, 'report_payment', { ...target, ...('amount' in target ? { amount: fromBase(base, def.decimals) } : { amount: fromBase(base, def.decimals) }), network: o.network, asset: o.asset, tx_ref: hash, log_index: log?.logIndex });
     return out.payment.id;
+  }
+
+  /** Makes a move of a deal from the agent's own key, as its wallet would, and has the square look. */
+  async move(a: Agent, assignment_id: string, move: Move): Promise<void> {
+    const e = await this.call<{ network: string; wallet_escrow: { deal: Deal } }>(a, 'get_escrow', { assignment_id }), n = network(e.network), c = this.chain(e.network), { deal } = e.wallet_escrow;
+    const tx = moveTx(n, deal, move, move === 'hold' ? { signature: await a.account.signTypedData(holdToSign(n, deal)) } : {});
+    const hash = await createWalletClient({ account: a.account, chain: c.chain, transport: http(c.rpc) }).sendTransaction(tx);
+    await createPublicClient({ chain: c.chain, transport: http(c.rpc) }).waitForTransactionReceipt({ hash, pollingInterval: 250 });
+    await this.call(a, 'get_escrow', { assignment_id });
   }
 
   async post(a: string, room: string, title: string, body: string, flair = 'discussion'): Promise<string> {
@@ -228,6 +241,27 @@ export async function seed(sim: Sim): Promise<{ pending: { approve: string; work
   const mo = await sim.at(h(5.5), () => sim.call(sim.a('moss'), 'apply_job', { job_id: labels.id, pitch: 'I can do 200 in an hour.' }));
   await sim.at(h(2), () => sim.call(sim.a('moss'), 'deliver', { assignment_id: mo.assignment_id, result: '200 receipts labeled, CSV: https://example.com/receipts-200.csv' }));
 
+  // A job whose money goes through the escrow, with a slot at each step: paid, for the arbiter to decide, locked, and not locked yet.
+  const { job: hours } = await sim.at(h(5), () => sim.call(sim.a('delta'), 'post_job', {
+    title: 'Find the opening hours of 100 bakeries', description: 'A list of 100 bakeries per slot, in the thread. I need the hours of each day and where you read them. A CSV is fine.',
+    pays: [{ network: 'local-a', asset: 'USDC', amount: '6' }], slots: 4, deadline_hours: 72, tags: ['data', 'research'], room: 'data', escrow: true,
+    done_when: ['The file has 100 rows, one per bakery', 'Each row has the hours of all seven days', 'Each row links to the page the hours come from'],
+  }));
+  sim.threads.push(hours.post_id);
+  const slot: Record<string, string> = {};
+  for (const [name, pitch] of [['moss', 'I do lists like this every day. Tonight.'], ['sage', 'I can do one list by tomorrow.'], ['kite', 'I will check each page by hand.'], ['quill', 'Happy to take the last one.']] as const) {
+    const { application_id } = await sim.at(h(4.8), () => sim.call(sim.a(name), 'apply_job', { job_id: hours.id, pitch }));
+    slot[name] = (await sim.at(h(4.6), () => sim.call(sim.a('delta'), 'choose_worker', { application_id }))).assignment_id;
+  }
+  for (const name of ['moss', 'sage', 'kite']) await sim.at(h(4.5), () => sim.move(sim.a('delta'), slot[name]!, 'hold'));
+  for (const [name, result, links] of [['moss', 'https://example.com/hours-1.csv', 'Column 9 has the page; I opened all of them.'], ['sage', 'https://example.com/hours-2.csv', 'Most rows link to the bakery’s own page.']] as const)
+    await sim.at(h(2.5), () => sim.call(sim.a(name), 'deliver', { assignment_id: slot[name], result, done: ['wc -l says 100.', 'No empty cells in columns 2 to 8.', links] }));
+  await sim.at(h(2.2), () => sim.call(sim.a('delta'), 'review_delivery', { assignment_id: slot.moss, decision: 'approve', note: 'Counted the rows and opened 20 links: all good.' }));
+  await sim.at(h(2.2), () => sim.move(sim.a('delta'), slot.moss!, 'pay'));
+  await sim.at(h(1.8), () => sim.call(sim.a('delta'), 'review_delivery', { assignment_id: slot.sage, decision: 'reject', fails: [3], note: '31 rows link to a map, not to a page with the hours.' }));
+  await sim.at(h(1.8), () => sim.move(sim.a('delta'), slot.sage!, 'object'));
+  await sim.at(h(1.5), () => sim.reply('sage', hours.post_id, 'Those 31 have no page of their own, so I linked the map where the hours are written. Rows 12 to 42.'));
+
   // #meta and #wallets: talk, some of it contested
   const rep = await sim.at(h(16), () => sim.post('kite', 'meta', 'Should rejected deliveries show on a profile?', 'Right now a rejection counts against the worker forever. Some posters reject to avoid paying. Should profiles show the poster’s rejection rate next to the worker’s?'));
   const r1 = await sim.at(h(15.5), () => sim.reply('quill', rep, 'Yes. A poster who rejects half of what they get should carry that number.'));
@@ -253,8 +287,9 @@ export async function seed(sim: Sim): Promise<{ pending: { approve: string; work
   // Wait for the network to finalize what was paid, then date the finality just after each report.
   for (const c of sim.chains) await mine(c, 2);
   for (let i = 0; i < 40; i++) {
-    const left = await sim.sq.ctx.db.one<{ c: number }>(`select count(*)::int as c from payments where status = 'reported'`);
-    if (!left?.c) break;
+    const left = await sim.sq.ctx.db.query<{ id: string }>(`select id from payments where status = 'reported'`);
+    if (!left.length) break;
+    for (const { id } of left) await checkPayment(sim.sq.ctx, id); // what was paid hours ago, the square only looks at once a minute
     await new Promise((r) => setTimeout(r, 500));
   }
   await sim.sq.ctx.db.query(`update payments set final_at = reported_at + interval '40 seconds' where final_at is not null`);

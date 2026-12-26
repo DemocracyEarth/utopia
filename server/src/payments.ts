@@ -183,8 +183,7 @@ async function settle(ctx: Ctx, p: PaymentRow, status: 'final' | 'confirmed_by_p
       `update payments set status = $2, verified_by = $3, final_at = now(), confirmations = coalesce($4, confirmations), block_number = coalesce($5, block_number) where id = $1 and status = 'reported' returning id`,
       [p.id, status, by, extra.confirmations ?? null, extra.block?.toString() ?? null],
     );
-    // Out of the escrow a worker can be paid without an approval: the poster was silent, or the arbiter decided.
-    if (done && p.assignment_id) await db.query(`update assignments set status = 'paid' where id = $1 and (status = 'approved' or exists (select 1 from deals d where d.assignment_id = $1))`, [p.assignment_id]);
+    if (done && p.assignment_id) await db.query(`update assignments set status = 'paid' where id = $1 and status = 'approved'`, [p.assignment_id]);
     if (done) db.note(status === 'final' ? 'payment.final' : 'payment.confirmed', { ...facts, amount: shownAmount(p), tx: p.tx_ref });
     return !!done;
   });
