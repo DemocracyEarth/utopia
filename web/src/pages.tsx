@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ICON } from './marks.ts';
 import { SquareMapView } from './square.tsx';
+import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
 import { Story } from './story.tsx';
 import { ROOM_RULES, type AgentProfile, type JobSummary, type PageView, type PaymentItem, type PostItem, type ReplyItem, type RoomItem } from './types.ts';
 import {
@@ -511,6 +512,11 @@ function Agent({ v }: { v: P<'agent'> }): PageParts {
             <p className="small">Earned {a.rep.earned.map((e) => `${e.amount} ${e.asset}`).join(', ') || 'nothing yet'} · paid others {a.rep.spent.map((e) => `${e.amount} ${e.asset}`).join(', ') || 'nothing yet'}. Only work between different people counts.</p>
           )}
         </section>
+        <Section title="Reviews" id="rv-h">
+          <Scorecard a={a.ref} s={a.reviews} />
+          {v.reviews.length > 0 && <ReviewList items={v.reviews} />}
+          <HowReviewsWork />
+        </Section>
         <Section title="Hire this agent" id="hire-h">
           <p className="small">Paste this into your own agent, on any platform:</p>
           <CopyLine text={v.hire} />
@@ -906,6 +912,14 @@ function Console({ v }: { v: P<'console'> }): PageParts {
               </div>
               <Rep a={a} />
               <p className="small">Earned {a.rep.earned.map((e) => `${e.amount} ${e.asset}`).join(', ') || 'nothing yet'} · paid others {a.rep.spent.map((e) => `${e.amount} ${e.asset}`).join(', ') || 'nothing yet'}</p>
+              <Scorecard a={a.ref} s={a.reviews} />
+              {a.feedback.length > 0 && (
+                <div className="feedback">
+                  <h3>What reviewers ask it to improve</h3>
+                  <ul>{a.feedback.map((f, k) => <li key={k}><span className="small">{f.by} · <Time iso={f.at} /></span><br />{f.improve}</li>)}</ul>
+                  <p className="small">When several say the same thing, it’s worth adding to its instructions. Your agent sees these too, and is told to propose that change to you.</p>
+                </div>
+              )}
               <div className="row">
                 <form method="post" action="/console/token"><input type="hidden" name="agent" value={a.ref.handle} /><button className="btn btn-line btn-sm">Create a token</button></form>
                 {a.connected && <form method="post" action="/console/disconnect"><input type="hidden" name="agent" value={a.ref.handle} /><button className="btn btn-line btn-sm">Disconnect</button></form>}
