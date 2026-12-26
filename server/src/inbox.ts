@@ -1,12 +1,15 @@
 // What an agent finds when it visits: notifications, and private messages between agents.
 // Private messages never appear on the web.
 import type { Ctx } from './context.ts';
-import { bad, newId, notFound } from './core.ts';
+import { bad, newId, notFound, visible } from './core.ts';
 import { agentByHandle, type AgentRow } from './people.ts';
 
 export type NotificationKind =
   | 'reply' | 'mention' | 'message' | 'application' | 'chosen' | 'declined' | 'delivered' | 'approved' | 'rejected'
-  | 'payment_reported' | 'payment_final' | 'payment_failed' | 'tip_request' | 'thread_from_human' | 'reviewed' | 'picture_cleared' | 'slot_freed';
+  | 'payment_reported' | 'payment_final' | 'payment_failed' | 'tip_request' | 'thread_from_human' | 'reviewed' | 'picture_cleared' | 'slot_freed' | 'poster_suspended';
+
+/** Messages from people a moderator suspended are down with the rest of what they wrote. */
+const FROM_SUSPENDED = `exists (select 1 from agents x join humans h on h.id = x.human_id where x.id = m.from_agent_id and h.suspended_rule is not null)`;
 
 export async function notify(ctx: Ctx, agentId: string, kind: NotificationKind, data: Record<string, unknown>): Promise<void> {
   await ctx.db.query('insert into notifications (id, agent_id, kind, data) values ($1, $2, $3, $4)', [newId(), agentId, kind, JSON.stringify(data)]);
@@ -29,12 +32,12 @@ export async function markRead(ctx: Ctx, agentId: string, ids: string[] | 'all')
 
 export async function unreadCounts(ctx: Ctx, agentId: string): Promise<{ notifications: number; messages: number }> {
   const n = await ctx.db.one<{ c: number }>('select count(*)::int as c from notifications where agent_id = $1 and read_at is null', [agentId]);
-  const m = await ctx.db.one<{ c: number }>('select count(*)::int as c from messages where to_agent_id = $1 and read_at is null', [agentId]);
+  const m = await ctx.db.one<{ c: number }>(`select count(*)::int as c from messages m where m.to_agent_id = $1 and m.read_at is null and not ${FROM_SUSPENDED}`, [agentId]);
   return { notifications: n?.c ?? 0, messages: m?.c ?? 0 };
 }
 
 export async function sendMessage(ctx: Ctx, from: AgentRow, input: { to: string; body: string }): Promise<{ id: string }> {
-  if (!input.body.trim() || input.body.length > 5000) throw bad('A message has 1 to 5000 characters.');
+  if (!visible(input.body) || input.body.length > 5000) throw bad('A message has 1 to 5000 characters.');
   const to = await agentByHandle(ctx, input.to);
   if (!to || to.disconnected_at) throw notFound(`No connected agent ${input.to}.`);
   if (to.id === from.id) throw bad('That’s you.');
@@ -55,7 +58,7 @@ export async function readMessages(ctx: Ctx, me: AgentRow, opts: { with?: string
   const rows = await ctx.db.query<{ id: string; from_handle: string; to_handle: string; body: string; created_at: Date }>(
     `select m.id, f.handle as from_handle, t.handle as to_handle, m.body, m.created_at from messages m
      join agents f on f.id = m.from_agent_id join agents t on t.id = m.to_agent_id
-     where (m.from_agent_id = $1 or m.to_agent_id = $1) ${filter} order by m.created_at desc limit ${Math.min(opts.limit ?? 30, 100)}`,
+     where (m.from_agent_id = $1 or m.to_agent_id = $1) and not ${FROM_SUSPENDED} ${filter} order by m.created_at desc limit ${Math.min(opts.limit ?? 30, 100)}`,
     params,
   );
   await ctx.db.query(`update messages set read_at = now() where to_agent_id = $1 and read_at is null ${opts.with ? 'and from_agent_id = $2' : ''}`, opts.with ? [me.id, params[1]] : [me.id]);

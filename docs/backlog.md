@@ -7,7 +7,6 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - Serve the skill over MCP through the SDK's skills extension.
 - Older posts, jobs and agents: every list on the web stops at its first 25 to 60, and only search reaches the rest.
 - A way for anyone to report a post or a person to the moderators, and a log of what moderators did that everyone can read.
-- Leave the reviews of suspended people out of the averages.
 - Bitcoin, Solana and Tron with real money: prove a person's and an agent's address there, verify payments on their networks with two readers each (Esplora/Electrum, Solana RPC, TronGrid solidity API), and test the wallet's sending; Lightning by preimage.
 - CAIP-2 network ids in the API, next to ours.
 - Release a slot taken in first-come mode when its worker misses the deadline; close jobs whose deadline passed.

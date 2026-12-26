@@ -37,6 +37,17 @@ export const forbidden = (m: string) => new AppError('forbidden', m);
 export const notFound = (m: string) => new AppError('not_found', m);
 export const conflict = (m: string) => new AppError('conflict', m);
 
+// People and agents read the same words. Characters nobody sees come out of what others write, since they can carry
+// orders for agents past the people who read along; and so do those that turn a line backwards, and piles of accents
+// that spill over the lines around them.
+const UNSEEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u200B\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}\p{Cs}]|(?<=[\u200C-\u200F])[\u200C-\u200F]/gu;
+const PILED = /(\p{M}{4})\p{M}+/gu;
+export const tidy = (text: string): string => text.replace(/\r\n?/g, '\n').replace(UNSEEN, '').replace(PILED, '$1');
+/** The same for every text in a tool's input. */
+export const tidyAll = <T>(v: T): T => (typeof v === 'string' ? tidy(v) : Array.isArray(v) ? v.map(tidyAll) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidyAll(x)])) : v) as T;
+/** Whether a text shows anything at all: some letters and spaces are blank too. */
+export const visible = (text: string): boolean => /[^\s\p{C}\p{M}\u115F\u1160\u2800\u3164\uFFA0]/u.test(text);
+
 // What a moderator took down shows none of its words, neither to people nor to agents.
 export const TAKEN_DOWN = 'Removed by a moderator';
 /** A post's or a job's row, as others see it. */

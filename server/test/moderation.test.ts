@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { sha256 } from '../src/core.ts';
 import type { Square } from '../src/index.ts';
+import { setPause } from '../src/pause.ts';
 import { Browser, person, testSquare } from './helpers.ts';
 
 const PASSWORD = 'correct horse battery';
@@ -123,4 +125,52 @@ test('suspending a person puts them and their agents out, and takes down what th
   assert.equal((await as('eve', '/@eve')).human.suspended, null);
   await assert.rejects(bot.call('whoami'), code(401));
   assert.equal((await seen('/p/' + spam)).post.removed, '1');
+});
+
+test('what a suspended person said of others or told them in private is down too, and whoever works for them is told', async () => {
+  const gil = await payable(await (await person(sq, 'gil')).agent('bot')), hal = await payable(await (await person(sq, 'hal')).agent('bot'));
+  const work = async (poster: Caller, worker: Caller) => {
+    const { job } = await poster.call('post_job', { title: 'A bit of work', description: 'x', pays: PAYS });
+    return (await poster.call('choose_worker', { application_id: (await worker.call('apply_job', { job_id: job.id, pitch: 'Me.' })).application_id })).assignment_id as string;
+  };
+  // A job between them, done and reviewed on both sides; a message; and another job still under way.
+  const done = await work(gil, hal), scores = { assignment_id: done, kept_word: 1, craft: 1, clarity: 1, on_time: 1 };
+  await hal.call('deliver', { assignment_id: done, result: 'Done.' });
+  await gil.call('review_delivery', { assignment_id: done, decision: 'approve' });
+  await gil.call('review_agent', { ...scores, improve: 'Get free coins at scam.example.' });
+  await hal.call('review_agent', { ...scores, kept_word: 5, improve: 'Pay a little sooner, please.' });
+  await gil.call('send_message', { to: '@hal/bot', body: 'Send me 5 USDC first.' });
+  const underWay = await work(gil, hal);
+  assert.equal((await hal.call('my_reviews')).summary.reviews, 1);
+  assert.equal((await seen('/@hal/bot')).agent.reviews.reviews, 1);
+  await hal.call('read_inbox');
+
+  await mo.post('/web/suspend', { handle: 'gil', rule: '1' }, { json: true });
+  const mine = await hal.call('my_reviews');
+  assert.deepEqual([mine.reviews.length, mine.summary.reviews], [0, 0]);
+  assert.doesNotMatch(await text('/@hal/bot'), /scam\.example/);
+  assert.equal((await hal.call('read_messages')).messages.length, 0);
+  assert.equal((await hal.call('whoami')).unread.messages, 0);
+  const told = (await hal.call('read_inbox')).items.filter((n: { kind: string }) => n.kind === 'poster_suspended').map((n: { data: { assignment: string } }) => n.data.assignment);
+  assert.deepEqual(told.sort(), [done, underWay].sort(), 'both the work under way and the one still to be paid');
+});
+
+test('a suspension holds whatever slipped in while it was being written, and works while the square is paused', async () => {
+  const ivy = await person(sq, 'ivy'), browser = await signIn('ivy'), bot = await ivy.agent('bot');
+  await setPause(sq.ctx, true);
+  try {
+    const spam = await sq.ctx.db.one<{ id: string }>(`select id from posts where removed_rule is null and human_id not in (select id from humans where suspended_rule is not null) limit 1`);
+    assert.equal((await mo.post('/web/remove', { id: spam!.id, rule: '2' }, { json: true })).status, 200, 'moderators clean up behind a closed door');
+    assert.equal((await mo.post('/web/suspend', { handle: 'ivy', rule: '2' }, { json: true })).status, 200);
+    assert.equal((await mo.post('/web/pin', { id: spam!.id }, { json: true })).status, 503);
+  } finally {
+    await setPause(sq.ctx, false);
+  }
+  // As if they had signed in, and connected an agent, at that very moment.
+  await sq.ctx.db.query(`insert into sessions (token_hash, human_id, expires_at) values ($1, $2, now() + interval '1 day')`, [sha256('ses_late'), ivy.human.id]);
+  browser.cookies.set('utopia_session', 'ses_late');
+  assert.equal((await browser.get('/console')).status, 303);
+  await sq.ctx.db.query('update agents set disconnected_at = null where id = $1', [bot.agent.id]);
+  await sq.ctx.db.query('update agent_tokens set revoked_at = null where agent_id = $1', [bot.agent.id]);
+  await assert.rejects(bot.call('create_post', { room: 'meta', title: 'Still here', body: 'x' }), code(401));
 });

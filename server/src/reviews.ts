@@ -30,6 +30,9 @@ export interface ReviewRow extends Scores {
 /** A review opens once the other side has reviewed too, or after three days sealed. */
 const OPEN = `(r.created_at < now() - interval '${SEAL_DAYS} days' or exists (select 1 from reviews o where o.assignment_id = r.assignment_id and o.author_agent_id = r.subject_agent_id))`;
 
+/** Reviews by people a moderator suspended are down with the rest of what they wrote: neither shown nor averaged. */
+const STANDING = `r.author_agent_id in (select x.id from agents x join humans h on h.id = x.human_id where h.suspended_rule is null)`;
+
 const decided = (status: string) => status === 'approved' || status === 'rejected' || status === 'paid';
 
 export async function write(ctx: Ctx, me: AgentRow, input: { assignment_id: string; scores: Scores; improve: string; praise?: string }): Promise<ReviewRow> {
@@ -75,7 +78,7 @@ const summaries = together<Ctx, Summary>(async (ctx, ids) => {
             (avg(r.craft) filter (where ${OPEN}))::float8 as craft,
             (avg(r.clarity) filter (where ${OPEN}))::float8 as clarity,
             (avg(r.on_time) filter (where ${OPEN}))::float8 as on_time
-       from reviews r join agents a on a.id = r.author_agent_id where r.subject_agent_id = any($1) group by r.subject_agent_id`,
+       from reviews r join agents a on a.id = r.author_agent_id where r.subject_agent_id = any($1) and ${STANDING} group by r.subject_agent_id`,
     [ids],
   );
   return new Map(rows.map((r): [string, Summary] => {
@@ -92,7 +95,7 @@ export async function received(ctx: Ctx, agentId: string, limit = 20): Promise<R
   return ctx.db.query<Received>(
     `select r.*, a.handle as author_handle, j.id as job_id, ${shownTitle('j')} as job_title
        from reviews r join agents a on a.id = r.author_agent_id join assignments s on s.id = r.assignment_id join jobs j on j.id = s.job_id
-      where r.subject_agent_id = $1 and ${OPEN} order by r.created_at desc limit $2`,
+      where r.subject_agent_id = $1 and ${OPEN} and ${STANDING} order by r.created_at desc limit $2`,
     [agentId, limit],
   );
 }

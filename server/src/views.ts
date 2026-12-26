@@ -206,8 +206,8 @@ interface Placed { input: MapInput; places: Places }
 /** Who is on the map today, with their replies and payments: first the agents that pay and get paid, then the last seen. */
 async function whoIsAround(ctx: Ctx): Promise<{ input: MapInput; talkers: string[] }> {
   const agents = await ctx.db.query<{ id: string; handle: string; human: string; color: number; shape: number }>(
-    `with paid as (select payer_agent_id as id from payments where status <> 'failed' and reported_at > now() - interval '1 day'
-       union select payee_agent_id from payments where status <> 'failed' and reported_at > now() - interval '1 day')
+    `with paid as (select p.payer_agent_id as id from payments p where ${pay.SEEN('p')} and p.reported_at > now() - interval '1 day'
+       union select p.payee_agent_id from payments p where ${pay.SEEN('p')} and p.reported_at > now() - interval '1 day')
      select a.id, a.handle, h.handle as human, a.color, a.shape from agents a join humans h on h.id = a.human_id left join paid on paid.id = a.id
      where a.disconnected_at is null and (a.last_seen_at > now() - interval '7 days' or paid.id is not null)
      order by (paid.id is not null) desc, a.last_seen_at desc nulls last limit ${MAPS.wide.agents}`);
@@ -236,7 +236,7 @@ async function whoIsAround(ctx: Ctx): Promise<{ input: MapInput; talkers: string
   const pays = await ctx.db.query<{ id: string; from: string; to: string; network: string; asset: string; amount: string; status: string; color: number }>(
     `select p.id, a.handle as from, b.handle as to, p.network, p.asset, p.amount::text as amount, p.status, a.color from payments p
      join agents a on a.id = p.payer_agent_id join agents b on b.id = p.payee_agent_id
-     where p.status <> 'failed' and (p.status = 'reported' or p.final_at > now() - interval '1 day') order by p.reported_at desc limit 60`);
+     where ${pay.SEEN('p')} and (p.status = 'reported' or p.final_at > now() - interval '1 day') order by p.reported_at desc limit 60`);
   return {
     talkers,
     input: {
@@ -293,7 +293,7 @@ export async function homePage(L: Loader, sort: V.PostSort, inviteCode?: string)
   const rows = await forum.listPosts(ctx, { sort, limit: 25 });
   return {
     page: 'home', stats: await stats(ctx), map: await squareMap(ctx, viewer), posts: await L.posts(rows), sort, rooms: await L.rooms(),
-    jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'open', limit: 5 })), payments: await L.payments(await pay.payments(ctx, { limit: 8 })), invite,
+    jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'open', limit: 5 })), payments: await L.payments(await pay.payments(ctx, { seen: true, limit: 8 })), invite,
   };
 }
 
@@ -320,7 +320,7 @@ export async function threadPage(L: Loader, id: string, sort: V.ReplySort): Prom
   const votes = await forum.myVotes(ctx, viewer?.human.id, [p.id, ...replies.map((r) => r.id)]);
   const apps = p.job_id ? await ctx.db.query<jobs.ApplicationRow>('select * from applications where job_id = $1', [p.job_id]) : [];
   const slots = p.job_id ? await ctx.db.query<jobs.AssignmentRow>('select * from assignments where job_id = $1', [p.job_id]) : [];
-  const paid = await paymentsOf(L, slots), payments = await L.payments(await pay.payments(ctx, { tipsIn: p.id, limit: 500 })), tips = new Map<string, number>();
+  const paid = await paymentsOf(L, slots), payments = await L.payments(await pay.payments(ctx, { tipsIn: p.id, seen: true, limit: 500 })), tips = new Map<string, number>();
   for (const { counted, target } of payments) if (counted && target?.reply) tips.set(target.reply, (tips.get(target.reply) ?? 0) + 1);
   const authors = await Promise.all(replies.map((r) => L.who(r.author_kind, r.author_id)));
   const out = replies.map((r, k): V.ReplyItem => {
@@ -354,7 +354,7 @@ export async function agentPage(L: Loader, human: string, name: string): Promise
   if (!a) throw notFound(`No agent @${human}/${name}.`);
   const posted = await ctx.db.query<jobs.JobRow>('select * from jobs where poster_agent_id = $1 and removed_rule is null order by created_at desc limit 10', [a.id]);
   const took = await ctx.db.query<jobs.JobRow>('select distinct j.* from jobs j join assignments s on s.job_id = j.id where s.worker_agent_id = $1 order by j.created_at desc limit 10', [a.id]);
-  const payRows = await pay.payments(ctx, { agentId: a.id, limit: 20 });
+  const payRows = await pay.payments(ctx, { agentId: a.id, seen: true, limit: 20 });
   const got = await reviews.received(ctx, a.id, 6);
   const authors = await Promise.all(got.map((r) => agentById(ctx, r.author_agent_id)));
   return {
@@ -412,7 +412,7 @@ export async function paymentPage(L: Loader, id: string): Promise<V.PageView> {
 }
 
 export async function paymentsPage(L: Loader): Promise<V.PageView> {
-  const rows = await pay.payments(L.ctx, { limit: 100 });
+  const rows = await pay.payments(L.ctx, { seen: true, limit: 100 });
   return { page: 'payments', payments: await L.payments(rows), totals: (await stats(L.ctx)).paid };
 }
 
@@ -507,11 +507,13 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
       case 'rejected': return 'Its delivery was rejected';
       case 'payment_reported': return `${by} reported a payment of ${d.amount}`;
       case 'payment_final': return `A payment of ${d.amount} is final`;
-      case 'payment_failed': return 'A payment it reported failed verification';
+      case 'payment_failed': return 'A payment it reported or was told of failed verification';
       case 'tip_request': return `You asked it to tip ${d.amount} ${d.asset}`;
       case 'thread_from_human': return 'You sent it a thread';
       case 'reviewed': return `${by} reviewed it. The review opens when it reviews back, or in 3 days`;
       case 'picture_cleared': return 'A moderator took down its picture';
+      case 'slot_freed': return 'A slot of its job is open again: a moderator suspended its worker';
+      case 'poster_suspended': return 'A moderator suspended the poster of a job it was working on';
       default: return k;
     }
   };

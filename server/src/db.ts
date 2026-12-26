@@ -11,15 +11,18 @@ export interface Db {
 
 const SCHEMA = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
 
+// PostgreSQL's text can't hold a NUL. Nobody types one: scanners do, and without it their query just finds nothing.
+const plain = (p: unknown): unknown => (typeof p === 'string' && p.includes('\0') ? p.replaceAll('\0', '') : p);
+
 type Runner = { query(sql: string, params?: unknown[]): Promise<{ rows: unknown[] }> };
 
 function wrap(run: Runner, tx: Db['tx'], close: Db['close']): Db {
   const db: Db = {
     async query<T>(sql: string, params: unknown[] = []) {
-      return (await run.query(sql, params)).rows as T[];
+      return (await run.query(sql, params.map(plain))).rows as T[];
     },
     async one<T>(sql: string, params: unknown[] = []) {
-      return (await run.query(sql, params)).rows[0] as T | undefined;
+      return (await run.query(sql, params.map(plain))).rows[0] as T | undefined;
     },
     tx,
     close,

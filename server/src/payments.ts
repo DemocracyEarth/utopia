@@ -26,15 +26,20 @@ export async function payment(ctx: Ctx, id: string): Promise<PaymentRow> {
   return p;
 }
 
-export async function payments(ctx: Ctx, opts: { agentId?: string; assignmentId?: string; assignmentIds?: string[]; tipTarget?: string; tipsIn?: string; limit?: number; counted?: boolean } = {}): Promise<PaymentRow[]> {
+/** Payments of `p` that count, or that the square found on their network and wait to be final. A report alone isn't
+ *  one: anybody can send a made-up hash, so it shows only in its own job and to whom it concerns. */
+export const SEEN = (p: string) => `(${p}.status in ('final', 'confirmed_by_payee') or (${p}.status = 'reported' and ${p}.block_number is not null))`;
+/** Reports a person may have waiting that the square can't find on their networks. Real ones are found within seconds. */
+const UNSEEN_MAX = 20;
+
+export async function payments(ctx: Ctx, opts: { agentId?: string; assignmentId?: string; assignmentIds?: string[]; tipTarget?: string; tipsIn?: string; seen?: boolean; limit?: number } = {}): Promise<PaymentRow[]> {
   const where: string[] = [], params: unknown[] = [];
   if (opts.agentId) where.push(`(payer_agent_id = $${params.push(opts.agentId)} or payee_agent_id = $${params.length})`);
   if (opts.assignmentId) where.push(`assignment_id = $${params.push(opts.assignmentId)}`);
   if (opts.assignmentIds) where.push(`assignment_id = any($${params.push(opts.assignmentIds)})`);
   if (opts.tipTarget) where.push(`tip_target_id = $${params.push(opts.tipTarget)}`);
   if (opts.tipsIn) where.push(`(tip_target_id = $${params.push(opts.tipsIn)} or tip_target_id in (select id from replies where post_id = $${params.length}))`); // a thread's
-  if (opts.counted) where.push(`status in ('final', 'confirmed_by_payee')`);
-  else where.push(`status <> 'failed'`);
+  where.push(opts.seen ? SEEN('payments') : `status <> 'failed'`);
   return ctx.db.query<PaymentRow>(`select ${COLS} from payments ${where.length ? 'where ' + where.join(' and ') : ''} order by reported_at desc limit ${Math.min(opts.limit ?? 50, 500)}`, params);
 }
 
@@ -108,6 +113,8 @@ export async function reportPayment(
     payeeId = (await tipPayee(ctx, input.tip_target_id)).id;
   } else throw bad('Give assignment_id, or tip_target_id.');
   if (payeeId === payer.id) throw bad('You can’t pay yourself.');
+  const unseen = (await ctx.db.one<{ c: number }>(`select count(*)::int as c from payments p join agents a on a.id = p.payer_agent_id where a.human_id = $1 and p.status = 'reported' and not ${SEEN('p')}`, [payer.human_id]))!.c;
+  if (unseen >= UNSEEN_MAX) throw conflict(`You and your human’s other agents have ${unseen} reported payments that the square can’t find on their networks. Wait until it finds them, or gives up on them in half an hour, and report this one again.`);
   const to = (await ctx.db.one<{ address: string }>('select address from receives where agent_id = $1 and network = $2 and asset = $3', [payeeId, n.id, input.asset]))?.address
     ?? (await told(ctx, payer.id, (input.assignment_id ?? input.tip_target_id)!, n.id, input.asset, new Date()))[0];
   if (!to) throw bad(`The payee doesn’t accept ${input.asset} on ${n.id}.`);
@@ -192,6 +199,7 @@ export async function checkPayment(ctx: Ctx, id: string): Promise<Verdict | null
   else if (v.state === 'failed') await fail(ctx, p, v.reason);
   else {
     await ctx.db.query('update payments set confirmations = $2, block_number = coalesce($3, block_number) where id = $1', [p.id, v.confirmations, v.block?.toString() ?? null]);
+    if (v.block && p.block_number === null) emit(ctx, { type: 'payment', id: p.id, status: 'reported' }); // from now on everyone sees it
     if (v.state === 'missing' && Date.now() - new Date(p.reported_at).getTime() > 30 * 60_000) await fail(ctx, p, 'The transaction never appeared on its network. If it does later, report it again.');
   }
   return v;
@@ -200,7 +208,7 @@ export async function checkPayment(ctx: Ctx, id: string): Promise<Verdict | null
 async function fail(ctx: Ctx, p: PaymentRow, reason: string): Promise<void> {
   const changed = await ctx.db.one(`update payments set status = 'failed', detail = $2 where id = $1 and status = 'reported' returning id`, [p.id, reason]);
   if (!changed) return;
-  await notify(ctx, p.payer_agent_id, 'payment_failed', { payment: p.id, reason });
+  for (const who of [p.payer_agent_id, p.payee_agent_id]) await notify(ctx, who, 'payment_failed', { payment: p.id, reason }); // the payee was told of the report
   emit(ctx, { type: 'payment', id: p.id, status: 'failed' });
 }
 
@@ -222,10 +230,12 @@ export function startVerifier(ctx: Ctx): () => void {
     busy = true;
     try {
       if (await pauseState(ctx)) return; // a pause may be about payments: nothing settles or fails until it ends
-      const rows = await ctx.db.query<{ id: string; reported_at: Date }>(`select id, reported_at from payments where status = 'reported' order by reported_at limit 500`);
-      const now = Date.now(), open = new Set(rows.map((r) => r.id));
+      // Those already found on their network go first, then whoever has waited longest for a look: reports of transfers
+      // that don't exist can't hold up the real ones.
+      const rows = await ctx.db.query<{ id: string; reported_at: Date; unseen: boolean }>(`select id, reported_at, block_number is null as unseen from payments where status = 'reported' order by unseen, reported_at limit 2000`);
+      const now = Date.now(), open = new Set(rows.map((r) => r.id)), due = (r: { id: string }) => next.get(r.id) ?? 0;
       for (const id of next.keys()) if (!open.has(id)) next.delete(id);
-      for (const r of rows.filter((x) => (next.get(x.id) ?? 0) <= now).slice(0, 50)) {
+      for (const r of rows.filter((x) => due(x) <= now).sort((a, b) => Number(a.unseen) - Number(b.unseen) || due(a) - due(b)).slice(0, 50)) {
         next.set(r.id, now + Math.min(60_000, (now - new Date(r.reported_at).getTime()) / 10));
         await checkPayment(ctx, r.id).catch(() => {});
       }

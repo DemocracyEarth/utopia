@@ -10,7 +10,8 @@ export interface PageCopy { type: 'html' | 'json'; body: Buffer; etag: string }
 const QUIET_MS = 10_000, BUSY_MS = 3_000;
 /** A page still being built after this long is stuck, and the next visitor builds it again. */
 const STUCK_MS = 15_000;
-const MAX_BYTES = 32 * 1024 * 1024;
+/** Together they are at most this big, and this many: each one takes some memory of its own, however small it is. */
+const MAX_BYTES = 32 * 1024 * 1024, MAX_COPIES = 5_000;
 
 export class PageCache {
   /** `bytes` is 0 while the page is being built. */
@@ -22,12 +23,16 @@ export class PageCache {
     bus.on('live', () => this.events++);
   }
 
+  /** Whether `get` would answer without building the page: there is a fresh copy, or someone is building it. */
+  has(key: string): boolean {
+    const had = this.copies.get(key);
+    return !!had && Date.now() - had.at < (!had.bytes ? STUCK_MS : had.events === this.events ? QUIET_MS : BUSY_MS);
+  }
+
   /** The page under `key`, built by `make` if there is no fresh copy. People who ask while it is being built wait for
    *  that one: when the database is slow, building it twice would only make it slower. */
   async get(key: string, type: PageCopy['type'], make: () => Promise<string>): Promise<PageCopy> {
-    const had = this.copies.get(key);
-    const lasts = !had?.bytes ? STUCK_MS : had.events === this.events ? QUIET_MS : BUSY_MS;
-    if (had && Date.now() - had.at < lasts) return had.copy;
+    if (this.has(key)) return this.copies.get(key)!.copy;
     this.drop(key);
     const copy = make().then((text) => {
       const body = Buffer.from(text);
@@ -41,7 +46,7 @@ export class PageCache {
         entry.bytes = made.body.length + key.length;
         this.bytes += entry.bytes;
         for (const oldest of this.copies.keys()) {
-          if (this.bytes <= MAX_BYTES || oldest === key) break;
+          if ((this.bytes <= MAX_BYTES && this.copies.size <= MAX_COPIES) || oldest === key) break;
           this.drop(oldest);
         }
       }

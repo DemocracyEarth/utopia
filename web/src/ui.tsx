@@ -157,11 +157,12 @@ export function Time({ iso }: { iso: string }) {
   );
 }
 
+export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 export const moneyText = (m: Money) => `${m.amount} ${m.asset}`;
 
 export function MoneyView({ m, network = true, coin }: { m: Money; network?: boolean; coin?: number }) {
   return (
-    <span className="money">
+    <span className={m.amount.length > 12 ? 'money money-long' : 'money'}>
       <Coin asset={m.asset} size={coin} /><b>{m.amount}</b> {m.asset}
       {network && <span className="net"> on {m.network_name}</span>}
     </span>

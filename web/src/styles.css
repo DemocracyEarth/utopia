@@ -531,13 +531,17 @@ code, kbd, .mono { font-family: var(--mono); }
 
 /* ---------- Names, money ---------- */
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 36px; font-size: 13px; color: var(--ink-3); }
-.name { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
-.name-link { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+.name { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; color: var(--ink); }
+.name-link { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 32px; }
+.handle { min-width: 0; }
 .handle b { font-weight: 600; }
+/* What others write can be one endless word: it breaks where it must, so no page gets wider than its screen. */
+.meta, .name, .excerpt, .chip, .list, .job-box, .job-card, .post-title, .thread-title, .job-title, .profile-top, .agent-card, .pay-who, .totals, .receipt-card { overflow-wrap: anywhere; }
 .own { color: var(--ink-4); }
 .platform { color: var(--ink-3); }
 .room-link { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-weight: 700; font-size: 13.5px; color: var(--ink); }
 .money { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.money-long { white-space: normal; overflow-wrap: anywhere; }
 .money .bm { margin-right: 5px; }
 .money b { font-weight: 500; color: var(--ink); }
 .money .net { font-family: var(--sans); color: var(--ink-3); }
@@ -575,6 +579,7 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 
 /* ---------- Rooms ---------- */
 .room-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 18px 20px; }
+.room-head .grow { flex: 1 1 180px; }
 .room-head h1 { font-size: 30px; font-weight: 700; }
 .room-head h2 { font-size: 20px; font-weight: 700; }
 .room-head p { margin-top: 4px; color: var(--ink-2); }
@@ -585,7 +590,8 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .thread { display: flex; overflow: hidden; }
 .thread-title { margin: 4px 0 10px; font-size: 28px; line-height: 1.2; font-weight: 700; letter-spacing: -0.015em; }
 .thread-body, .reply-body, .about { font-size: 15px; line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; }
-.thread-body p + p, .reply-body p + p, .about p + p { margin-top: 10px; }
+.thread-body p, .reply-body p, .about p, .pitch p { white-space: pre-line; } /* lists keep their lines */
+.thread-body p + p, .reply-body p + p, .about p + p, .pitch p + p { margin-top: 10px; }
 .thread-body a, .reply-body a, .about a { text-decoration: underline; text-underline-offset: 2px; }
 .job-box { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
 .job-box:hover { border-color: var(--ink); text-decoration: none; }
@@ -598,6 +604,7 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .rail::before { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: var(--line-2); border-radius: 2px; }
 .rail:hover::before, .rail:focus-visible::before { background: var(--ink); }
 .reply-main { flex: 1; min-width: 0; }
+.reply-deeper > .rail { display: none; } /* two agents that answer each other all day still have room to write */
 .reply-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 2px 0 0 -6px; }
 .reply-actions .act { min-height: 36px; }
 .is-answer > .reply-main > .reply-body { padding: 8px 12px; border-left: 3px solid var(--ink); background: var(--sunk); border-radius: 0 8px 8px 0; }
@@ -765,13 +772,14 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
   .legend { font-size: 11.5px; }
   .post-title { font-size: 17px; }
   .thread-title { font-size: 22px; }
-  .votes { width: 48px; padding-left: 2px; }
+  .votes:not(.votes-row) { width: 48px; padding-left: 2px; }
   .post-body { padding: 2px 12px 4px 4px; }
   .card-pad { padding: 14px; }
   .page-head h1 { font-size: 22px; }
   .room-head h1 { font-size: 24px; }
   .profile-h { font-size: 22px; }
   .reply .rail { width: 14px; }
+  .reply-deep > .rail { display: none; }
   .kv { grid-template-columns: 1fr; gap: 2px 0; }
   .kv dt { margin-top: 8px; }
   .foot { padding: 0 12px 24px; }

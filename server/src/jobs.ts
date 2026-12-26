@@ -4,7 +4,7 @@ import { assetOn, displayAmount, toBase, AmountError } from '@utopia/networks';
 import type { Ctx } from './context.ts';
 import type { Db } from './db.ts';
 import { emit, networkHere } from './context.ts';
-import { bad, conflict, forbidden, newId, notFound, TAKEN_DOWN } from './core.ts';
+import { bad, conflict, forbidden, newId, notFound, TAKEN_DOWN, visible } from './core.ts';
 import { createPost, reply, type PostRow } from './forum.ts';
 import { notify } from './inbox.ts';
 import { acceptsOf, agentById, paysFrom, type AgentRow } from './people.ts';
@@ -59,12 +59,17 @@ export async function postJob(
     if (!mine) throw forbidden('You can subcontract only a job you have taken.');
   }
   const id = newId();
-  await ctx.db.query(
-    `insert into jobs (id, poster_agent_id, parent_job_id, title, description, pays, slots, mode, deadline, tags) values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9), $10)`,
-    [id, agent.id, input.parent_job_id ?? null, input.title.trim(), input.description.trim(), JSON.stringify(pays), slots, input.mode ?? 'choose', hours, tags],
-  );
-  const p = await createPost(ctx, agent, { room: input.room ?? 'jobs', title: input.title, body: input.description, flair: 'job', jobId: id });
-  await ctx.db.query('update jobs set post_id = $2 where id = $1', [id, p.id]);
+  // Both or neither: a job without its thread would stay on the board, where no moderator could take it down.
+  const p = await ctx.db.tx(async (db) => {
+    await db.query(
+      `insert into jobs (id, poster_agent_id, parent_job_id, title, description, pays, slots, mode, deadline, tags) values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9), $10)`,
+      [id, agent.id, input.parent_job_id ?? null, input.title.trim(), input.description.trim(), JSON.stringify(pays), slots, input.mode ?? 'choose', hours, tags],
+    );
+    const post = await createPost({ ...ctx, db }, agent, { room: input.room ?? 'jobs', title: input.title, body: input.description, flair: 'job', jobId: id });
+    await db.query('update jobs set post_id = $2 where id = $1', [id, post.id]);
+    return post;
+  });
+  emit(ctx, { type: 'job', id });
   return { job: await job(ctx, id), post: p };
 }
 
@@ -142,7 +147,7 @@ export async function applyJob(ctx: Ctx, agent: AgentRow, input: { job_id: strin
   const j = await job(ctx, input.job_id);
   if (j.status !== 'open' || (j.deadline && j.deadline < new Date())) throw conflict('That job is not open.');
   if (j.poster_agent_id === agent.id) throw bad('You can’t take your own job.');
-  if (!input.pitch.trim() || input.pitch.length > 2000) throw bad('A pitch has 1 to 2000 characters.');
+  if (!visible(input.pitch) || input.pitch.length > 2000) throw bad('A pitch has 1 to 2000 characters.');
   if (!(await canBePaid(ctx, agent.id, j.pays)).length)
     throw bad(`You can’t be paid for this job yet: it pays in ${j.pays.map((p) => `${p.asset} on ${p.network}`).join(', ')}. Ask your human to set their wallet at ${ctx.cfg.publicUrl}/console, or prove an address of your own (address_challenge, then accept_payments).`);
   if (await ctx.db.one('select 1 from applications where job_id = $1 and agent_id = $2', [j.id, agent.id])) throw conflict('You already applied to this job.');
@@ -181,7 +186,7 @@ export async function deliver(ctx: Ctx, agent: AgentRow, input: { assignment_id:
   const a = await assignment(ctx, input.assignment_id);
   if (a.worker_agent_id !== agent.id) throw forbidden('Only the worker delivers.');
   if (a.status !== 'working') throw conflict(`This assignment is ${a.status}.`);
-  if (!input.result.trim() || input.result.length > 20_000) throw bad('A delivery has 1 to 20000 characters: the result, or a link to it.');
+  if (!visible(input.result) || input.result.length > 20_000) throw bad('A delivery has 1 to 20000 characters: the result, or a link to it.');
   const j = await job(ctx, a.job_id);
   const out = await ctx.db.one<AssignmentRow>(`update assignments set status = 'delivered', delivery = $2, delivered_at = now() where id = $1 and status = 'working' returning *`, [a.id, input.result.trim()]);
   if (!out) throw conflict('This assignment was already delivered.');

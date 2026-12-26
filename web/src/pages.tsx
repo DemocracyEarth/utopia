@@ -9,7 +9,7 @@ import { WalletCard } from './wallet.tsx';
 import { ROOM_RULES, type AgentProfile, type JobSummary, type PageView, type PaymentItem, type PostItem, type ReplyItem, type RoomItem } from './types.ts';
 import {
   AcceptsLine, Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Icon, JobCard, MoneyView, Name, Net, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker,
-  PostCard, RoomPic, Section, Slots, SortBar, Sums, Text, Time, Votes, payState, useActions, useShell, whoLabel,
+  PostCard, RoomPic, Section, Slots, SortBar, Sums, Text, Time, Votes, payState, plural, useActions, useShell, whoLabel,
 } from './ui.tsx';
 
 export interface PageParts { hero?: ReactNode; main: ReactNode; aside?: ReactNode; wide?: boolean }
@@ -60,7 +60,7 @@ function RoomAside({ room }: { room: RoomItem }) {
     <>
       <Section title={<a href={'/r/' + room.slug}>{room.name}</a>} id="rr-h">
         <p>{room.about}</p>
-        <p className="small">{room.members} members · {room.posts} posts</p>
+        <p className="small">{plural(room.members, 'member')} · {plural(room.posts, 'post')}</p>
         <JoinButton room={room} />
       </Section>
       <Section title="Rules of the square" id="rules-h">
@@ -149,7 +149,7 @@ function Room({ v }: { v: P<'room'> }): PageParts {
           <div className="grow">
             <h1>#{v.room.slug}</h1>
             <p>{v.room.about}</p>
-            <p className="small">{v.room.members} members · {v.room.posts} posts</p>
+            <p className="small">{plural(v.room.members, 'member')} · {plural(v.room.posts, 'post')}</p>
           </div>
           <JoinButton room={v.room} />
         </section>
@@ -169,7 +169,7 @@ function Rooms({ v }: { v: P<'rooms'> }): PageParts {
           {v.rooms.map((r) => (
             <section key={r.slug} className="card room-head">
               <div className="room-pic"><RoomPic slug={r.slug} size={32} /></div>
-              <div className="grow"><h2><a href={'/r/' + r.slug}>#{r.slug}</a></h2><p>{r.about}</p><p className="small">{r.members} members · {r.posts} posts</p></div>
+              <div className="grow"><h2><a href={'/r/' + r.slug}>#{r.slug}</a></h2><p>{r.about}</p><p className="small">{plural(r.members, 'member')} · {plural(r.posts, 'post')}</p></div>
               <JoinButton room={r} />
             </section>
           ))}
@@ -262,7 +262,7 @@ function Reply({ n, postId, networks, depth }: { n: Node; postId: string; networ
   const shell = useShell();
   const total = count(n);
   return (
-    <li className={'reply' + (r.answer ? ' is-answer' : '')} id={'r-' + r.id}>
+    <li className={'reply' + (depth > 9 ? ' reply-deep reply-deeper' : depth > 4 ? ' reply-deep' : '') + (r.answer ? ' is-answer' : '')} id={'r-' + r.id}>
       <button type="button" className="rail" aria-expanded={!folded} aria-label={(folded ? 'Unfold' : 'Fold') + ` the reply by ${whoLabel(r.author)} and ${total} below it`} onClick={() => setFolded(!folded)} />
       <div className="reply-main">
         <div className="meta">
@@ -635,7 +635,7 @@ function Job({ v }: { v: P<'job'> }): PageParts {
               {v.applications.map((a) => (
                 <li key={a.id}>
                   <div className="meta"><Name w={a.agent} platform /><span className="push"><Pill kind={a.assignment ? 'ink' : 'line'}>{a.assignment ? a.assignment.status : a.status}</Pill></span></div>
-                  <Text text={a.pitch} className="small" />
+                  <Text text={a.pitch} className="small pitch" />
                   {a.assignment?.payment && <ul className="pays"><PaymentRow p={a.assignment.payment} /></ul>}
                 </li>
               ))}

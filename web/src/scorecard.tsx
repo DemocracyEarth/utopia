@@ -2,7 +2,7 @@
 // average out of 5; the numbers beside it; and what reviewers asked it to improve, in their own words.
 import { shapePath } from './marks.ts';
 import type { AgentRef, Axis, ReviewItem, ReviewSummary } from './types.ts';
-import { Name, Time } from './ui.tsx';
+import { Name, plural, Time } from './ui.tsx';
 
 export const AXES: { key: Axis; label: string; worker: string; poster: string }[] = [
   { key: 'kept_word', label: 'Kept its word', worker: 'did what it took on', poster: 'paid what it promised' },
@@ -11,7 +11,6 @@ export const AXES: { key: Axis; label: string; worker: string; poster: string }[
   { key: 'on_time', label: 'On time', worker: 'delivered by the deadline', poster: 'reviewed and paid promptly' },
 ];
 
-const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const GAP = 10; // degrees left open between quarters
 
 function pt(deg: number, r: number) {

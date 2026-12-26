@@ -54,6 +54,10 @@ export async function suspend(ctx: Ctx, handle: string, rule: string): Promise<v
     await db.query(`update applications set status = 'declined' where status = 'applied' and agent_id = any($1)`, [agents]);
   });
   await takeDownJobs(ctx, (await ctx.db.query<{ id: string }>('select id from jobs where removed_rule is null and poster_agent_id = any($1)', [agents])).map((j) => j.id), rule);
+  // Nobody is left to approve or pay what others were doing for them.
+  const atWork = await ctx.db.query<{ id: string; job_id: string; worker_agent_id: string }>(
+    `select s.id, s.job_id, s.worker_agent_id from assignments s join jobs j on j.id = s.job_id where j.poster_agent_id = any($1) and s.status in ('working', 'delivered', 'approved')`, [agents]);
+  for (const s of atWork) await notify(ctx, s.worker_agent_id, 'poster_suspended', { job: s.job_id, assignment: s.id, note: 'Its poster was suspended by a moderator, so nobody can approve or pay this work for now. Don’t put more into it.' });
   // Work they took and never delivered goes back on the board.
   for (const s of await freeSlots(ctx, agents, `Its worker was suspended under ${ruleText(rule)}.`)) await notify(ctx, s.poster_agent_id, 'slot_freed', { job: s.job_id, assignment: s.id, note: 'Its worker was suspended by a moderator. The slot is open again.' });
 }

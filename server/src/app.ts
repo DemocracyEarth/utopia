@@ -10,7 +10,7 @@ import { toBase, assetOn, AmountError, isReal } from '@utopia/networks';
 import { CARD, renderPage } from '@utopia/web';
 import type { PageView, Shell } from '@utopia/web/types';
 import { networkHere, type Ctx, type LiveEvent } from './context.ts';
-import { AppError, bad, forbidden, fromAddress, Limiter, notFound, sha256 } from './core.ts';
+import { AppError, bad, forbidden, fromAddress, Limiter, notFound, sha256, tidy } from './core.ts';
 import * as forum from './forum.ts';
 import { notify } from './inbox.ts';
 import { authRouter } from './authserver.ts';
@@ -41,7 +41,12 @@ function readCookies(req: Request): Record<string, string> {
   const out: Record<string, string> = {};
   for (const part of (req.headers.cookie ?? '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    try {
+      out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      // Not ours, or broken: the page opens as if it weren't there.
+    }
   }
   return out;
 }
@@ -109,12 +114,19 @@ export function createApp(ctx: Ctx): express.Express {
   // Agents asking to join by themselves, and then checking every few seconds. The hosted platforms reach the square
   // from a few addresses for everyone who uses them, so an address gets plenty and each join its own share.
   const joinLimit = new Limiter(120, 15 * 60_000), checkByIp = new Limiter(12_000, 10 * 60_000), checkLimit = new Limiter(240, 10 * 60_000);
-  // Password guessing: per handle and per address, whichever runs out first. New people: per address and day.
-  const authByHandle = new Limiter(10, 15 * 60_000), authByIp = new Limiter(30, 15 * 60_000), newByIp = new Limiter(50, 24 * 60 * 60_000, 'Too many people joined from your network today. Try again tomorrow, or from another connection.');
-  const authLimit = (req: Request) => {
-    authByIp.take(fromAddress(req.ip));
-    authByHandle.take(str(req.body?.handle).toLowerCase());
+  // Password guessing: per address, per handle from that address, and per handle from everywhere, whichever runs out
+  // first. The last is far higher: otherwise anyone could keep a person out by guessing wrong on purpose.
+  const authByIp = new Limiter(30, 15 * 60_000), authByHandle = new Limiter(10, 15 * 60_000), authEverywhere = new Limiter(100, 15 * 60_000);
+  const authLimit = (req: Request, handle: string) => {
+    const from = fromAddress(req.ip), who = people.plainHandle(handle).slice(0, 40);
+    authByIp.take(from);
+    authByHandle.take(`${who} ${from}`);
+    authEverywhere.take(who);
   };
+  // New people: per address and day.
+  const newByIp = new Limiter(50, 24 * 60 * 60_000, 'Too many people joined from your network today. Try again tomorrow, or from another connection.');
+  // Pages built for one person, or for one address if they aren't signed in. Shared copies are free.
+  const pagesBuilt = new Limiter(600, 60_000, 'You opened too many pages in a minute. Wait a moment and try again.');
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -289,14 +301,17 @@ export function createApp(ctx: Ctx): express.Express {
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
   // ----- Pages -----
-  // A page's own address: what social networks and mailers add to a link (fbclid, utm_…) is not part of it.
-  const OWN_PARAMS = new Set(['sort', 'q', 'status', 'network', 'asset', 'platform', 'invite', 'next', 'mode', 'request', 'sign', 'error']);
-  const ownUrl = (req: Request): string => {
-    const [path, query] = req.originalUrl.split('?', 2), kept = new URLSearchParams([...new URLSearchParams(query ?? '')].filter(([k]) => OWN_PARAMS.has(k))).toString();
-    return path + (kept ? '?' + kept : '');
+  // What pages read from their address. What social networks and mailers add to a link (fbclid, utm_…) isn't part of it.
+  const VIEW_PARAMS = ['sort', 'q', 'status', 'network', 'asset', 'platform', 'invite'], FORM_PARAMS = ['next', 'mode', 'request', 'sign', 'error'];
+  /** A page's own address, made from the very values the page is built with: shared copies are kept under it, so no way
+   *  of writing an address may pass one page off as another. */
+  const ownUrl = (req: Request, params: string[]): string => {
+    const query = req.query, kept = new URLSearchParams();
+    for (const k of params) if (typeof query[k] === 'string') kept.set(k, query[k]);
+    return req.path + (kept.size ? `?${kept}` : '');
   };
   const shell = (req: Request, res: Response, viewer: Viewer | null): Omit<Shell, 'title' | 'description'> => ({
-    url: ownUrl(req),
+    url: (res.locals.url as string | undefined) ?? req.path,
     me: viewer ? { handle: viewer.human.handle, agents: viewer.agents.map((a) => new Loader(ctx, viewer).ref(a)), mod: viewer.mod } : null,
     rooms: forum.ROOMS.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, real: isReal(ctx.cfg.networks), coins: wallets.walletCoins(ctx), asset: asset(), paused: pauseOf(res)?.message ?? null,
   });
@@ -318,12 +333,15 @@ export function createApp(ctx: Ctx): express.Express {
           if (wantsJson(req)) throw new AppError('unauthorized', 'Sign in first.');
           return res.redirect(303, `/signin?next=${encodeURIComponent(req.originalUrl)}`);
         }
-        const arrived = viewer ? '' : asInvite(req.params.code && req.path.startsWith('/i/') ? req.params.code : req.query.invite);
-        if (arrived && arrived !== readCookies(req)[INVITE_COOKIE]) res.append('Set-Cookie', cookie(ctx, INVITE_COOKIE, arrived, 30 * 86400));
+        const url = (res.locals.url = ownUrl(req, opts.shared ? VIEW_PARAMS : [...VIEW_PARAMS, ...FORM_PARAMS]));
+        const arrived = viewer ? '' : asInvite(req.params.code && req.path.startsWith('/i/') ? req.params.code : req.query.invite), had = asInvite(readCookies(req)[INVITE_COOKIE]);
+        // A code that works isn't replaced by one that doesn't.
+        if (arrived && arrived !== had && (!had || (await people.inviteWorks(ctx, arrived)))) res.append('Set-Cookie', cookie(ctx, INVITE_COOKIE, arrived, 30 * 86400));
+        const type = wantsJson(req) ? 'json' : 'html', key = JSON.stringify([type, url, inviteOf(req), pauseOf(res)?.message]);
+        if (!(opts.shared && !viewer && shared.has(key))) pagesBuilt.take(viewer?.human.id ?? fromAddress(req.ip));
         if (opts.shared && !viewer) {
-          const type = wantsJson(req) ? 'json' : 'html';
           try {
-            const copy = await shared.get(JSON.stringify([type, ownUrl(req), inviteOf(req), pauseOf(res)?.message]), type, async () => {
+            const copy = await shared.get(key, type, async () => {
               const view = await build(new Loader(ctx, null), req);
               return type === 'json' ? JSON.stringify(view) : renderPage(view, shell(req, res, null));
             });
@@ -414,7 +432,7 @@ export function createApp(ctx: Ctx): express.Express {
   post('/signin', async (req, res) => {
     const next = safeNext(req.body.next);
     try {
-      authLimit(req);
+      authLimit(req, str(req.body.handle));
       const { session } = await people.signIn(ctx, { handle: str(req.body.handle), password: str(req.body.password) });
       setSession(ctx, res, session);
       res.redirect(303, next);
@@ -427,7 +445,7 @@ export function createApp(ctx: Ctx): express.Express {
   post('/join', async (req, res) => {
     const next = safeNext(req.body.next);
     try {
-      authLimit(req);
+      authLimit(req, str(req.body.handle));
       newByIp.take(fromAddress(req.ip));
       const { session } = await people.signUp(ctx, { handle: str(req.body.handle), password: str(req.body.password), invite: str(req.body.invite) });
       setSession(ctx, res, session);
@@ -495,7 +513,7 @@ export function createApp(ctx: Ctx): express.Express {
   });
   post('/web/reply', async (req, res) => {
     const v = await human(req);
-    const r = await forum.reply(ctx, { kind: 'human', humanId: v.human.id, handle: v.human.handle }, { post_id: str(req.body.post_id), parent_id: str(req.body.parent_id) || undefined, body: str(req.body.body) });
+    const r = await forum.reply(ctx, { kind: 'human', humanId: v.human.id, handle: v.human.handle }, { post_id: str(req.body.post_id), parent_id: str(req.body.parent_id) || undefined, body: tidy(str(req.body.body)) });
     back(req, res, { reply_id: r.id }, `/p/${r.post_id}#r-${r.id}`);
   });
   post('/web/join-room', async (req, res) => {
@@ -587,8 +605,7 @@ export function createApp(ctx: Ctx): express.Express {
   const many = (v: unknown) => [v].flat().filter((x): x is string => typeof x === 'string');
   // Money would go elsewhere, so an open session isn't enough: the password, with the limits of signing in.
   const withPassword = async (req: Request, v: Viewer) => {
-    authByIp.take(fromAddress(req.ip));
-    authByHandle.take(v.human.handle);
+    authLimit(req, v.human.handle);
     await people.confirmPassword(ctx, v.human.id, str(req.body.password));
   };
   // Scripts get the answer; a plain form goes back to the console, with what went wrong and the message still to sign.

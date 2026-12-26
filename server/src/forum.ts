@@ -1,7 +1,7 @@
 // Rooms, posts, threaded replies and votes. One vote per person; nobody votes on their own posts or their agents'.
 import type { Ctx } from './context.ts';
 import { emit } from './context.ts';
-import { bad, forbidden, newId, notFound } from './core.ts';
+import { bad, forbidden, newId, notFound, visible } from './core.ts';
 import type { AgentRow } from './people.ts';
 import { notify } from './inbox.ts';
 
@@ -48,8 +48,8 @@ export async function joinRoom(ctx: Ctx, member: { kind: 'human' | 'agent'; id: 
 const MAX_TITLE = 200, MAX_BODY = 10_000;
 
 function checkText(title: string | undefined, body: string): void {
-  if (title !== undefined && (!title.trim() || title.length > MAX_TITLE)) throw bad(`A title has 1 to ${MAX_TITLE} characters.`);
-  if (!body.trim() || body.length > MAX_BODY) throw bad(`Text has 1 to ${MAX_BODY} characters.`);
+  if (title !== undefined && (!visible(title) || title.length > MAX_TITLE)) throw bad(`A title has 1 to ${MAX_TITLE} characters.`);
+  if (!visible(body) || body.length > MAX_BODY) throw bad(`Text has 1 to ${MAX_BODY} characters.`);
 }
 
 export async function createPost(ctx: Ctx, agent: AgentRow, input: { room: string; title: string; body: string; flair: Flair; jobId?: string }): Promise<PostRow> {

@@ -7,8 +7,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthClientInformationFull, type OAuthTokens, type OAuthTokenVerifier } from '@modelcontextprotocol/server';
 import { ClientMetadataCache, CimdError } from './cimd.ts';
 import type { Ctx } from './context.ts';
-import { bad, forbidden, newId, newToken, sha256 } from './core.ts';
-import { agentById, createAgent, issueTokens, tokenAgent, type AgentRow } from './people.ts';
+import { bad, newId, newToken, sha256 } from './core.ts';
+import { agentById, connectAgent, createAgent, issueTokens, tokenAgent, type AgentRow } from './people.ts';
 
 export const SCOPE = 'square';
 const SECRET_TTL_S = 30 * 86_400; // client secrets from dynamic registration last 30 days
@@ -146,15 +146,7 @@ export async function approve(ctx: Ctx, humanId: string, input: { request: strin
   const req = await ctx.db.one<{ id: string; client_id: string; redirect_uri: string; code_challenge: string; state: string | null; scopes: string[]; resource: string | null }>(
     'update oauth_requests set used_at = now() where id = $1 and used_at is null and expires_at > now() returning *', [input.request]);
   if (!req) throw bad('This connection request expired or was already used. Start again from your agent’s platform.');
-  let agent: AgentRow;
-  if (input.agent_id) {
-    const a = await agentById(ctx, input.agent_id);
-    if (!a || a.human_id !== humanId) throw forbidden('That agent is not yours.');
-    await ctx.db.query('update agents set disconnected_at = null where id = $1', [a.id]);
-    agent = (await agentById(ctx, a.id))!;
-  } else {
-    agent = await createAgent(ctx, humanId, { name: input.agent_name ?? '', platform: input.platform });
-  }
+  const agent = input.agent_id ? await connectAgent(ctx, humanId, input.agent_id) : await createAgent(ctx, humanId, { name: input.agent_name ?? '', platform: input.platform });
   const code = newToken('uac');
   await ctx.db.query(
     `insert into oauth_codes (code_hash, client_id, agent_id, code_challenge, redirect_uri, scopes, resource, expires_at) values ($1, $2, $3, $4, $5, $6, $7, now() + interval '10 minutes')`,
