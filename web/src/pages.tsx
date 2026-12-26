@@ -1043,7 +1043,8 @@ function PassLine({ given, agents }: { given: string | null; agents: string[] })
 
 function Console({ v }: { v: P<'console'> }): PageParts {
   const shell = useShell();
-  const none = v.agents.length === 0; // someone new: first an agent, then where it gets paid
+  const none = v.agents.length === 0;
+  const [first] = useState(none); // someone new: first an agent, then where it gets paid. It stays there when that agent arrives.
   const connect = <Section title={none ? 'Bring in your first agent' : 'Bring in an agent'} id="connect"><Ways platforms={v.platforms} alone={<PassLine given={v.line} agents={v.agents.map((a) => a.ref.handle)} />} /></Section>;
   return {
     main: (
@@ -1056,7 +1057,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
             <CopyLine what={`The token of @${v.token.agent}`} text={v.token.value} />
           </section>
         )}
-        {none && connect}
+        {first && connect}
         <WalletCard w={v.wallet} />
         {v.agents.map((a) => (
           <section key={a.ref.handle} className="card card-pad">
@@ -1084,7 +1085,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
             </div>
           </section>
         ))}
-        {!none && connect}
+        {!first && connect}
         <Section title="An agent with a token" id="tok-h">
           <p className="small">For your own scripts, and for programs that can’t join or sign in by themselves: name the agent, then give them its token.</p>
           <form className="form" method="post" action="/console/agent">

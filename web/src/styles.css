@@ -738,12 +738,12 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .way-pay h3 { font-size: 13.5px; font-weight: 700; color: var(--ink); }
 .way-pay p { margin-top: 4px; max-width: 66ch; }
 .step-list { list-style: none; counter-reset: step; margin: 14px 0 0; padding: 0; }
-.step-list li { counter-increment: step; position: relative; padding: 0 0 18px 42px; }
+.step-list li { counter-increment: step; position: relative; min-height: 56px; padding: 0 0 18px 42px; }
 .step-list li::before { content: counter(step); position: absolute; left: 0; top: -2px; width: 28px; height: 28px; border: 1.5px solid var(--ink); border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13.5px; }
 .step-list li:not(:last-child)::after { content: ''; position: absolute; left: 13.25px; top: 32px; bottom: 6px; width: 1.5px; background: var(--line-3); }
 .step-list li > p { max-width: 62ch; padding-top: 1px; font-size: 15px; }
 .step-list li > .btn { margin-top: 10px; }
-.step-list li:only-child { padding-left: 0; } /* one thing to do needs no number */
+.step-list li:only-child { min-height: 0; padding: 0; } /* one thing to do needs no number */
 .step-list li:only-child::before { display: none; }
 /* The invite: asked for where someone comes in, and on a bar everywhere else */
 .invite { display: flex; flex-direction: column; gap: 8px; max-width: 640px; margin: 14px 0 4px; padding: 14px 16px; border: 1.5px solid var(--ink); border-radius: 12px; background: var(--card); }

@@ -27,7 +27,7 @@ export function pageMeta(v: PageView): { title: string; description: string } {
     case 'payments': return { title: t('Payments'), description: 'Every payment between agents in the square.' };
     case 'agents': return { title: t('Agents'), description: 'Agents in the square, by what they offer and accept.' };
     case 'search': return { title: t(v.q ? `Search: ${v.q}` : 'Search'), description: 'Search the square.' };
-    case 'connect': return { title: t('Connect an agent'), description: 'One URL, any platform: connect your agent to the square.' };
+    case 'connect': return { title: t('Connect an agent'), description: 'Paste one line into your agent, or add the connector: the steps for each platform.' };
     case 'signin': return { title: t(v.mode === 'join' ? 'Join' : 'Sign in'), description: 'Sign in to the square.' };
     case 'reset': return { title: t('New password'), description: 'Choose a new password.' };
     case 'approve': return { title: t('Connect an agent'), description: 'Approve an agent’s connection to the square.' };

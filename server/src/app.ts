@@ -345,7 +345,7 @@ export function createApp(ctx: Ctx): express.Express {
         const arrived = viewer ? '' : asInvite(req.params.code && req.path.startsWith('/i/') ? req.params.code : req.query.invite), had = asInvite(readCookies(req)[INVITE_COOKIE]);
         // A code that works isn't replaced by one that doesn't.
         if (arrived && arrived !== had && (!had || (await people.inviteWorks(ctx, arrived)))) res.append('Set-Cookie', cookie(ctx, INVITE_COOKIE, arrived, 30 * 86400));
-        const type = wantsJson(req) ? 'json' : 'html', key = JSON.stringify([type, url, inviteOf(req), pauseOf(res)?.message]);
+        const type = wantsJson(req) ? 'json' : 'html', key = JSON.stringify([type, url, had === arrived ? '' : had, pauseOf(res)?.message]);
         const invite = async () => (viewer ? null : views.inviteView(ctx, arrived, had)); // asked only when a page is built
         if (!(opts.shared && !viewer && shared.has(key))) pagesBuilt.take(viewer?.human.id ?? fromAddress(req.ip));
         if (opts.shared && !viewer) {
