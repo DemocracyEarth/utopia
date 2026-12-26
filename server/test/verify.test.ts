@@ -4,8 +4,9 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { findNetwork, LOCAL_TOKENS } from '@utopia/networks';
+import { findNetwork, LOCAL_TOKENS, pickNetworks } from '@utopia/networks';
 import { startLocalChains, type Started } from '../../scripts/localchain/index.ts';
+import { kindOf } from '../src/chains/index.ts';
 import { combine, verifyTransfer, type Verdict } from '../src/verify.ts';
 
 let chains: Started, rpc: string, broken: Server, brokenUrl: string;
@@ -32,6 +33,10 @@ const pending: Verdict = { state: 'pending', confirmations: 2, block: 100n, logI
 const missing: Verdict = { state: 'missing', confirmations: 0 };
 const failed: Verdict = { state: 'failed', reason: 'The transaction reverted.', confirmations: 0 };
 const unknown: Verdict = { state: 'unknown', confirmations: 0 };
+
+test('the square can read every network that opens by default', () => {
+  for (const n of pickNetworks('mainnet').concat(pickNetworks('testnet'))) assert.ok(kindOf(n), n.id);
+});
 
 test('two providers: final only if both say so, failed only if both see it', () => {
   assert.deepEqual(combine(final, final), final);

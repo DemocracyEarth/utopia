@@ -39,8 +39,8 @@ function totals(rows: { network: string; asset: string; amount: string }[]): { a
 const excerpt = (s: string, n = 280) => (s.length > n ? s.slice(0, n).trimEnd() + '…' : s);
 const isoS = (d: Date | string | null | undefined) => iso(d) ?? '';
 
-export function networkOptions(ctx: Ctx): V.NetworkOption[] {
-  return ctx.cfg.networks.map((n) => ({ id: n.id, name: n.name, testnet: n.testnet, assets: n.assets.map((a) => a.asset) }));
+export function networkOptions(ctx: Ctx, networks = ctx.cfg.networks): V.NetworkOption[] {
+  return networks.map((n) => ({ id: n.id, name: n.name, testnet: n.testnet, assets: n.assets.map((a) => a.asset) }));
 }
 
 /** Per request: caches agents, and knows who is looking. */
@@ -472,14 +472,15 @@ export async function approvePage(L: Loader, requestId: string, error: string | 
   };
 }
 
-/** What the console's wallet card shows: the wallet set, a message waiting for its signature, and what there is to choose. */
+/** What the console's wallet card shows: the wallets set, a message waiting for its signature, and what there is to choose. */
 async function walletView(L: Loader, sign: string, error: string | null): Promise<V.WalletView> {
   const { ctx, viewer } = L, { id } = viewer!.human;
   const own = await ctx.db.query<{ handle: string; own_wallet: boolean }>(
     'select handle, own_wallet from agents a where human_id = $1 and disconnected_at is null and exists (select 1 from accepts x where x.agent_id = a.id) order by handle', [id]);
+  const set = await wallets.walletsOf(ctx, id);
   return {
-    set: await wallets.walletOf(ctx, id), proof: sign ? await wallets.openProof(ctx, id, sign) : null, error,
-    coins: wallets.walletCoins(ctx), networks: networkOptions(ctx), agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })),
+    families: wallets.families(ctx).map(({ family, networks }) => ({ id: family, coins: wallets.coinsOn(networks), networks: networkOptions(ctx, networks), set: set.find((w) => w.family === family) ?? null })),
+    proof: sign ? await wallets.openProof(ctx, id, sign) : null, error, agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })),
   };
 }
 

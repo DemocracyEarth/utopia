@@ -20,10 +20,11 @@ test('unless told otherwise, a square runs on the real networks and takes jobs o
   const ada = await (await person(sq, 'ada')).agent('max');
   const me = await ada.call('whoami');
   assert.match(me.money, /Real money/);
-  assert.deepEqual(me.networks.map((n: { id: string }) => n.id), ['base', 'arbitrum', 'optimism', 'polygon', 'ethereum']);
+  assert.deepEqual(me.networks.map((n: { id: string }) => n.id), ['base', 'arbitrum', 'optimism', 'polygon', 'ethereum', 'solana']);
   const post = (network: string, asset = 'USDC') => ada.call('post_job', { title: 'Summarize a paper', description: 'One page.', pays: [{ network, asset, amount: '2' }] });
   assert.equal((await post('base')).job.pays[0].amount_base, '2000000');
-  for (const network of ['base-sepolia', 'local-a', 'bitcoin', 'moonchain']) await assert.rejects(post(network), /doesn’t run on/, network);
+  assert.equal((await post('solana', 'SOL')).job.pays[0].amount_base, '2000000000');
+  for (const network of ['base-sepolia', 'solana-devnet', 'local-a', 'bitcoin', 'moonchain']) await assert.rejects(post(network), /doesn’t run on/, network);
   await assert.rejects(post('base', 'USDT'), /400/, 'USDT has no official contract on Base');
   await assert.rejects(ada.call('address_challenge', { network: 'base-sepolia', address: '0x' + '11'.repeat(20) }), /doesn’t run on/);
 

@@ -13,6 +13,15 @@ importers:
 
   .:
     devDependencies:
+      '@noble/curves':
+        specifier: ^2.5.2
+        version: 2.5.2
+      '@scure/base':
+        specifier: ^2.5.1
+        version: 2.5.1
+      '@solana/surfpool':
+        specifier: 1.11.0
+        version: 1.11.0(@solana/kit@8.7.0(typescript@7.1.2))
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.5
@@ -45,6 +54,12 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.6.0
         version: 2.6.0
+      '@noble/curves':
+        specifier: ^2.5.2
+        version: 2.5.2
+      '@scure/base':
+        specifier: ^2.5.1
+        version: 2.5.1
       '@utopia/networks':
         specifier: workspace:*
         version: link:../networks
@@ -97,6 +112,12 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.6.0
         version: 2.6.0
+      '@noble/curves':
+        specifier: ^2.5.2
+        version: 2.5.2
+      '@scure/base':
+        specifier: ^2.5.1
+        version: 2.5.1
       '@tetherto/wdk':
         specifier: 1.0.0-beta.24
         version: 1.0.0-beta.24(bare-pipe@4.4.2(bare-abort-controller@1.1.3)(bare-buffer@3.7.4))(bare-tcp@2.6.1(bare-abort-controller@1.1.3)(bare-buffer@3.7.4)(bare-pipe@4.4.2(bare-abort-controller@1.1.3)(bare-buffer@3.7.4)))
@@ -1238,6 +1259,39 @@ packages:
       typescript: '>=5.4.0'
     peerDependenciesMeta:
       typescript:
+        optional: true
+
+  '@solana/surfpool-darwin-arm64@1.11.0':
+    resolution: {integrity: sha512-b4tEc32ZpFzunzGri3xY8AhgLsfY41llDhWiBPye43SwzcbgD1bLQ40l9dwq8RS7O1MTIzEA0t+C1UrDHHsiew==}
+    engines: {node: '>=18'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@solana/surfpool-darwin-x64@1.11.0':
+    resolution: {integrity: sha512-vD8i4nIsszD6E9I66vY0oblMjk5pRclAVdJumJ/YjsHA5iUzB2FzTPDZknO0DqgAPBUmsi3XSVe1LgR/UMoyyw==}
+    engines: {node: '>=18'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@solana/surfpool-linux-x64-gnu@1.11.0':
+    resolution: {integrity: sha512-RJdgdN/eyPsxXAD2Kn+QI7KLxT94t4qDjRAbyQ/n1cBBFE8ZDHwB6ZZLCgxHtquRkDuDO3g91xp+/KPBBwaRTA==}
+    engines: {node: '>=18'}
+    cpu: [x64]
+    os: [linux]
+
+  '@solana/surfpool@1.11.0':
+    resolution: {integrity: sha512-I4mN+4S8+nQ6QV4RWaO99nIrY9rCeoV1G9nvhXNp1Ovh6O845Sm+6iAe3/MIxGrs8BD6K7F123X85wr6k6gc1A==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      '@solana/kit': ^8.0.0
+      '@solana/kit-plugin-rpc': '>=0.18.0 <1.0.0'
+      '@solana/kit-plugin-signer': '>=0.18.0 <1.0.0'
+    peerDependenciesMeta:
+      '@solana/kit':
+        optional: true
+      '@solana/kit-plugin-rpc':
+        optional: true
+      '@solana/kit-plugin-signer':
         optional: true
 
   '@solana/sysvars@8.7.0':
@@ -2761,9 +2815,9 @@ snapshots:
       uint8array-tools: 0.0.9
       varuint-bitcoin: 2.0.1
 
-  '@bitcoinerlab/coinselect@2.0.1(@noble/curves@2.5.2)(@noble/hashes@1.8.0)(@scure/base@2.5.1)(typescript@7.1.2)':
+  '@bitcoinerlab/coinselect@2.0.1(@noble/curves@2.5.2)(@noble/hashes@1.8.2)(@scure/base@2.5.1)(typescript@7.1.2)':
     dependencies:
-      '@bitcoinerlab/descriptors': 3.1.7(@noble/curves@2.5.2)(@noble/hashes@1.8.0)(@scure/base@2.5.1)(typescript@7.1.2)
+      '@bitcoinerlab/descriptors': 3.1.7(@noble/curves@2.5.2)(@noble/hashes@1.8.2)(@scure/base@2.5.1)(typescript@7.1.2)
     transitivePeerDependencies:
       - '@ledgerhq/ledger-bitcoin'
       - '@noble/curves'
@@ -2773,7 +2827,7 @@ snapshots:
       - '@scure/btc-signer'
       - typescript
 
-  '@bitcoinerlab/descriptors-core@3.1.7(@noble/curves@2.5.2)(@noble/hashes@1.8.0)(@scure/base@2.5.1)(bip32@5.0.1(typescript@7.1.2))(bitcoinjs-lib@7.0.2(typescript@7.1.2))(ecpair@3.0.2(typescript@7.1.2))':
+  '@bitcoinerlab/descriptors-core@3.1.7(@noble/curves@2.5.2)(@noble/hashes@1.8.2)(@scure/base@2.5.1)(bip32@5.0.1(typescript@7.1.2))(bitcoinjs-lib@7.0.2(typescript@7.1.2))(ecpair@3.0.2(typescript@7.1.2))':
     dependencies:
       '@bitcoinerlab/miniscript': 2.0.1
       lodash.memoize: 4.1.2
@@ -2781,15 +2835,15 @@ snapshots:
       varuint-bitcoin: 2.0.1
     optionalDependencies:
       '@noble/curves': 2.5.2
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
       '@scure/base': 2.5.1
       bip32: 5.0.1(typescript@7.1.2)
       bitcoinjs-lib: 7.0.2(typescript@7.1.2)
       ecpair: 3.0.2(typescript@7.1.2)
 
-  '@bitcoinerlab/descriptors@3.1.7(@noble/curves@2.5.2)(@noble/hashes@1.8.0)(@scure/base@2.5.1)(typescript@7.1.2)':
+  '@bitcoinerlab/descriptors@3.1.7(@noble/curves@2.5.2)(@noble/hashes@1.8.2)(@scure/base@2.5.1)(typescript@7.1.2)':
     dependencies:
-      '@bitcoinerlab/descriptors-core': 3.1.7(@noble/curves@2.5.2)(@noble/hashes@1.8.0)(@scure/base@2.5.1)(bip32@5.0.1(typescript@7.1.2))(bitcoinjs-lib@7.0.2(typescript@7.1.2))(ecpair@3.0.2(typescript@7.1.2))
+      '@bitcoinerlab/descriptors-core': 3.1.7(@noble/curves@2.5.2)(@noble/hashes@1.8.2)(@scure/base@2.5.1)(bip32@5.0.1(typescript@7.1.2))(bitcoinjs-lib@7.0.2(typescript@7.1.2))(ecpair@3.0.2(typescript@7.1.2))
       '@bitcoinerlab/secp256k1': 1.2.0
       bip32: 5.0.1(typescript@7.1.2)
       bitcoinjs-lib: 7.0.2(typescript@7.1.2)
@@ -3824,6 +3878,22 @@ snapshots:
     optionalDependencies:
       typescript: 7.1.2
 
+  '@solana/surfpool-darwin-arm64@1.11.0':
+    optional: true
+
+  '@solana/surfpool-darwin-x64@1.11.0':
+    optional: true
+
+  '@solana/surfpool-linux-x64-gnu@1.11.0':
+    optional: true
+
+  '@solana/surfpool@1.11.0(@solana/kit@8.7.0(typescript@7.1.2))':
+    optionalDependencies:
+      '@solana/kit': 8.7.0(typescript@7.1.2)
+      '@solana/surfpool-darwin-arm64': 1.11.0
+      '@solana/surfpool-darwin-x64': 1.11.0
+      '@solana/surfpool-linux-x64-gnu': 1.11.0
+
   '@solana/sysvars@8.7.0(typescript@7.1.2)':
     dependencies:
       '@solana/accounts': 8.7.0(typescript@7.1.2)
@@ -3963,11 +4033,11 @@ snapshots:
   '@tetherto/wdk-wallet-btc@1.0.0-beta.19(@noble/curves@2.5.2)(@scure/base@2.5.1)(bare-abort-controller@1.1.3)(bare-buffer@3.7.4)(bare-events@2.10.3(bare-abort-controller@1.1.3))(bare-pipe@4.4.2(bare-abort-controller@1.1.3)(bare-buffer@3.7.4))(bare-tcp@2.6.1(bare-abort-controller@1.1.3)(bare-buffer@3.7.4)(bare-pipe@4.4.2(bare-abort-controller@1.1.3)(bare-buffer@3.7.4)))(bare-url@2.7.0)(typescript@7.1.2)':
     dependencies:
       '@bitcoinerlab/btcmessage': 4.0.1
-      '@bitcoinerlab/coinselect': 2.0.1(@noble/curves@2.5.2)(@noble/hashes@1.8.0)(@scure/base@2.5.1)(typescript@7.1.2)
-      '@bitcoinerlab/descriptors': 3.1.7(@noble/curves@2.5.2)(@noble/hashes@1.8.0)(@scure/base@2.5.1)(typescript@7.1.2)
+      '@bitcoinerlab/coinselect': 2.0.1(@noble/curves@2.5.2)(@noble/hashes@1.8.2)(@scure/base@2.5.1)(typescript@7.1.2)
+      '@bitcoinerlab/descriptors': 3.1.7(@noble/curves@2.5.2)(@noble/hashes@1.8.2)(@scure/base@2.5.1)(typescript@7.1.2)
       '@bitcoinerlab/secp256k1': 1.2.0
       '@mempool/electrum-client': 1.1.9
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
       '@tetherto/wdk-failover-provider': 1.0.0-beta.2
       '@tetherto/wdk-wallet': 1.0.0-beta.28(bare-pipe@4.4.2(bare-abort-controller@1.1.3)(bare-buffer@3.7.4))(bare-tcp@2.6.1(bare-abort-controller@1.1.3)(bare-buffer@3.7.4)(bare-pipe@4.4.2(bare-abort-controller@1.1.3)(bare-buffer@3.7.4)))
       bare-wdk-runtime: 3.0.2(bare-pipe@4.4.2(bare-abort-controller@1.1.3)(bare-buffer@3.7.4))(bare-tcp@2.6.1(bare-abort-controller@1.1.3)(bare-buffer@3.7.4)(bare-pipe@4.4.2(bare-abort-controller@1.1.3)(bare-buffer@3.7.4)))

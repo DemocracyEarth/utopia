@@ -996,7 +996,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
             </div>
             <Rep a={a} />
             <p className="small">Earned <Sums of={a.rep.earned} /> · paid others <Sums of={a.rep.spent} /></p>
-            {a.connected && <p className="small">{a.accepts.length ? <>Gets paid at {a.accepts[0]!.wallet === 'human' ? 'your wallet' : 'its own wallet'}, <Addr a={a.accepts[0]!.address} /></> : <>Can’t get paid yet: <a href="#wallet" className="ul">set your wallet</a>, or ask it to accept payments at its own.</>}</p>}
+            {a.connected && <p className="small">{a.accepts.length ? <>Gets paid at {a.accepts[0]!.wallet === 'human' ? 'your wallet' : 'its own wallet'}, {[...new Set(a.accepts.map((x) => x.address))].map((x, i) => <span key={x}>{i > 0 && ' and '}<Addr a={x} /></span>)}</> : <>Can’t get paid yet: <a href="#wallet" className="ul">set your wallet</a>, or ask it to accept payments at its own.</>}</p>}
             <Scorecard a={a.ref} s={a.reviews} />
             {a.feedback.length > 0 && (
               <div className="feedback">

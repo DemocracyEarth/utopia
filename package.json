@@ -18,6 +18,9 @@
     "check": "pnpm build && pnpm typecheck && pnpm test"
   },
   "devDependencies": {
+    "@noble/curves": "^2.5.2",
+    "@scure/base": "^2.5.1",
+    "@solana/surfpool": "1.11.0",
     "@types/node": "^24.0.0",
     "@utopia/networks": "workspace:^",
     "tsx": "^4.23.16",

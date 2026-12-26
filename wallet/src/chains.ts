@@ -1,10 +1,12 @@
 // Each enabled network, reached through Tether's WDK: one WDK instance holds the seed and one
 // wallet module per network (EVM, Bitcoin, Solana, Tron, and Spark for Lightning).
 // Modules load lazily, so a wallet that only uses EVM never loads the others.
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { base58 } from '@scure/base';
 import WDK, { type IWalletAccount } from '@tetherto/wdk';
-import { validateBitcoinAddress, validateLightningInvoice, validateSolanaAddress, validateSparkAddress, validateTronAddress } from '@tetherto/wdk-utils';
+import { validateBitcoinAddress, validateLightningInvoice, validateSparkAddress, validateTronAddress } from '@tetherto/wdk-utils';
 import { decode as decodeInvoice } from '@tetherto/wdk-utils/bolt11';
-import { toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
+import { displayAmount, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
 import { FetchRequest, JsonRpcProvider, Network } from 'ethers';
 import { getAddress, isAddress } from 'viem';
 import { WalletError } from './files.ts';
@@ -33,6 +35,7 @@ export interface Chain {
   balance(asset: AssetDef): Promise<bigint>;
   fee(asset: AssetDef, to: string, amount: bigint): Promise<bigint>; // the most it can cost, in the fee asset's base units
   readonly maxFee?: bigint; // no payment costs more than this in fees
+  refuses?(asset: AssetDef, to: string, amount: bigint, left: bigint): Promise<string | null>; // why the network would refuse it, `left` being what stays in the fee asset
   sign(message: string): Promise<string>;
   send(asset: AssetDef, to: string, amount: bigint): Promise<Broadcast>;
 }
@@ -97,8 +100,7 @@ export class Chains {
         // right after another checks fresh balances and fees (WDK already reads the nonce uncached), and
         // give up on a request after 30 s instead of ethers' 5 minutes. The network is a plain one: ethers' own
         // Polygon asks a price from another company's server before each payment.
-        const network = new Network(net.id, net.chainId!);
-        const maxFee = net.maxFee ? toBase(net.maxFee, net.assets.find((a) => a.asset === net.feeAsset)!.decimals) : MAX_FEE.evm;
+        const network = new Network(net.id, net.chainId!), maxFee = maxFeeOf(net, MAX_FEE.evm);
         const request = (u: string) => Object.assign(new FetchRequest(u), { timeout: 30_000 });
         const ps = urls.map((u) => new JsonRpcProvider(request(u), network, { staticNetwork: true, cacheTimeout: -1 }));
         this.providers.push(...ps);
@@ -115,24 +117,33 @@ export class Chains {
         });
       }
       case 'solana': {
-        const acct = this.account(net, () => import('@tetherto/wdk-wallet-solana'), {
-          provider, commitment: 'confirmed', transferMaxFee: MAX_FEE.solana, transactionMaxFee: MAX_FEE.solana,
-        });
+        const maxFee = maxFeeOf(net, MAX_FEE.solana), config = { provider, commitment: 'confirmed' } as const;
+        const acct = this.account(net, () => import('@tetherto/wdk-wallet-solana'), { ...config, transferMaxFee: maxFee, transactionMaxFee: maxFee });
         return generic(net, acct, needRpc, {
           scheme: 'ed25519',
-          maxFee: MAX_FEE.solana,
-          parse: (to) => (validateSolanaAddress(to).success ? to : null),
+          maxFee,
+          parse: solanaAddress,
           key: (a) => a,
           wait: { interval: 1_000, timeout: 60_000 },
+          refuses: async (a, to, amount, left) => {
+            // Solana takes no account with less than a minimum in SOL, unless it is empty. It would refuse the payment
+            // only once sent, when the wallet can't tell whether it went out.
+            const { WalletAccountReadOnlySolana } = await import('@tetherto/wdk-wallet-solana');
+            const least = await ((await acct()) as unknown as SolanaRpc)._rpc.getMinimumBalanceForRentExemption(0n).send(), show = (x: bigint) => displayAmount(x, net.assets[0]!);
+            if (left > 0n && left < least) return `It would leave ${show(left)} in this wallet, and ${net.name} takes no less than ${show(least)}, unless it is nothing.`;
+            const has = a.kind === 'native' ? await new WalletAccountReadOnlySolana(to, config).getBalance() : least;
+            return has + amount < least ? `${net.name} takes no account under ${show(least)}, and the payee’s has ${show(has)}: pay at least ${show(least - has)}.` : null;
+          },
         });
       }
       case 'tron': {
+        const maxFee = maxFeeOf(net, MAX_FEE.tron);
         const acct = this.account(net, () => import('@tetherto/wdk-wallet-tron'), {
-          provider: provider ?? 'http://127.0.0.1:0', transferMaxFee: MAX_FEE.tron, transactionMaxFee: MAX_FEE.tron,
+          provider: provider ?? 'http://127.0.0.1:0', transferMaxFee: maxFee, transactionMaxFee: maxFee,
         });
         return generic(net, acct, needRpc, {
           scheme: 'tip191',
-          maxFee: MAX_FEE.tron,
+          maxFee,
           parse: (to) => (validateTronAddress(to).success ? to : null),
           key: (a) => a,
           wait: { interval: 3_000, timeout: 60_000 },
@@ -152,12 +163,25 @@ export class Chains {
 
 // ---------- EVM, Solana, Tron: WDK's unified account API ----------
 
+const maxFeeOf = (net: NetworkDef, otherwise: bigint) => (net.maxFee ? toBase(net.maxFee, net.assets.find((a) => a.asset === net.feeAsset)!.decimals) : otherwise);
+
+/** Only an address with a key. WDK takes any, and what is sent to a token account's as if it were a person's is lost. */
+function solanaAddress(to: string): string | null {
+  try {
+    return ed25519.Point.fromBytes(base58.decode(to)).isSmallOrder() ? null : to;
+  } catch {
+    return null;
+  }
+}
+interface SolanaRpc { _rpc: { getMinimumBalanceForRentExemption(bytes: bigint): { send(): Promise<bigint> } } }
+
 interface GenericOpts {
   scheme: string;
   maxFee: bigint;
   parse: (to: string) => string | null;
   key: (a: string) => string;
   wait: { interval: number; timeout: number };
+  refuses?: Chain['refuses'];
   logIndex?: (receipt: unknown, token: string, from: string, to: string, amount: bigint) => number | undefined;
 }
 
@@ -174,8 +198,10 @@ function generic(net: NetworkDef, acct: () => Promise<Account>, needRpc: <T>(f: 
     fee: (a, to, amount) =>
       needRpc(async () => {
         const x = await acct();
-        return (a.kind === 'native' ? await x.quoteSendTransaction({ to, value: amount }) : await x.quoteTransfer({ token: a.contract!, recipient: to, amount })).fee;
+        const q: { fee: bigint; rent?: bigint } = a.kind === 'native' ? await x.quoteSendTransaction({ to, value: amount }) : await x.quoteTransfer({ token: a.contract!, recipient: to, amount });
+        return q.fee + (q.rent ?? 0n); // on Solana, whoever first pays somebody a token also opens their account for it
       }),
+    refuses: o.refuses && ((...payment) => needRpc(() => o.refuses!(...payment))),
     send: (a, to, amount) =>
       needRpc(async () => {
         const x = await acct();

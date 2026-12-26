@@ -13,6 +13,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.6.0",
+    "@noble/curves": "^2.5.2",
+    "@scure/base": "^2.5.1",
     "@tetherto/wdk": "1.0.0-beta.24",
     "@tetherto/wdk-utils": "1.0.0-beta.19",
     "@tetherto/wdk-wallet-btc": "1.0.0-beta.19",

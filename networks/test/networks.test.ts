@@ -6,7 +6,7 @@ import { assetOn, findNetwork, isReal, NETWORKS, pickNetworks, toBase, UnknownEr
 const ids = (spec: string) => pickNetworks(spec).map((n) => n.id);
 
 test('groups and ids choose networks: the real ones, the test ones, or a list', () => {
-  assert.deepEqual(ids('mainnet'), ['base', 'arbitrum', 'optimism', 'polygon', 'ethereum']);
+  assert.deepEqual(ids('mainnet'), ['base', 'arbitrum', 'optimism', 'polygon', 'ethereum', 'solana']);
   assert.ok(isReal(pickNetworks('mainnet')));
   assert.deepEqual(ids(' base, arbitrum ,base'), ['base', 'arbitrum']);
   assert.deepEqual(ids('local'), ['local-a', 'local-b']);
@@ -22,19 +22,20 @@ test('real and test networks never mix, and what isn’t supported is refused by
   assert.throws(() => pickNetworks(' , '), /No network/);
 });
 
-test('every real network has two providers from different operators, a fee limit and official contracts', () => {
+test('every real network has providers from different operators, two at least, a fee limit and official contracts', () => {
   for (const n of pickNetworks('mainnet')) {
     const hosts = n.rpc.map((u) => new URL(u));
-    assert.equal(new Set(hosts.map((u) => u.hostname.split('.').slice(-2).join('.'))).size, 2, n.id);
+    assert.ok(hosts.length >= 2, n.id);
+    assert.equal(new Set(hosts.map((u) => u.hostname.split('.').slice(-2).join('.'))).size, hosts.length, n.id);
     assert.ok(hosts.every((u) => u.protocol === 'https:'), n.id);
-    assert.deepEqual(n.finality, { kind: 'tag', tag: 'finalized' }, n.id);
+    assert.deepEqual(n.finality, n.family === 'solana' ? { kind: 'commitment', level: 'finalized' } : { kind: 'tag', tag: 'finalized' }, n.id);
     assert.ok(toBase(n.maxFee!, assetOn(n.id, n.feeAsset).decimals) > 0n, n.id);
     assert.ok(n.assets.some((a) => a.asset === 'USDC'), n.id);
   }
   // One chain id and one contract per network: a copied line would send money to the wrong place.
   const evm = NETWORKS.filter((n) => n.family === 'evm' && !n.local);
   assert.equal(new Set(evm.map((n) => n.chainId)).size, evm.length);
-  const contracts = evm.flatMap((n) => n.assets.flatMap((a) => (a.contract ? [a.contract.toLowerCase()] : [])));
+  const contracts = NETWORKS.filter((n) => !n.local).flatMap((n) => n.assets.flatMap((a) => (a.contract ? [a.contract.toLowerCase()] : [])));
   assert.equal(new Set(contracts).size, contracts.length);
   assert.equal(findNetwork('base')!.chainId, 8453);
 });

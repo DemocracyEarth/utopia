@@ -50,6 +50,6 @@ When the MCP server creates a wallet by itself (the first run on Grok Bot, where
 ## Consequences
 
 - Agents get a wallet with one command and no account anywhere; humans keep the last word on anything over their caps.
-- Only EVM is proven in 0.1. Bitcoin, Solana and Tron sending must be tested on testnets before the end-to-end journeys (GENESIS §4.6) count on them; Lightning needs a Spark regtest run, and a `wallet_invoice` tool to receive.
+- EVM and Solana are proven, on local chains and on local copies of the real networks. Bitcoin and Tron sending must be tested before the end-to-end journeys (GENESIS §4.6) count on them; Lightning needs a Spark regtest run, and a `wallet_invoice` tool to receive.
 - The protection is local. On a computer where the agent has a shell as the same user, the caps stop mistakes and injected instructions that go through the MCP server, not a determined agent; the human's real limit is what the wallet holds. Options B to D are the path to more.
 - WDK is beta and unaudited: versions are pinned and upgrades go through the tests and `pnpm check:networks`. This document asked for an audit before mainnet; the founding team opened real networks on December 26, 2026 without one. Until it is done, what protects people is a small balance, low caps and saying so plainly, which `init`, the README and the square do.

@@ -351,6 +351,7 @@ export class Wallet {
     if (!asset) return { reason: `${clip(raw.asset, 20)} is not available on ${net.name}, which has ${net.assets.map((a) => a.asset).join(', ')}.` };
     const to = chain.parse(raw.to);
     if (!to) return { reason: `"${clip(raw.to, 130)}" is not a valid ${net.name} address.` };
+    if (net.assets.some((a) => a.contract && chain.key(a.contract) === chain.key(to))) return { reason: `${to} is a token’s own contract on ${net.name}, not somebody’s address: what is sent there is lost.` };
     let amount_base: bigint;
     try {
       amount_base = toBase(raw.amount, asset.decimals);
@@ -405,7 +406,8 @@ export class Wallet {
         return refused(`${net.name} is expensive right now: the fee could reach ${show(fee, feeAsset)}, and this wallet pays at most ${show(chain.maxFee, feeAsset)}. Try later, or on another network.`);
       if (feeAsset === asset && have < amount + fee) return refused(`Not enough ${asset.asset} on ${net.name} for the payment plus about ${show(fee, asset)} in fees: the wallet has ${show(have, asset)}.`);
       if (feeAsset !== asset && feeHave < fee) return refused(`Not enough ${feeAsset.asset} on ${net.name} for the fee: the wallet has ${show(feeHave, feeAsset)} and needs about ${show(fee, feeAsset)}.`);
-      return null;
+      const no = await chain.refuses?.(asset, v.request.to, amount, feeHave - fee - (feeAsset === asset ? amount : 0n));
+      return no ? refused(no) : null;
     } catch (e) {
       return { status: 'failed', reason: `Couldn't check the balance and fee on ${net.name}: ${this.safeError(e)}` };
     }

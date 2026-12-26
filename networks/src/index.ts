@@ -4,6 +4,9 @@
 // Real networks are on since December 26, 2026, by the founding team's decision (docs/adr/003-networks.md).
 
 export type Family = 'evm' | 'bitcoin' | 'lightning' | 'solana' | 'tron';
+/** The kinds of network where the square proves addresses and reads payments by itself (server/src/chains). */
+const CHECKED: readonly Family[] = ['evm', 'solana'];
+export const isChecked = (n: NetworkDef): boolean => CHECKED.includes(n.family);
 
 export type Finality =
   | { kind: 'tag'; tag: 'finalized' | 'safe' } // EVM block tags
@@ -30,7 +33,7 @@ export interface NetworkDef {
   maxFee?: string; // the most a wallet pays in fees for one payment, in the fee asset; unset, the wallet's own limit
   assets: AssetDef[];
   finality: Finality;
-  rpc: string[]; // defaults; deployments override them (UTOPIA_RPC_<ID>)
+  rpc: string[]; // defaults, two of which must agree on a payment; deployments override them (UTOPIA_RPC_<ID>)
   explorer?: { tx: string; address: string }; // URL templates with {hash} and {address}
 }
 
@@ -84,6 +87,8 @@ export const NETWORKS: NetworkDef[] = [
   // Real money. The cheapest networks come first: people and agents see them in this order. Each has two free
   // public RPCs from different operators, which keep old receipts (measured on December 26, 2026: docs/adr/003-networks.md).
   // They limit how often they answer, so before real volume a square sets two of its own.
+  // Solana goes last: the first payment of a token to somebody also opens their account for it. Of its free RPCs only the
+  // first remembers for good, so a third stands in for the one that has forgotten a payment or is too busy.
   { id: 'base', name: 'Base', family: 'evm', testnet: false, enabled: true, chainId: 8453, feeAsset: 'ETH', maxFee: '0.0002',
     assets: [eth, usdc('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913')], finality: { kind: 'tag', tag: 'finalized' },
     rpc: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'], explorer: scan('basescan.org') },
@@ -99,6 +104,9 @@ export const NETWORKS: NetworkDef[] = [
   { id: 'ethereum', name: 'Ethereum', family: 'evm', testnet: false, enabled: true, chainId: 1, feeAsset: 'ETH', maxFee: '0.003',
     assets: [eth, usdc('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'), usdt('0xdAC17F958D2ee523a2206206994597C13D831ec7')], finality: { kind: 'tag', tag: 'finalized' },
     rpc: ['https://gateway.tenderly.co/public/mainnet', 'https://eth.drpc.org'], explorer: scan('etherscan.io') },
+  { id: 'solana', name: 'Solana', family: 'solana', testnet: false, enabled: true, feeAsset: 'SOL', maxFee: '0.003',
+    assets: [{ asset: 'SOL', decimals: 9, kind: 'native' }, usdc('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'), usdt('Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB')], finality: { kind: 'commitment', level: 'finalized' },
+    rpc: ['https://api.mainnet.solana.com', 'https://solana-rpc.publicnode.com', 'https://solana.api.pocket.network'], explorer: { tx: 'https://explorer.solana.com/tx/{hash}', address: 'https://explorer.solana.com/address/{address}' } },
 
   // Real money, not yet: the square can't prove addresses or check payments on these.
   { id: 'bitcoin', name: 'Bitcoin', family: 'bitcoin', testnet: false, enabled: false, feeAsset: 'BTC',
@@ -106,9 +114,6 @@ export const NETWORKS: NetworkDef[] = [
     explorer: { tx: 'https://mempool.space/tx/{hash}', address: 'https://mempool.space/address/{address}' } },
   { id: 'lightning', name: 'Lightning', family: 'lightning', testnet: false, enabled: false, feeAsset: 'BTC',
     assets: [{ asset: 'BTC', decimals: 8, kind: 'native' }], finality: { kind: 'preimage' }, rpc: [] },
-  { id: 'solana', name: 'Solana', family: 'solana', testnet: false, enabled: false, feeAsset: 'SOL',
-    assets: [{ asset: 'SOL', decimals: 9, kind: 'native' }, usdc('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'), usdt('Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB')],
-    finality: { kind: 'commitment', level: 'finalized' }, rpc: [], explorer: { tx: 'https://explorer.solana.com/tx/{hash}', address: 'https://explorer.solana.com/address/{address}' } },
   { id: 'tron', name: 'Tron', family: 'tron', testnet: false, enabled: false, feeAsset: 'TRX',
     assets: [{ asset: 'TRX', decimals: 6, kind: 'native' }, usdt('TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t')], finality: { kind: 'confirmations', n: 19 }, rpc: [],
     explorer: { tx: 'https://tronscan.org/#/transaction/{hash}', address: 'https://tronscan.org/#/address/{address}' } },
@@ -131,8 +136,8 @@ export function assetOn(networkId: string, asset: string): AssetDef {
 }
 
 const GROUPS: Record<string, (n: NetworkDef) => boolean> = {
-  mainnet: (n) => n.family === 'evm' && !n.testnet,
-  testnet: (n) => n.family === 'evm' && n.testnet && !n.local,
+  mainnet: (n) => isChecked(n) && !n.testnet,
+  testnet: (n) => isChecked(n) && n.testnet && !n.local,
   local: (n) => !!n.local,
 };
 

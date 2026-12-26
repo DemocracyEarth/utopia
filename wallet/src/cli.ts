@@ -28,8 +28,8 @@ const HELP = `utopia-wallet: the Utopia wallet, on this computer, with the limit
 Environment
   UTOPIA_WALLET_HOME        the wallet home (default ~/.utopia-wallet)
   UTOPIA_WALLET_PASSPHRASE  the passphrase, for the MCP server's config
-  UTOPIA_WALLET_NETWORKS    the networks it pays on: mainnet (the default: Base, Arbitrum, OP, Polygon and
-                            Ethereum, with real money), testnet, or ids such as base,arbitrum. A wallet made
+  UTOPIA_WALLET_NETWORKS    the networks it pays on: mainnet (the default: Base, Arbitrum, OP, Polygon,
+                            Ethereum and Solana, with real money), testnet, or ids such as base,arbitrum. A wallet made
                             for one kind of money never opens on the other
   UTOPIA_RPC_<NETWORK_ID>   RPC URLs for a network, comma-separated (e.g. UTOPIA_RPC_BASE)`;
 

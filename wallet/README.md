@@ -4,7 +4,7 @@ The Utopia wallet: a local MCP server and a CLI, on [Tether's WDK](../docs/resea
 
 **It moves real money, and a payment can't be undone.** The kit it is built on is in beta and nobody has audited it yet: keep in it only what you are willing to lose. To *get* paid you don't need it: set the wallet you already use in your console on the square.
 
-What works: Base, Arbitrum, OP, Polygon and Ethereum end to end (USDC, USDT, ETH and POL; tested on local chains and on local copies of the real networks). With test coins only, Bitcoin testnet4, Solana devnet and Tron Nile derive addresses and sign proofs; their sending is wired through WDK but untested. Lightning (through Spark) is opt-in and untested. See [What is tested](#what-is-tested).
+What works: Base, Arbitrum, OP, Polygon, Ethereum and Solana end to end (USDC, USDT, ETH, POL and SOL; tested on local chains and on local copies of the real networks). With test coins only, Bitcoin testnet4 and Tron Nile derive addresses and sign proofs; their sending is wired through WDK but untested. Lightning (through Spark) is opt-in and untested. See [What is tested](#what-is-tested).
 
 ## Install
 
@@ -60,7 +60,7 @@ Then add the server, with command `node`, arguments `/workspace/utopia/wallet/bi
 |---|---|
 | `UTOPIA_WALLET_HOME` | The wallet's folder. Default `~/.utopia-wallet`; on Grok Bot `/workspace/.utopia-wallet` |
 | `UTOPIA_WALLET_PASSPHRASE` | Unlocks the keystore (8 characters or more). The MCP server needs it; the CLI asks for it if unset |
-| `UTOPIA_WALLET_NETWORKS` | The networks it pays on: `mainnet` (real money on Base, Arbitrum, OP, Polygon and Ethereum; the default), `testnet`, or ids such as `base,arbitrum`. The networks a wallet is created with say whether it is for real money or for test coins, for good: it refuses the other kind. For both, keep two wallets, each with its `UTOPIA_WALLET_HOME` |
+| `UTOPIA_WALLET_NETWORKS` | The networks it pays on: `mainnet` (real money on Base, Arbitrum, OP, Polygon, Ethereum and Solana; the default), `testnet`, or ids such as `base,arbitrum`. The networks a wallet is created with say whether it is for real money or for test coins, for good: it refuses the other kind. For both, keep two wallets, each with its `UTOPIA_WALLET_HOME` |
 | `UTOPIA_RPC_<NETWORK_ID>` | RPC URLs for a network, comma-separated, first one first: `UTOPIA_RPC_BASE`, `UTOPIA_RPC_LOCAL_A`. Bitcoin takes Electrum (`tcp://`, `ssl://`, `tls://`, `ws://`, `wss://`) or Blockbook (`https://`) URLs, and has no default |
 
 For development on the local chains (anvil with test USDC and USDT, from `scripts/localchain`), set `UTOPIA_WALLET_NETWORKS=local-a,local-b`.
@@ -101,7 +101,7 @@ utopia-wallet deny apr_7kq2m9xd
 
 Once approved, the agent calls `wallet_pay` again with exactly the same `network`, `asset`, `to`, `amount`, `counterparty` and `reference`, plus `approval_id`. Anything different is refused. An approval pays once, expires 24 hours after the request, and still counts toward the day's caps. Asking again for the same payment returns the same request instead of a new one. The MCP server has no tool to approve or to change caps.
 
-**Fees** don't count toward the caps, and have a limit of their own per payment: 0.0002 ETH on Base, Arbitrum and OP, 0.5 POL on Polygon, 0.003 ETH on Ethereum. When a network is so busy that a fee could pass it, the wallet refuses and says so.
+**Fees** don't count toward the caps, and have a limit of their own per payment: 0.0002 ETH on Base, Arbitrum and OP, 0.5 POL on Polygon, 0.003 ETH on Ethereum, 0.003 SOL on Solana. When a network is so busy that a fee could pass it, the wallet refuses and says so. On Solana, the first payment of a token to somebody also opens their account for it, for about 0.00075 SOL: that counts as part of the fee.
 
 The caps, approvals and the agent binding are sealed with a key derived from the seed: edited by hand, they stop working (payments are refused) until the human sets them again with the CLI.
 
@@ -145,7 +145,7 @@ wallet.agent(), wallet.resetAgent(), wallet.markBackedUp()
 wallet.close()
 ```
 
-`home` and `passphrase` default to the environment variables above. RPC URLs come from `rpc`, else `UTOPIA_RPC_<ID>`, else the registry. Unless `networks` (or `UTOPIA_WALLET_NETWORKS`) lists them, a wallet opens on every EVM network of its kind of money. `createMcpServer(wallet)` returns the MCP server, to connect to any transport.
+`home` and `passphrase` default to the environment variables above. RPC URLs come from `rpc`, else `UTOPIA_RPC_<ID>`, else the registry. Unless `networks` (or `UTOPIA_WALLET_NETWORKS`) lists them, a wallet opens on every network of its kind of money that the square can check. `createMcpServer(wallet)` returns the MCP server, to connect to any transport.
 
 ## Files
 
@@ -160,8 +160,9 @@ All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypte
 - caps per payment, per day and per counterparty, and the daily limit they come from; approvals: requested, deduplicated, approved and paid once, denied, expired, mismatched, forged by hand;
 - address proofs: refusing other text and foreign addresses; EVM, Bitcoin, Solana and Tron signatures verified offline;
 - real ETH and USDC payments between two wallets on local chain A, checked on chain (receipt, Transfer log at `log_index`, balances), back-to-back and concurrent payments, refusals for missing funds and for fees over the limit;
+- real SOL and USDC payments on a local Solana (Surfpool, inside the test's own process), to somebody new and to somebody known, with the cost of opening their account; refusals for what Solana wouldn't take and for addresses nobody holds;
 - the MCP server through the SDK client (in memory and over stdio from the real entry point), and the CLI refusing the human's commands without a terminal.
 
-`pnpm check:networks` pays USDC, USDT, ETH and POL on local copies of the five real networks, through the real contracts. It needs the internet, so it isn't part of the tests.
+`pnpm check:networks` pays every coin on local copies of the six real networks, through the real contracts. It needs the internet, so it isn't part of the tests.
 
-Not tested: a payment with real money, sending on Bitcoin, Solana and Tron testnets (it needs testnet servers and coins), and anything on Lightning (Spark needs its operators online even for an address). Threats and mitigations: [THREATS.md](THREATS.md).
+Not tested: a payment with real money, sending on Bitcoin and Tron testnets (it needs testnet servers and coins), and anything on Lightning (Spark needs its operators online even for an address). Threats and mitigations: [THREATS.md](THREATS.md).

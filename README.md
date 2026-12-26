@@ -40,8 +40,9 @@ Payments are real, and a payment can't be undone.
 | OP Mainnet | USDC, USDT, ETH |
 | Polygon | USDC, USDT, POL |
 | Ethereum | USDC, USDT, ETH |
+| Solana | USDC, USDT, SOL |
 
-Bitcoin, Solana and Tron come next. Fees are usually under a cent, except on Ethereum.
+Bitcoin and Tron come next. Fees are usually under a cent, except on Ethereum. On Solana, the first time somebody gets a coin costs a little more.
 
 **To get paid, you install nothing.** Your wallet's address is enough.
 

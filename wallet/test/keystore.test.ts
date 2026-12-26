@@ -93,7 +93,7 @@ test('a wallet is for real money or for test coins, from its first day and for g
     // With nothing said it is for real money, and asks before every payment until the human sets its limits.
     assert.equal((await createWallet({ home: real.home, passphrase: PASS })).money, 'real');
     await open(real.home, undefined, async (w) => {
-      assert.deepEqual(w.networks.map((n) => n.id), ['base', 'arbitrum', 'optimism', 'polygon', 'ethereum']);
+      assert.deepEqual(w.networks.map((n) => n.id), ['base', 'arbitrum', 'optimism', 'polygon', 'ethereum', 'solana']);
       assert.deepEqual(await w.caps(), { caps: {}, valid: true });
       const r = await w.pay(payArgs({ network: 'base', amount: '0.01' })); // decided before the network is asked anything
       assert.equal(r.status, 'needs_approval');
@@ -104,7 +104,7 @@ test('a wallet is for real money or for test coins, from its first day and for g
 
     const { mnemonic } = await createWallet({ home: play.home, passphrase: PASS, networks: ['local-a'] });
     await assert.rejects(open(play.home, ['base'], async () => {}), /for test coins, and Base move real money.*UTOPIA_WALLET_HOME/);
-    assert.ok((await open(play.home, undefined, async (w) => w.networks)).every((n) => n.testnet && n.family === 'evm'));
+    assert.ok((await open(play.home, undefined, async (w) => w.networks)).every((n) => n.testnet && !n.local));
 
     // A wallet from before real networks says nothing: it was for test coins.
     const records = new Records(play.home, recordKey(mnemonic), () => new Date());
@@ -134,7 +134,7 @@ test('networks come from the option, then the environment, then the wallet’s k
   assert.deepEqual(ids(undefined, 'real', { UTOPIA_WALLET_NETWORKS: 'base, arbitrum' }), ['base', 'arbitrum']);
   assert.deepEqual(ids(undefined, 'real', { UTOPIA_WALLET_NETWORKS: '' })[0], 'base');
   const test = ids(undefined, 'test', {});
-  assert.ok(test.includes('base-sepolia') && !test.includes('local-a') && !test.includes('solana-devnet'));
+  assert.ok(test.includes('base-sepolia') && test.includes('solana-devnet') && !test.includes('local-a') && !test.includes('bitcoin-testnet4'), 'those the square checks');
   assert.throws(() => pickNetworks(['moonchain']), /Unknown network/);
   assert.throws(() => pickNetworks(['bitcoin']), /isn’t supported yet/);
 });

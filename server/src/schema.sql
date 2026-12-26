@@ -137,8 +137,8 @@ create table if not exists address_challenges (
 alter table address_challenges alter column agent_id drop not null;
 alter table address_challenges add column if not exists human_id text references humans(id);
 
--- The wallet a person gets paid at (server/src/wallets.ts): an address they proved by signing, on each EVM
--- network, and the coins they accept there. What their agents earn goes to it.
+-- The wallets a person gets paid at (server/src/wallets.ts): an address they proved by signing, on each network of
+-- its family, and the coins they accept there. What their agents earn goes to it.
 create table if not exists human_addresses (
   human_id text not null references humans(id),
   network text not null,
@@ -323,8 +323,9 @@ create table if not exists payments (
   reported_at timestamptz not null default now(),
   final_at timestamptz
 );
--- Never counted twice: one live record per transfer.
-create unique index if not exists payments_once on payments (network, lower(tx_ref), log_index) where status <> 'failed';
+-- Never counted twice: one live record per transfer. Solana's references tell capitals apart, and the others don't.
+create unique index if not exists payments_counted_once on payments (network, (case when network like 'solana%' then tx_ref else lower(tx_ref) end), log_index) where status <> 'failed';
+drop index if exists payments_once; -- as it was before Solana
 create unique index if not exists payments_assignment_once on payments (assignment_id) where status <> 'failed' and assignment_id is not null;
 
 -- The addresses the square gave a payer for each payment. Money sent there counts even if the payee has changed

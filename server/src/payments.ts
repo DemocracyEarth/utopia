@@ -2,6 +2,7 @@
 // and records it once it matches (asset, exact amount, both proven addresses) and is final.
 // Where the square can't check a network, the payee's confirmation records it, marked as such.
 import { assetOn, displayAmount, findNetwork, toBase, AmountError } from '@utopia/networks';
+import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
 import { emit, networkHere } from './context.ts';
 import { bad, conflict, forbidden, newId, notFound, together } from './core.ts';
@@ -33,7 +34,7 @@ export const SEEN = (p: string) => `(${p}.status in ('final', 'confirmed_by_paye
  *  waits for that word, on a network the square can't read. Every place that shows a payment says so. */
 export function found(p: PaymentRow): boolean | null {
   if (p.status !== 'reported') return p.status !== 'failed';
-  return findNetwork(p.network)!.family === 'evm' ? p.block_number !== null : null;
+  return kindOf(findNetwork(p.network)!) ? p.block_number !== null : null;
 }
 /** Reports a person may have waiting that the square can't find on their networks. Real ones are found within seconds. */
 const UNSEEN_MAX = 20;
@@ -100,9 +101,8 @@ export async function reportPayment(
   } catch (e) {
     throw bad(e instanceof AmountError ? e.message : `${input.asset} is not available on ${n.id}.`);
   }
-  const tx = input.tx_ref.trim();
-  if (!/^[A-Za-z0-9]{16,200}$/.test(tx.replace(/^0x/, ''))) throw bad('That doesn’t look like a transaction reference.');
-  if (n.family === 'evm' && !/^0x[0-9a-fA-F]{64}$/.test(tx)) throw bad(`A transaction on ${n.id} is 0x followed by 64 hex digits.`);
+  const chain = kindOf(n)!, tx = chain.txRef(input.tx_ref.trim());
+  if (!tx) throw bad(`That isn’t a transaction on ${n.name}. It is ${chain.txLooks}.`);
   let kind: 'job' | 'tip', payeeId: string;
   if (input.assignment_id) {
     const a = await assignment(ctx, input.assignment_id);
@@ -134,11 +134,10 @@ export async function reportPayment(
       [id, kind, input.assignment_id ?? null, input.tip_target_id ? 'post_or_reply' : null, input.tip_target_id ?? null, payer.id, payeeId, n.id, input.asset, base.toString(), tx, input.log_index ?? 0, from, to],
     );
   } catch (e) {
-    if (String(e).includes('payments_once') || String(e).includes('payments_assignment_once') || String(e).includes('duplicate key')) throw conflict('That transfer, or a payment for this slot, is already recorded.');
+    if ((e as { code?: string }).code === '23505') throw conflict('That transfer, or a payment for this slot, is already recorded.');
     throw e;
   }
   await notify(ctx, payeeId, 'payment_reported', { payment: id, by: '@' + payer.handle, amount: displayAmount(base, assetOn(n.id, input.asset)), network: n.id });
-  if (n.family !== 'evm') emit(ctx, { type: 'payment', id, status: 'reported' }); // elsewhere, once the square finds it
   void checkPayment(ctx, id).catch(() => {});
   return payment(ctx, id);
 }
@@ -157,7 +156,7 @@ export async function confirmPayment(ctx: Ctx, payee: AgentRow, input: { payment
   if (p.payee_agent_id !== payee.id) throw forbidden('Only the payee confirms a payment.');
   if (p.status !== 'reported') throw conflict(`This payment is ${p.status}.`);
   const n = findNetwork(p.network)!;
-  if (n.family === 'evm') throw bad('The square verifies EVM payments on their network; there is nothing to confirm.');
+  if (kindOf(n)) throw bad(`The square checks payments on ${n.name} by itself; there is nothing to confirm.`);
   await settle(ctx, p, 'confirmed_by_payee', 'payee');
   return payment(ctx, p.id);
 }
@@ -182,7 +181,7 @@ export async function checkPayment(ctx: Ctx, id: string): Promise<Verdict | null
   const p = await payment(ctx, id);
   if (p.status !== 'reported') return null;
   const n = findNetwork(p.network)!;
-  if (n.family !== 'evm') return null; // awaits the payee's confirmation
+  if (!kindOf(n)) return null; // awaits the payee's confirmation
   const v = await verifyTransfer(n, {
     txRef: p.tx_ref, logIndex: p.log_index, asset: p.asset, amount: BigInt(p.amount), since: await beganAt(ctx, p),
     from: [p.from_address, ...(await paysFrom(ctx, p.payer_agent_id, n.id)).map((x) => x.address)],

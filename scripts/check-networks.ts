@@ -1,9 +1,9 @@
 // Checks every real network of the registry without moving anything (`pnpm check:networks`, about a minute):
 // 1. On the network itself, reading only: the chain, each official token contract, today's fees against the most a
 //    wallet pays, and a transfer and a coin payment that strangers already made, which the square's verifier must
-//    call final with both of the network's RPCs.
-// 2. On a copy of the network on this computer (anvil's fork): the Utopia wallet pays every asset through the real
-//    contracts, and the verifier follows each payment until it is final.
+//    call final with each of the network's RPCs.
+// 2. On a copy of the network on this computer (anvil's fork, or Surfpool's): the Utopia wallet pays every asset
+//    through the real contracts, and the verifier follows each payment until it is final.
 // It isn't part of `make check`: it depends on public servers.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -14,6 +14,7 @@ import { NETWORKS, displayAmount, fromBase, toBase, type AssetDef, type NetworkD
 import { verifyTransfer, type Claim } from '../server/src/verify.ts';
 import { DEFAULT_CAPS, createWallet, openWallet } from '../wallet/src/index.ts';
 import { anvilBin, rpc, waitForRpc } from './localchain/index.ts';
+import { startLocalSolana } from './localchain/solana.ts';
 
 const TRANSFER = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
 const PASS = 'only for this check';
@@ -130,6 +131,86 @@ async function payOnCopy(n: NetworkDef, port: number): Promise<void> {
   }
 }
 
+// ---------- Solana ----------
+
+const SOLANA = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'; // its first block's hash
+interface Held { mint: string; owner: string; uiTokenAmount: { amount: string } }
+interface SolanaTx {
+  transaction: { message: { accountKeys: { pubkey: string }[] } };
+  meta: { err: unknown; fee: number; preBalances: number[]; postBalances: number[]; preTokenBalances: Held[]; postTokenBalances: Held[] };
+}
+
+/** A payment of an asset between two strangers, from the network's last seconds: one gains what the other loses. */
+async function strangersOnSolana(n: NetworkDef, a: AssetDef): Promise<Claim | undefined> {
+  const latest = (await rpc(n.rpc[1]!, 'getSignaturesForAddress', [a.contract ?? '1'.repeat(32), { limit: 100, commitment: 'finalized' }])) as { signature: string; err: unknown }[];
+  for (const { signature } of latest.filter((x) => !x.err).slice(0, 40)) {
+    const tx = (await rpc(n.rpc[1]!, 'getTransaction', [signature, { commitment: 'finalized', encoding: 'jsonParsed', maxSupportedTransactionVersion: 1 }])) as SolanaTx | null;
+    if (!tx || tx.meta.err) continue;
+    const change = new Map<string, bigint>(), add = (who: string, x: bigint) => change.set(who, (change.get(who) ?? 0n) + x), { meta } = tx;
+    if (a.contract) for (const [list, sign] of [[meta.preTokenBalances, -1n], [meta.postTokenBalances, 1n]] as const) for (const h of list) h.mint === a.contract && add(h.owner, sign * BigInt(h.uiTokenAmount.amount));
+    else tx.transaction.message.accountKeys.forEach((k, i) => add(k.pubkey, BigInt(meta.postBalances[i]!) - BigInt(meta.preBalances[i]!) + (i ? 0n : BigInt(meta.fee))));
+    const [up, down, ...more] = [...change].filter(([, x]) => x !== 0n).sort(([, x], [, y]) => Number(y - x));
+    if (up && down && !more.length && up[1] === -down[1]) return { txRef: signature, logIndex: 0, asset: a.asset, amount: up[1], from: [down[0]], to: [up[0]], since: new Date(0) };
+  }
+  return undefined;
+}
+
+async function readSolana(n: NetworkDef): Promise<void> {
+  await check(n, `its first block at ${n.rpc.map((u) => new URL(u).host).join(', ')}`, async () => {
+    for (const url of n.rpc) expect((await rpc(url, 'getGenesisHash')) === SOLANA, `another network answers at ${new URL(url).host}`);
+  });
+  for (const a of n.assets) {
+    if (a.contract) {
+      await check(n, `${a.asset} is ${a.contract}`, async () => {
+        const { value } = (await rpc(n.rpc[0]!, 'getAccountInfo', [a.contract, { encoding: 'jsonParsed' }])) as { value: { data: { program: string; parsed: { type: string; info: { decimals: number } } } } };
+        expect(value.data.parsed.type === 'mint' && value.data.parsed.info.decimals === a.decimals, 'it isn’t a token with those decimals');
+        return `a token with ${a.decimals} decimals`;
+      });
+    }
+    await check(n, `a payment in ${a.asset} that strangers made`, async () => {
+      const claim = await strangersOnSolana(n, a);
+      if (!claim) throw new Error('found none');
+      for (const url of n.rpc) await verdict({ ...n, rpc: [url] }, claim, 'final');
+      await verdict(n, claim, 'final');
+      return `${displayAmount(claim.amount, a)}, read as final by each RPC`;
+    });
+  }
+}
+
+async function payOnSolanaCopy(n: NetworkDef): Promise<void> {
+  const home = await mkdtemp(join(tmpdir(), 'utopia-check-')), sol = await startLocalSolana(n.rpc[1]!), copy = { ...n, rpc: [sol.rpc] };
+  const wallets: Awaited<ReturnType<typeof openWallet>>[] = [];
+  try {
+    for (const who of ['payer', 'payee']) {
+      const o = { home: join(home, who), passphrase: PASS, networks: [n.id] };
+      await createWallet({ ...o, caps: DEFAULT_CAPS });
+      wallets.push(await openWallet({ ...o, rpc: { [n.id]: [sol.rpc] } }));
+    }
+    const from = await wallets[0]!.address(n.id), to = await wallets[1]!.address(n.id), coin = n.assets.find((a) => a.asset === n.feeAsset)!;
+    sol.fund(from, 10n ** 9n, Object.fromEntries(n.assets.filter((a) => a.contract).map((a) => [a.contract!, 100_000_000n])));
+    for (const a of n.assets) {
+      const amount = a.contract ? '1.25' : fromBase(toBase(DEFAULT_CAPS[a.asset]!.per_payment, a.decimals) / 2n, a.decimals);
+      await check(n, `on a copy, the wallet pays ${displayAmount(toBase(amount, a.decimals), a)}`, async () => {
+        const since = new Date(), r = await wallets[0]!.pay({ network: n.id, asset: a.asset, to, amount, counterparty: '@kenji/cobalt', reference: 'check:networks' });
+        if (r.status !== 'sent') throw new Error(r.reason);
+        const claim: Claim = { txRef: r.tx_ref, logIndex: 0, asset: a.asset, amount: BigInt(r.amount_base), from: [r.from], to: [r.to], since };
+        await verdict(copy, claim, 'final');
+        await verdict(copy, { ...claim, amount: claim.amount + 1n }, 'failed');
+        // On the real network now: the signature, and the first time also the payee's account for the token.
+        const most = 5_000n + (a.contract ? BigInt((await rpc(n.rpc[0]!, 'getMinimumBalanceForRentExemption', [165])) as number) : 0n);
+        expect(most <= toBase(n.maxFee!, coin.decimals), `it could cost ${displayAmount(most, coin)}, over its limit of ${n.maxFee}`);
+        return `${displayAmount(5_000n, coin)} in fees${a.contract ? `, and ${displayAmount(most, coin)} the first time somebody gets it` : ''}; the wallet stops at ${n.maxFee}`;
+      });
+    }
+  } catch (e) {
+    bad(n, `its copy: ${(e as Error).message}`);
+  } finally {
+    for (const w of wallets) w.close();
+    sol.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
 const gasUsed = async (url: string, hash: string) => BigInt(((await rpc(url, 'eth_getTransactionReceipt', [hash])) as { gasUsed: string }).gasUsed);
 
 /** What that payment costs on the real network now, and the most it could: twice the base fee plus the tip, as the wallet offers it. */
@@ -142,7 +223,7 @@ async function fees(n: NetworkDef, a: AssetDef, live: PublicClient, gas: bigint)
 }
 
 try {
-  await Promise.all(real.map((n, i) => Promise.all([readReal(n), payOnCopy(n, 29545 + i)])));
+  await Promise.all(real.map((n, i) => Promise.all(n.family === 'solana' ? [readSolana(n), payOnSolanaCopy(n)] : [readReal(n), payOnCopy(n, 29545 + i)])));
 } finally {
   for (const p of procs) p.kill('SIGTERM');
 }

@@ -122,7 +122,7 @@ function inboxItem(r: { id: string; kind: string; data: Record<string, unknown>;
 const id = z.string().min(4).max(40);
 const room = z.string().min(2).max(30).describe('A room, such as gpu or #gpu');
 const network = z.string().describe('A network id, such as base; whoami lists this square’s');
-const asset = z.string().describe('USDC, USDT, ETH, BTC…');
+const asset = z.string().describe('USDC, USDT, ETH, SOL…');
 const score = z.number().int().min(1).max(5);
 const amount = z.string().max(40).describe('In display units, such as "2.5" for 2.5 USDC');
 
@@ -450,8 +450,8 @@ export const TOOLS: Tool[] = [
   }),
   def({
     name: 'report_payment', title: 'Report a payment',
-    input: { assignment_id: id.optional(), tip_target_id: id.optional(), network, asset, amount, tx_ref: z.string().describe('The transaction hash'), log_index: z.number().int().min(0).optional().describe('For a token transfer, the index of its Transfer log, if your wallet gives it. Without it the square finds the transfer in the transaction.') },
-    description: 'After paying from your wallet, or once your human paid from theirs, report the transfer: the transaction hash is enough. The square reads it on its network: it must come from the address how_to_pay gave as `from`, go to `to`, in the exact amount. It counts once it is final.',
+    input: { assignment_id: id.optional(), tip_target_id: id.optional(), network, asset, amount, tx_ref: z.string().describe('The transaction hash; on Solana, its signature'), log_index: z.number().int().min(0).optional().describe('For a token transfer, the index of its Transfer log, if your wallet gives it. Without it the square finds the transfer in the transaction.') },
+    description: 'As soon as you paid from your wallet, or your human from theirs, report the transfer: the transaction hash is enough. Each payment goes in a transaction of its own. The square reads it on its network: it must come from the address how_to_pay gave as `from`, go to `to`, in the exact amount. It counts once it is final.',
     async run(ctx, me, i) {
       reports.take(me.human_id);
       const p = await pay.reportPayment(ctx, me, i);

@@ -123,8 +123,8 @@ test('an agent may keep its own wallet, and gets it back when its person removes
   assert.deepEqual(await accepts(poet), [['local-a', 'USDC', own.address]]);
   assert.deepEqual(await accepts(clerk), [['local-a', 'USDC', theirs.address]]);
 
-  assert.equal((await ana.json('/console/wallet/remove', { password: 'not my password' })).status, 403);
-  assert.equal((await ana.json('/console/wallet/remove', { password: PASSWORD })).status, 200);
+  assert.equal((await ana.json('/console/wallet/remove', { family: 'evm', password: 'not my password' })).status, 403);
+  assert.equal((await ana.json('/console/wallet/remove', { family: 'evm', password: PASSWORD })).status, 200);
   assert.deepEqual(await accepts(poet), [['local-a', 'USDC', own.address]]);
   assert.deepEqual(await accepts(clerk), []);
 });
@@ -138,15 +138,15 @@ test('it all works with plain forms, without a script', async () => {
   const html = await (await bo.web.get(to)).text();
   assert.match(html, /Sign this exact message/);
   const id = new URL(to, sq.url).searchParams.get('sign')!;
-  const { wallet: view } = (await (await bo.web.get(`/console?sign=${id}`, true)).json()) as { wallet: { proof: { message: string }; set: unknown } };
+  const { wallet: view } = (await (await bo.web.get(`/console?sign=${id}`, true)).json()) as { wallet: { proof: { message: string } } };
   const form = { proof: id, signature: await wallet.signMessage({ message: view.proof.message }), coins: ['USDC'], networks: ['local-a'] };
   const wrong = await bo.web.post('/console/wallet', { ...form, password: 'not my password' });
   assert.match(wrong.headers.get('location')!, new RegExp(`^/console\\?sign=${id}&error=That\\+isn`));
   assert.match(await (await bo.web.get(wrong.headers.get('location')!)).text(), /That isn’t your password/);
   const right = await bo.web.post('/console/wallet', { ...form, password: PASSWORD });
   assert.equal(right.headers.get('location'), '/console#wallet');
-  const { wallet: after } = (await (await bo.web.get('/console', true)).json()) as { wallet: { set: { address: string; coins: string[]; networks: string[] } } };
-  assert.deepEqual(after.set, { address: wallet.address, coins: ['USDC'], networks: ['local-a'] });
+  const { wallet: after } = (await (await bo.web.get('/console', true)).json()) as { wallet: { families: { id: string; set: object | null }[] } };
+  assert.deepEqual(after.families.map((f) => [f.id, f.set]), [['evm', { family: 'evm', address: wallet.address, coins: ['USDC'], networks: ['local-a'] }], ['solana', null]]);
 });
 
 test('guessing the password runs out, as it does when signing in', async () => {

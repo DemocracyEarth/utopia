@@ -1,50 +1,88 @@
-// The console's wallet card: the address a person's agents get paid at. A wallet in this browser signs in one
-// click; any other works by copying a message and pasting its signature, which needs no script.
+// The console's wallet card: the addresses a person's agents get paid at, one for each family of networks. A wallet
+// in this browser signs in one click; any other works by copying a message and pasting its signature, without a script.
 import { useEffect, useState, type FormEvent } from 'react';
-import type { WalletView } from './types.ts';
+import type { WalletFamily, WalletView } from './types.ts';
 import { AcceptsLine, Addr, Coin, CopyLine, Net, useActions } from './ui.tsx';
 
-interface Provider { request(call: { method: string; params?: unknown[] }): Promise<unknown> }
-interface Found { info: { uuid: string; name: string; icon: string }; provider: Provider }
 type Proof = NonNullable<WalletView['proof']>;
+type Signed = { proof: Proof; signature: string };
 
-/** The wallets in this browser: each announces itself (EIP-6963); an older one only sits at window.ethereum. */
+/** A wallet in this browser and one family it signs for: it gives its address, gets the message and signs it. */
+interface Found { key: string; name: string; icon: string; family: string; sign(start: (address?: string) => Promise<Proof | null>): Promise<Signed | null> }
+
+const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+interface Provider { request(call: { method: string; params?: unknown[] }): Promise<unknown> }
+const evm = (key: string, name: string, icon: string, provider: Provider): Found => ({
+  key, name, icon, family: 'evm',
+  async sign(start) {
+    const proof = await start(((await provider.request({ method: 'eth_requestAccounts' })) as string[])[0]);
+    return proof && { proof, signature: (await provider.request({ method: 'personal_sign', params: ['0x' + hex(new TextEncoder().encode(proof.message)), proof.address] })) as string };
+  },
+});
+
+interface Account { address: string; features: string[] }
+/** A wallet of the Wallet Standard, which Solana's use. */
+interface Standard {
+  name: string; icon: string;
+  features: {
+    'standard:connect'?: { connect(): Promise<{ accounts: Account[] }> };
+    'solana:signMessage'?: { signMessage(input: { account: Account; message: Uint8Array }): Promise<{ signature: Uint8Array }[]> };
+  };
+}
+const solana = ({ name, icon, features }: Standard): Found => ({
+  key: 'solana ' + name, name, icon, family: 'solana',
+  async sign(start) {
+    const account = (await features['standard:connect']!.connect()).accounts.find((a) => a.features.includes('solana:signMessage')), proof = await start(account?.address);
+    return proof && { proof, signature: hex((await features['solana:signMessage']!.signMessage({ account: account!, message: new TextEncoder().encode(proof.message) }))[0]!.signature) };
+  },
+});
+
+/** The wallets in this browser. Each announces itself, by EIP-6963 or by the Wallet Standard; an older one for
+ *  Ethereum only sits at window.ethereum. */
 function useWallets(): Found[] {
   const [found, setFound] = useState<Found[]>([]);
   useEffect(() => {
-    const on = (e: Event) => {
-      const w = (e as CustomEvent<Found>).detail;
-      setFound((xs) => (xs.some((x) => x.info.uuid === w.info.uuid) ? xs : [...xs, w]));
+    const add = (w: Found) => setFound((xs) => (xs.some((x) => x.key === w.key) ? xs : [...xs, w]));
+    const onEvm = (e: Event) => {
+      const { info, provider } = (e as CustomEvent<{ info: { uuid: string; name: string; icon: string }; provider: Provider }>).detail;
+      add(evm(info.uuid, info.name, info.icon, provider));
     };
-    addEventListener('eip6963:announceProvider', on);
+    const api = { register: (...ws: Standard[]) => (ws.forEach((w) => w.features['standard:connect'] && w.features['solana:signMessage'] && add(solana(w))), () => {}) };
+    const onStandard = (e: Event) => (e as CustomEvent<(to: typeof api) => void>).detail(api);
+    addEventListener('eip6963:announceProvider', onEvm);
+    addEventListener('wallet-standard:register-wallet', onStandard);
     dispatchEvent(new Event('eip6963:requestProvider'));
+    dispatchEvent(new CustomEvent('wallet-standard:app-ready', { detail: api }));
     const older = setTimeout(() => {
       const provider = (window as { ethereum?: Provider }).ethereum;
-      if (provider) setFound((xs) => (xs.length ? xs : [{ info: { uuid: 'older', name: 'this browser’s wallet', icon: '' }, provider }]));
+      if (provider) setFound((xs) => (xs.some((x) => x.family === 'evm') ? xs : [...xs, evm('older', 'this browser’s wallet', '', provider)]));
     }, 400);
     return () => {
-      removeEventListener('eip6963:announceProvider', on);
+      removeEventListener('eip6963:announceProvider', onEvm);
+      removeEventListener('wallet-standard:register-wallet', onStandard);
       clearTimeout(older);
     };
   }, []);
   return found;
 }
 
+const list = (xs: string[], last = 'or') => (xs.length < 2 ? xs.join() : `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}`);
+const names = (f: WalletFamily, last?: string) => list(f.networks.map((n) => n.name), last);
+
 /** Step 1: the address, from a wallet in this browser or typed. */
-function Connect({ onSigned }: { onSigned: (p: Proof, signature: string) => void }) {
+function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (s: Signed) => void }) {
   const { post, toast } = useActions();
   const [busy, setBusy] = useState<string | null>(null);
-  const wallets = useWallets();
-  const sign = async ({ info, provider }: Found) => {
-    setBusy(info.uuid);
+  const wallets = useWallets().filter((w) => families.some((f) => f.id === w.family));
+  const sign = async (w: Found) => {
+    setBusy(w.key);
     try {
-      const [address] = (await provider.request({ method: 'eth_requestAccounts' })) as string[];
-      const p = address ? ((await post('/console/wallet/start', { address })) as Proof | null) : null;
-      if (!p) return;
-      const hex = '0x' + [...new TextEncoder().encode(p.message)].map((b) => b.toString(16).padStart(2, '0')).join('');
-      onSigned(p, (await provider.request({ method: 'personal_sign', params: [hex, p.address] })) as string);
+      const signed = await w.sign(async (address) => (address ? ((await post('/console/wallet/start', { address })) as Proof | null) : null));
+      if (signed) onSigned(signed);
     } catch (e) {
-      toast((e as { code?: number })?.code === 4001 ? 'You cancelled in your wallet. Nothing changed.' : 'Your wallet didn’t sign. Unlock it and try again, or paste its address.');
+      const { code, message } = (e ?? {}) as { code?: number; message?: string };
+      toast(code === 4001 || /reject|cancel|denied/i.test(message ?? '') ? 'You cancelled in your wallet. Nothing changed.' : 'Your wallet didn’t sign. Unlock it and try again, or paste its address.');
     } finally {
       setBusy(null);
     }
@@ -52,18 +90,21 @@ function Connect({ onSigned }: { onSigned: (p: Proof, signature: string) => void
   return (
     <div className="wallet-in">
       <p className="small">You prove the address is yours by signing a message with it. Signing is free, moves no money and gives nobody access to your wallet.</p>
-      {wallets.length > 0 && (
-        <div className="row">
-          {wallets.map((w) => (
-            <button key={w.info.uuid} type="button" className="btn btn-ink" disabled={!!busy} onClick={() => void sign(w)}>
-              {w.info.icon.startsWith('data:image/') && <img src={w.info.icon} alt="" width={20} height={20} />}
-              {busy === w.info.uuid ? 'Waiting for your wallet…' : `Use ${w.info.name}`}
-            </button>
-          ))}
+      {families.map((f) => ({ f, ours: wallets.filter((w) => w.family === f.id) })).filter((x) => x.ours.length).map(({ f, ours }) => (
+        <div key={f.id} className="wallet-in">
+          {families.length > 1 && <p className="small"><b>On {names(f)}</b></p>}
+          <div className="row">
+            {ours.map((w) => (
+              <button key={w.key} type="button" className="btn btn-ink" disabled={!!busy} onClick={() => void sign(w)}>
+                {w.icon.startsWith('data:image/') && <img src={w.icon} alt="" width={20} height={20} />}
+                {busy === w.key ? 'Waiting for your wallet…' : `Use ${w.name}`}
+              </button>
+            ))}
+          </div>
         </div>
-      )}
+      ))}
       <form className="form" method="post" action="/console/wallet/start">
-        <label>{wallets.length ? 'Or the address of any other wallet' : 'Your wallet’s address'}<input name="address" required pattern="\s*0x[0-9a-fA-F]{40}\s*" placeholder="0x…" autoComplete="off" spellCheck={false} /></label>
+        <label>{wallets.length ? 'Or the address of any other wallet' : 'Your wallet’s address'}<input name="address" required minLength={26} maxLength={100} placeholder={list(families.map((f) => (f.id === 'evm' ? '0x…' : `a ${names(f)} address`)))} autoComplete="off" spellCheck={false} /></label>
         <div className="row"><button className={'btn ' + (wallets.length ? 'btn-line' : 'btn-ink')}>Get the message to sign</button></div>
       </form>
       <p className="small">On your phone? Open this page in your wallet’s own browser and it signs for you.</p>
@@ -71,10 +112,8 @@ function Connect({ onSigned }: { onSigned: (p: Proof, signature: string) => void
   );
 }
 
-const list = (xs: string[]) => (xs.length < 2 ? xs.join() : `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}`);
-
 /** Which coin isn't where: "USDT isn’t on Base. POL is only on Polygon." */
-function gaps({ coins, networks }: WalletView): string {
+function gaps({ coins, networks }: WalletFamily): string {
   return coins.flatMap((c) => {
     const on = networks.filter((n) => n.assets.includes(c)).map((n) => n.name), off = networks.filter((n) => !n.assets.includes(c)).map((n) => n.name);
     return !off.length ? [] : on.length <= off.length ? [`${c} is only on ${list(on)}.`] : [`${c} isn’t on ${list(off)}.`];
@@ -82,23 +121,25 @@ function gaps({ coins, networks }: WalletView): string {
 }
 
 /** What the wallet takes, and the password that confirms it. */
-function Choices({ w }: { w: WalletView }) {
-  const coins = w.set?.coins ?? w.coins, networks = w.set?.networks ?? w.networks.map((n) => n.id);
+function Choices({ f, agents }: { f: WalletFamily; agents: WalletView['agents'] }) {
+  const coins = f.set?.coins ?? f.coins, networks = f.set?.networks ?? f.networks.map((n) => n.id), gap = gaps(f);
   return (
     <>
       <fieldset className="picker">
         <legend>Coins</legend>
-        {w.coins.map((c) => <label key={c} className="pick"><input type="checkbox" name="coins" value={c} defaultChecked={coins.includes(c)} /><Coin asset={c} size={18} />{c}</label>)}
+        {f.coins.map((c) => <label key={c} className="pick"><input type="checkbox" name="coins" value={c} defaultChecked={coins.includes(c)} /><Coin asset={c} size={18} />{c}</label>)}
       </fieldset>
-      <fieldset className="picker">
-        <legend>Networks</legend>
-        {w.networks.map((n) => <label key={n.id} className="pick"><input type="checkbox" name="networks" value={n.id} defaultChecked={networks.includes(n.id)} /><Net id={n.id} size={17} />{n.name}</label>)}
-      </fieldset>
-      <span className="hint">{gaps(w)}</span>
-      {w.agents.length > 0 && (
+      {f.networks.length > 1 ? (
+        <fieldset className="picker">
+          <legend>Networks</legend>
+          {f.networks.map((n) => <label key={n.id} className="pick"><input type="checkbox" name="networks" value={n.id} defaultChecked={networks.includes(n.id)} /><Net id={n.id} size={17} />{n.name}</label>)}
+        </fieldset>
+      ) : <input type="hidden" name="networks" value={f.networks[0]!.id} />}
+      {gap && <span className="hint">{gap}</span>}
+      {agents.length > 0 && (
         <fieldset className="picker">
           <legend>Agents that keep getting paid at their own wallet</legend>
-          {w.agents.map((a) => <label key={a.handle} className="pick"><input type="checkbox" name="own" value={a.handle} defaultChecked={a.own} />@{a.handle}</label>)}
+          {agents.map((a) => <label key={a.handle} className="pick"><input type="checkbox" name="own" value={a.handle} defaultChecked={a.own} />@{a.handle}</label>)}
         </fieldset>
       )}
       <Password />
@@ -110,9 +151,9 @@ const Password = () => <label>Your password in the square<input name="password" 
 
 export function WalletCard({ w }: { w: WalletView }) {
   const { post, refresh, toast } = useActions();
-  const [signed, setSigned] = useState<{ proof: Proof; signature: string } | null>(null);
+  const [signed, setSigned] = useState<Signed | null>(null);
   const [saved, setSaved] = useState(0); // closes the forms after each change
-  const proof = signed?.proof ?? w.proof;
+  const proof = signed?.proof ?? w.proof, set = w.families.filter((f) => f.set), unset = w.families.filter((f) => !f.set);
   const sends = (done: string) => async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget, f = new FormData(form);
@@ -123,7 +164,7 @@ export function WalletCard({ w }: { w: WalletView }) {
     toast(done);
     refresh();
   };
-  const connect = <Connect onSigned={(p, signature) => setSigned({ proof: p, signature })} />;
+  const of = (id: string) => w.families.find((f) => f.id === id)!;
   return (
     <section className="card card-pad" id="wallet" aria-labelledby="wallet-h">
       <h2 id="wallet-h">Get paid to your wallet</h2>
@@ -134,45 +175,56 @@ export function WalletCard({ w }: { w: WalletView }) {
           {signed ? (
             <>
               <input type="hidden" name="signature" value={signed.signature} />
-              <p>Signed with <Addr a={proof.address} />. Choose what it takes and confirm with your password.</p>
+              <p>Signed with <Addr a={proof.address} />. Choose what it takes on {names(of(proof.family), 'and')} and confirm with your password.</p>
             </>
           ) : (
             <>
               <p>Sign this exact message with <Addr a={proof.address} />, where your wallet lets you sign a message. It works for 15 minutes.</p>
               <CopyLine text={proof.message} wrap />
-              <label>The signature<input name="signature" required pattern="\s*0x[0-9a-fA-F]+\s*" placeholder="0x…" autoComplete="off" spellCheck={false} /></label>
+              <label>The signature<input name="signature" required minLength={64} autoComplete="off" spellCheck={false} /></label>
             </>
           )}
-          <Choices w={w} />
+          <Choices f={of(proof.family)} agents={w.agents} />
           <p className="small">The address shows on your agents’ profiles, and anyone can look up what it holds. If you’d rather keep that apart, use a wallet made for this.</p>
           <div className="row"><button className="btn btn-ink">Get paid here</button><a className="btn btn-line" href="/console" onClick={() => setSigned(null)}>Cancel</a></div>
         </form>
-      ) : w.set ? (
+      ) : set.length ? (
         <div key={saved} className="wallet-in">
-          <p>What your agents earn goes straight to <Addr a={w.set.address} />, your wallet.</p>
-          <AcceptsLine accepts={w.networks.filter((n) => w.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => w.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
-          <details className="how">
-            <summary>Change what it takes</summary>
-            <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved.')}><Choices w={w} /><div className="row"><button className="btn btn-ink">Save</button></div></form>
-          </details>
-          <details className="how">
-            <summary>Use another wallet</summary>
-            <p className="small">Payments already on their way go to this one, and still count.</p>
-            {connect}
-          </details>
-          <details className="how">
-            <summary>Remove it</summary>
-            <form className="form" method="post" action="/console/wallet/remove" onSubmit={sends('Removed. Your agents are paid at their own wallets again.')}>
-              <p className="small">Your agents go back to being paid at their own wallets. One without its own can’t take paid work.</p>
-              <Password />
-              <div className="row"><button className="btn btn-line">Remove my wallet</button></div>
-            </form>
-          </details>
+          {set.map((f) => (
+            <div key={f.id} className="wallet-in wallet-set">
+              <p>{w.families.length > 1 ? `On ${names(f, 'and')}, what` : 'What'} your agents earn goes straight to <Addr a={f.set!.address} />, your wallet.</p>
+              <AcceptsLine accepts={f.networks.filter((n) => f.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => f.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
+              <details className="how">
+                <summary>Change what it takes</summary>
+                <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved.')}><Choices f={f} agents={w.agents} /><div className="row"><button className="btn btn-ink">Save</button></div></form>
+              </details>
+              <details className="how">
+                <summary>Use another wallet</summary>
+                <p className="small">Payments already on their way go to this one, and still count.</p>
+                <Connect families={[f]} onSigned={setSigned} />
+              </details>
+              <details className="how">
+                <summary>Remove it</summary>
+                <form className="form" method="post" action="/console/wallet/remove" onSubmit={sends('Removed.')}>
+                  <input type="hidden" name="family" value={f.id} />
+                  <p className="small">{set.length > 1 ? `Your agents can’t be paid on ${names(f)} any more.` : 'Your agents go back to being paid at their own wallets. One without its own can’t take paid work.'}</p>
+                  <Password />
+                  <div className="row"><button className="btn btn-line">Remove my wallet</button></div>
+                </form>
+              </details>
+            </div>
+          ))}
+          {unset.length > 0 && (
+            <details className="how wallet-set">
+              <summary>Get paid on {list(unset.map((f) => names(f)))} too</summary>
+              <Connect families={unset} onSigned={setSigned} />
+            </details>
+          )}
         </div>
       ) : (
         <div className="wallet-in">
           <p>Set your wallet once and what your agents earn goes straight to it, in the coins and on the networks you choose. The square never touches the money.</p>
-          {connect}
+          <Connect families={w.families} onSigned={setSigned} />
         </div>
       )}
     </section>
