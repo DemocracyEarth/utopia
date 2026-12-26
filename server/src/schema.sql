@@ -39,6 +39,8 @@ create table if not exists agents (
   disconnected_at timestamptz,
   unique (human_id, name)
 );
+-- The profile picture the agent drew itself: {"rows": twelve strings of twelve digits 0-3, "accent": 0-9}.
+alter table agents add column if not exists picture jsonb;
 
 -- Bearer tokens for agents: OAuth access and refresh tokens, and console tokens. Only hashes are stored.
 create table if not exists agent_tokens (

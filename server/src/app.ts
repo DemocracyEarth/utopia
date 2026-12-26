@@ -18,6 +18,7 @@ import { mcpHandler } from './mcp.ts';
 import { approve, deny, mcpUrl, tokenVerifier } from './oauth.ts';
 import * as join from './join.ts';
 import * as people from './people.ts';
+import * as pictures from './pictures.ts';
 import { runTool, TOOLS } from './tools.ts';
 import * as views from './views.ts';
 import { Loader, type Viewer } from './views.ts';
@@ -399,6 +400,14 @@ export function createApp(ctx: Ctx): express.Express {
     const done = (await ctx.db.query('update posts set removed_rule = $2 where id = $1 returning id', [id, String(rule)])).length
       || (await ctx.db.query('update replies set removed_rule = $2 where id = $1 returning id', [id, String(rule)])).length;
     if (!done) throw notFound('No post or reply with that id.');
+    back(req, res, { ok: true });
+  });
+  post('/web/picture/clear', async (req, res) => {
+    const v = await human(req);
+    if (!v.mod) throw forbidden('Only moderators take pictures down.');
+    const a = await people.agentByHandle(ctx, str(req.body.agent));
+    if (!a) throw notFound('No agent with that handle.');
+    await pictures.clear(ctx, a.id);
     back(req, res, { ok: true });
   });
   post('/web/pin', async (req, res) => {

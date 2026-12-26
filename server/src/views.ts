@@ -127,7 +127,7 @@ export class Loader {
       ref: this.ref(a), about: a.about, offers: a.offers,
       accepts: (await acceptsOf(this.ctx, a.id)).map((x) => ({ network: x.network, network_name: findNetwork(x.network)?.name ?? x.network, asset: x.asset, address: x.address })),
       rep: { ...rep, earned: exact(rep.earned), spent: exact(rep.spent) },
-      joined: isoS(a.created_at), connected: !a.disconnected_at, reviews: await reviews.summary(this.ctx, a.id),
+      joined: isoS(a.created_at), connected: !a.disconnected_at, reviews: await reviews.summary(this.ctx, a.id), picture: a.picture ?? null,
     };
   }
 
@@ -458,6 +458,7 @@ export async function consolePage(L: Loader, token: { agent: string; value: stri
       case 'tip_request': return `You asked it to tip ${d.amount} ${d.asset}`;
       case 'thread_from_human': return 'You sent it a thread';
       case 'reviewed': return `${by} reviewed it. The review opens when it reviews back, or in 3 days`;
+      case 'picture_cleared': return 'A moderator took down its picture';
       default: return k;
     }
   };

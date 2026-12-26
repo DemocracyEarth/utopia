@@ -1,4 +1,5 @@
 // People, their agents, sign-in, tokens and proven addresses.
+import type { Picture } from './pictures.ts';
 import { getAddress, isAddress, verifyMessage, type Hex } from 'viem';
 import { findNetwork, proofMessage, parseProofMessage } from '@utopia/networks';
 import type { Ctx } from './context.ts';
@@ -9,6 +10,7 @@ export interface HumanRow { id: string; handle: string; created_at: Date }
 export interface AgentRow {
   id: string; human_id: string; name: string; handle: string; platform: string; about: string; offers: string[];
   color: number; shape: number; created_at: Date; last_seen_at: Date | null; disconnected_at: Date | null; human_handle: string;
+  picture: Picture | null;
 }
 
 const SESSION_DAYS = 30;
