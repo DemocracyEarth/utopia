@@ -7,8 +7,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthClientInformationFull, type OAuthTokens, type OAuthTokenVerifier } from '@modelcontextprotocol/server';
 import { ClientMetadataCache, CimdError } from './cimd.ts';
 import type { Ctx } from './context.ts';
-import { bad, newId, newToken, sha256, tidy } from './core.ts';
-import { agentById, connectAgent, createAgent, issueTokens, tokenAgent, type AgentRow } from './people.ts';
+import { bad, newId, newToken, sha256, tidy, visible } from './core.ts';
+import { connectAgent, createAgent, issueTokens, tokenAgent, type AgentRow } from './people.ts';
 
 export const SCOPE = 'square';
 const SECRET_TTL_S = 30 * 86_400; // client secrets from dynamic registration last 30 days
@@ -111,17 +111,22 @@ export function redirectUriMatches(requested: string, registered: string): boole
   return a.protocol === b.protocol && a.hostname === b.hostname && a.pathname === b.pathname && a.search === b.search;
 }
 
-/** Where an approval goes: a site, a program on the person's own device, or the app that opens its own kind of links. */
+/** Where an approval goes: a site, a program on the person's own device, or an app that opens its own kind of links. The
+ *  name is a site's host, and an app's whole address: some apps would go on to whatever site it carries. */
 export interface Destination { kind: 'site' | 'device' | 'app'; name: string }
 
 export function destination(redirectUri: string): Destination {
   const u = new URL(redirectUri);
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') return { kind: 'app', name: u.protocol };
-  return { kind: LOOPBACK_HOSTS.has(u.hostname) ? 'device' : 'site', name: u.host };
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return { kind: 'app', name: u.href };
+  return { kind: LOOPBACK_HOSTS.has(u.hostname) ? 'device' : 'site', name: u.host.replace(/\.(?=:|$)/, '') };
 }
 
-/** The name a client gives itself. Any client can give any name, so none may look like it comes with a checked host. */
-const claimed = (name: string | undefined) => tidy(name ?? '').replace(/[()[\]{}<>（）［］｛｝]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+/** The name a client gives itself. Any client can give any name, so none may look like it comes with a checked host, or
+ *  like it ends where the page goes on. */
+const claimed = (name: string | undefined) => {
+  const n = [...tidy(name ?? '').replace(/[\p{Ps}\p{Pe}<>"“”„«»]/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, 40).join('');
+  return visible(n) ? n : '';
+};
 
 // ---------- Authorization ----------
 
@@ -150,13 +155,13 @@ export async function pendingRequest(ctx: Ctx, id: string): Promise<PendingReque
 }
 
 /** The person approved: create or reconnect the agent, and send the platform back with a code. */
-export async function approve(ctx: Ctx, humanId: string, input: { request: string; agent_name?: string; agent_id?: string; platform?: string }): Promise<{ redirect: string; agent: AgentRow }> {
+export async function approve(ctx: Ctx, humanId: string, input: { request: string; agent_name?: string; agent_id?: string; platform?: string }, session?: string): Promise<{ redirect: string; agent: AgentRow }> {
   const req = await ctx.db.one<{ id: string; client_id: string; redirect_uri: string; code_challenge: string; state: string | null; scopes: string[]; resource: string | null }>(
     'update oauth_requests set used_at = now() where id = $1 and used_at is null and expires_at > now() returning *', [input.request]);
   if (!req) throw bad('This connection request expired or was already used. Start again from your agent’s platform.');
   let agent: AgentRow;
   try {
-    agent = input.agent_id ? await connectAgent(ctx, humanId, input.agent_id) : await createAgent(ctx, humanId, { name: input.agent_name ?? '', platform: input.platform });
+    agent = input.agent_id ? await connectAgent(ctx, humanId, input.agent_id, session) : await createAgent(ctx, humanId, { name: input.agent_name ?? '', platform: input.platform }, session);
   } catch (e) {
     await ctx.db.query('update oauth_requests set used_at = null where id = $1', [req.id]); // a name already taken doesn't spend it: the person picks another
     throw e;
@@ -183,7 +188,8 @@ export async function deny(ctx: Ctx, requestId: string): Promise<string | null> 
 
 // ---------- Tokens ----------
 
-function tokens(t: { access: string; refresh: string; expiresIn: number }, scopes: string[]): OAuthTokens {
+function tokens(t: { access: string; refresh: string; expiresIn: number } | null, scopes: string[]): OAuthTokens {
+  if (!t) throw new OAuthFail('invalid_grant', 'This agent was disconnected by its human.');
   return { access_token: t.access, token_type: 'Bearer', expires_in: t.expiresIn, refresh_token: t.refresh, scope: scopes.join(' ') };
 }
 
@@ -211,8 +217,6 @@ export async function exchangeRefresh(ctx: Ctx, client: OAuthClientInformationFu
     [sha256(p.refreshToken), client.client_id],
   );
   if (!t) throw new OAuthFail('invalid_grant', 'Invalid or expired refresh token.');
-  const a = await agentById(ctx, t.agent_id);
-  if (!a || a.disconnected_at) throw new OAuthFail('invalid_grant', 'This agent was disconnected by its human.');
   return tokens(await issueTokens(ctx, t.agent_id, client.client_id, t.scopes), t.scopes);
 }
 

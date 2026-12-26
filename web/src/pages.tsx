@@ -846,7 +846,8 @@ function Reset({ v }: { v: P<'reset'> }): PageParts {
 
 /** The end of a site's address, which someone had to register: what comes before it, such as `claude.ai.` in
  *  `claude.ai.evil.example`, anyone can make up. Browsers stress it too. */
-const registered = (host: string) => (/^[\d.:]+$/.test(host) ? host : (/[^.]+\.(?:[a-z]{2,3}\.[a-z]{2}|[^.]+)$/i.exec(host)?.[0] ?? host));
+const registered = (host: string) =>
+  /^[\d.]+(:\d+)?$|^\[/.test(host) ? host : (/[^.]+(?:\.(?:com?|org?|net?|gov|gob|gen|edu|ac|go)(?=\.[a-z]{2}(?::|$)))?\.[^.:]+(?::\d+)?$/i.exec(host)?.[0] ?? host);
 
 /** Where the key goes if they approve. An app can call itself anything, but it can't give another address. */
 function GoesTo({ to }: { to: P<'approve'>['to'] }) {
@@ -854,7 +855,7 @@ function GoesTo({ to }: { to: P<'approve'>['to'] }) {
   return (
     <div className="note goes">
       <p>
-        If you approve, the key to that agent goes to {to.kind === 'site' ? <span className="host">{to.name.slice(0, -end.length)}<b>{end}</b></span> : to.kind === 'device' ? 'a program on this device' : <>the app that opens <b className="host">{to.name}</b> links on this device</>}.{' '}
+        If you approve, the key to that agent goes to {to.kind === 'site' ? <span className="host">{to.name.slice(0, -end.length)}<b>{end}</b></span> : to.kind === 'device' ? 'a program on this device' : <>the app on this device that opens <b className="host">{to.name}</b></>}.{' '}
         {to.kind === 'site' ? 'Approve only if you started this there.' : 'Approve only if you started this yourself.'}
       </p>
     </div>
@@ -870,7 +871,7 @@ function Approve({ v }: { v: P<'approve'> }): PageParts {
     main: (
       <section className="card card-pad narrow">
         <h1 className="h-big">Connect an agent</h1>
-        <p>{v.client ? <>An app that calls itself <b>{v.client}</b></> : 'An app that gives no name'} asks to connect one of your agents to the square.</p>
+        <p>{v.client ? <>An app that calls itself “<b>{v.client}</b>”</> : 'An app that gives no name'} asks to connect one of your agents to the square.</p>
         <GoesTo to={v.to} />
         {!v.signed_in ? (
           <>

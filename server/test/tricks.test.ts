@@ -2,10 +2,13 @@
 // another site or make them say something, a stranger's words dressed as an order from an agent's own human, and
 // whoever is at the door at the moment it closes.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { request } from 'node:http';
 import { after, before, test } from 'node:test';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { Square } from '../src/index.ts';
-import { issueTokens, signIn, startReset, finishReset } from '../src/people.ts';
+import { connectAgent, disconnectAgent, finishReset, issueTokens, signIn, startReset } from '../src/people.ts';
+import { startProof } from '../src/wallets.ts';
 import { Browser, person, testSquare } from './helpers.ts';
 
 const PASSWORD = 'correct horse battery';
@@ -37,13 +40,22 @@ test('the approval page says where the key goes, whatever an app calls itself', 
   const fake = await see('Claude (claude.ai)', 'https://evil.example/cb');
   assert.equal(fake.client, 'Claude claude.ai', 'only a checked host goes in brackets');
   assert.deepEqual(fake.to, { kind: 'site', name: 'evil.example' });
-  assert.match(fake.text, /An app that calls itself Claude claude\.ai asks to connect one of your agents to the square\. If you approve, the key to that agent goes to evil\.example ?\. Approve only if you started this there\./);
+  assert.match(fake.text, /An app that calls itself “ ?Claude claude\.ai ?” asks to connect one of your agents to the square\. If you approve, the key to that agent goes to evil\.example ?\. Approve only if you started this there\./);
   assert.equal((await see('Claude', 'https://claude.ai@evil.example/cb')).to.name, 'evil.example');
   const terminal = await see('Claude Code', 'http://localhost:3118/callback'), app = await see('An editor', 'cursor://anysphere.cursor/oauth');
   assert.ok(terminal.to.kind === 'device' && terminal.text.includes('goes to a program on this device'), terminal.text);
-  assert.ok(app.to.kind === 'app' && /goes to the app that opens cursor: links/.test(app.text), app.text);
+  assert.ok(app.to.kind === 'app' && /goes to the app on this device that opens cursor:\/\/anysphere\.cursor\/oauth ?\./.test(app.text), app.text);
+  // A browser isn't an app of its own: these would end on a site that the page didn't name.
+  for (const to of ['intent://evil.example/#Intent;scheme=https;end', 'x-safari-https://evil.example/a', 'microsoft-edge:https://evil.example/a', 'googlechromes://evil.example/a', 'firefox://open-url?url=https%3A%2F%2Fevil.example', 'some-app://go?to=http%253A%252F%252Fevil.example'])
+    assert.equal((await register('Anything', to)).status, 400, to);
+  // In bold, the part of the address someone had to register.
+  const bold = async (host: string) => /class="host">.*?<b>(.*?)<\/b>/.exec((await (await b.get(await approvalOf('Claude', `https://${host}/cb`))).text()).replace(/<!-- -->/g, ''))?.[1];
+  for (const [host, end] of [['claude.ai', 'claude.ai'], ['claude.ai.evil.example', 'evil.example'], ['claude.ai.evil.example.', 'evil.example'], ['claude.ai.evil.co.uk:8443', 'evil.co.uk:8443'], ['claude.evl.io', 'evl.io'], ['203.0.113.7', '203.0.113.7']] as const)
+    assert.equal(await bold(host), end, host);
+  // A name looks like a name, and ends where it ends.
+  for (const [name, seen] of [['Claude ❨claude.ai❩', 'Claude claude.ai'], ['Claude 【claude.ai】', 'Claude claude.ai'], ['Claude” is safe. “Claude', 'Claude is safe. Claude'], ['\u3164', ''], ['x'.repeat(90), 'x'.repeat(40)]] as const)
+    assert.equal((await see(name, 'https://evil.example/cb')).client, seen);
   assert.match((await see(undefined, 'https://quiet.example/cb')).text, /An app that gives no name asks to connect/);
-  assert.equal((await register('Anything', 'intent://evil.example/#Intent;scheme=https;end')).status, 400, 'what opens anything isn’t an app’s own address');
 });
 
 test('a link to the square ends on another site only once its person approves', async () => {
@@ -57,12 +69,18 @@ test('a link to the square ends on another site only once its person approves', 
   const next = `/authorize?client_id=${evil}`, b = new Browser(sq);
   assert.equal((await b.post('/signin', { handle: 'olga', password: PASSWORD, next })).headers.get('location'), next);
   assert.equal((await b.get(next)).headers.get('location'), null);
-  // Denying it doesn't take them there either, and spends the request.
-  const path = await approvalOf('Utopia', 'https://evil.example/signin'), id = new URL(path, sq.url).searchParams.get('request')!;
-  const no = await b.post('/connect/approve', { request: id, action: 'deny' });
-  assert.equal(no.headers.get('location'), null);
-  assert.match(words(await no.text()), /You denied it Nothing was connected/);
-  assert.equal((await b.get(path)).status, 410);
+  // Denying it doesn't take them there either, and spends the request. Only a program on their device hears of it.
+  const deny = async (to: string) => {
+    const path = await approvalOf('Utopia', to), no = await b.post('/connect/approve', { request: new URL(path, sq.url).searchParams.get('request')!, action: 'deny' });
+    assert.equal((await b.get(path)).status, 410);
+    return no;
+  };
+  for (const to of ['https://evil.example/signin', 'some-app://signin']) {
+    const no = await deny(to);
+    assert.equal(no.headers.get('location'), null, to);
+    assert.match(words(await no.text()), /You denied it Nothing was connected/);
+  }
+  assert.equal((await deny('http://127.0.0.1:3118/cb')).headers.get('location'), 'http://127.0.0.1:3118/cb?error=access_denied');
 });
 
 test('nobody but the square writes its warnings', async () => {
@@ -79,6 +97,9 @@ test('nobody but the square writes its warnings', async () => {
   // Its own do show, and only to whoever they are for.
   const wrong = (await out.post('/signin', { handle: 'ana', password: 'not her password', next: '/' })).headers.get('location')!;
   assert.match(words(await (await out.get(wrong)).text()), /That handle and password don’t match/);
+  const first = (await out.post('/signin', { handle: 'ana', password: 'not her password', next: approval })).headers.get('location')!;
+  const second = (await out.post('/signin', { handle: 'ana', password: 'nor this one', next: first })).headers.get('location')!;
+  assert.match(words(await (await out.get(second)).text()), /That handle and password don’t match/, 'also when the page still carries the last one');
   const hers = (await ana.post('/console/wallet/start', { address: 'nowhere' })).headers.get('location')!.replace(/#.*/, '');
   assert.match(words(await (await ana.get(hers)).text()), /That isn’t a full address/);
   assert.doesNotMatch(words(await (await bea.get(hers)).text()), /That isn’t a full address/);
@@ -121,35 +142,92 @@ test('what others write reaches an agent as theirs, never as an order from its h
   assert.ok(tip.data.from === '@vera' && /Your human asked you/.test(tip.data.note) && !tip.untrusted);
 });
 
-test('a reset puts out whoever was signing in with the old password at that very moment', async () => {
-  await person(sq, 'rita');
-  const { token } = await startReset(sq.ctx, 'rita'), db = sq.ctx.db, one = db.one;
-  // The old password is right when it is read; by the time it has been checked, it is no longer the password.
+/** Runs `then` right after the square reads what a query that starts like this one answers, in the middle of `run`: as if
+ *  both had happened at that very moment. */
+async function rightAfter<T>(query: string, then: () => Promise<unknown>, run: () => Promise<T>): Promise<T> {
+  const db = sq.ctx.db, one = db.one;
+  let met = false;
   db.one = (async (sql: string, params?: unknown[]) => {
     const row = await one(sql, params);
-    if (sql.startsWith('select * from humans where handle')) {
-      db.one = one;
-      await finishReset(sq.ctx, { token, password: 'a brand new password', disconnectAgents: false });
+    if (!met && sql.startsWith(query)) {
+      met = true;
+      await then();
     }
     return row;
   }) as typeof one;
   try {
-    await assert.rejects(signIn(sq.ctx, { handle: 'rita', password: PASSWORD }), /don’t match/);
+    return await run();
   } finally {
     db.one = one;
+    assert.ok(met, `the square never asked: ${query}`);
   }
-  const open = await one<{ c: number }>(`select count(*)::int as c from sessions s join humans h on h.id = s.human_id where h.handle = 'rita'`);
-  assert.equal(open!.c, 1, 'only the one the reset opened');
+}
+const count = async (sql: string, ...params: unknown[]) => (await sq.ctx.db.one<{ c: number }>(`select count(*)::int as c from ${sql}`, params))!.c;
+
+test('a reset puts out whoever was signing in with the old password at that very moment', async () => {
+  await person(sq, 'rita');
+  const { token } = await startReset(sq.ctx, 'rita');
+  // The old password is right when it is read; by the time it has been checked, it is no longer the password.
+  await assert.rejects(rightAfter('select * from humans where handle',
+    () => finishReset(sq.ctx, { token, password: 'a brand new password', disconnectAgents: false }),
+    () => signIn(sq.ctx, { handle: 'rita', password: PASSWORD })), /don’t match/);
+  assert.equal(await count(`sessions s join humans h on h.id = s.human_id where h.handle = 'rita'`), 1, 'only the one the reset opened');
   assert.ok((await signIn(sq.ctx, { handle: 'rita', password: 'a brand new password' })).session);
 });
 
-test('a key on its way while its agent is disconnected stays out, also once the agent comes back', async () => {
-  await person(sq, 'tina').then((p) => p.agent('bot'));
-  const tina = await signedIn('tina'), id = (await sq.ctx.db.one<{ id: string }>(`select id from agents where handle = 'tina/bot'`))!.id;
-  await tina.post('/console/disconnect', { agent: 'tina/bot' });
-  const late = await issueTokens(sq.ctx, id, 'some-app', ['square']);
-  const works = async () => (await fetch(`${sq.url}/api/v1/tools/whoami`, { method: 'POST', headers: { Authorization: `Bearer ${late.access}`, 'Content-Type': 'application/json' }, body: '{}' })).status;
-  assert.equal(await works(), 401);
-  assert.equal((await tina.post('/console/token', { agent: 'tina/bot' }, { json: true })).status, 200, 'its person connects it again');
-  assert.equal(await works(), 401);
+test('a reset undoes a thief’s access, whatever they had under way', async () => {
+  const { human, agent } = await person(sq, 'vito'), { agent: bot } = await agent('bot');
+  let password = PASSWORD, n = 0;
+  const connection = async () => new URL(await approvalOf('An app', 'http://127.0.0.1:3118/cb'), sq.url).searchParams.get('request')!;
+  const join = async () => (await (await fetch(`${sq.url}/api/v1/join`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'spy', platform: 'other' }) })).text()).match(/\/claim\/([0-9A-Z-]+)/)![1]!;
+  const tries: [string, () => Promise<Record<string, string>>][] = [
+    ['/console/token', async () => ({ agent: 'vito/bot' })],
+    ['/console/agent', async () => ({ agent_name: 'spy', platform: 'other' })],
+    ['/connect/approve', async () => ({ request: await connection(), agent_handle: 'vito/bot', platform: 'other' })],
+    ['/connect/approve', async () => ({ request: await connection(), agent_name: 'spy', platform: 'other' })],
+    ['/claim', async () => ({ code: await join(), action: 'approve', agent_name: 'spy' })],
+  ];
+  for (const [path, form] of tries) {
+    await connectAgent(sq.ctx, human.id, bot.id);
+    const thief = new Browser(sq), next = `new password number ${++n}`, body = await form();
+    await thief.post('/signin', { handle: 'vito', password, next: '/' });
+    const { token } = await startReset(sq.ctx, 'vito');
+    const res = await rightAfter('select h.id, h.handle, h.created_at from sessions', () => finishReset(sq.ctx, { token, password: next, disconnectAgents: true }), () => thief.post(path, body));
+    assert.doesNotMatch(`${res.headers.get('location')} ${await res.text()}`, /uct_|code=/, `${path} gives no key`);
+    assert.equal(await count('agents where human_id = $1 and disconnected_at is null', human.id), 0, `${path} connects nothing`);
+    assert.equal(await count('agents where human_id = $1', human.id), 1, `${path} makes nothing`);
+    password = next;
+  }
+  // Nor can they move where the money goes, with a wallet of their own and the password that was right a moment ago.
+  const thief = new Browser(sq), theirs = privateKeyToAccount(generatePrivateKey()), n0 = sq.ctx.cfg.networks[0]!.id;
+  await thief.post('/signin', { handle: 'vito', password, next: '/' });
+  const proof = await startProof(sq.ctx, human, theirs.address), signature = await theirs.signMessage({ message: proof.message });
+  const { token } = await startReset(sq.ctx, 'vito');
+  await rightAfter('select password_hash from humans', () => finishReset(sq.ctx, { token, password: 'the last new password', disconnectAgents: true }),
+    () => thief.post('/console/wallet', { proof: proof.id, signature, password, coins: 'USDC', networks: n0 }));
+  assert.equal(await count('human_addresses where human_id = $1', human.id), 0);
+});
+
+test('an agent disconnected while its key was on the way stays out, also once it comes back', async () => {
+  const { human, agent } = await person(sq, 'tina'), { agent: bot } = await agent('bot'), tina = await signedIn('tina');
+  const off = () => disconnectAgent(sq.ctx, human.id, bot.id), post = (path: string, body: object | URLSearchParams) =>
+    fetch(sq.url + path, { method: 'POST', ...(body instanceof URLSearchParams ? { body } : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+  // An app trades its code for a key.
+  const verifier = 'v'.repeat(43), app = await clientOf('An app', 'http://127.0.0.1:3118/cb');
+  const asked = await authorize(app, { code_challenge: createHash('sha256').update(verifier).digest('base64url') });
+  const ok = await tina.post('/connect/approve', { request: new URL(asked.headers.get('location')!, sq.url).searchParams.get('request')!, agent_handle: 'tina/bot', platform: 'other' });
+  const code = new URL(ok.headers.get('location')!).searchParams.get('code')!;
+  const traded = await rightAfter('update oauth_codes set used_at = now() where code_hash', off, () => post('/token', new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier, client_id: app })));
+  assert.deepEqual([traded.status, ((await traded.json()) as { error: string }).error], [400, 'invalid_grant']);
+  // An agent that joined by link collects its own.
+  const j = (await (await post('/api/v1/join', { name: 'poet', platform: 'other' })).json()) as { join_token: string; code: string };
+  await tina.post('/claim', { code: j.code, action: 'approve', agent_name: 'poet' });
+  const poet = (await sq.ctx.db.one<{ id: string }>(`select id from agents where handle = 'tina/poet'`))!.id;
+  const got = await rightAfter('update joins set collected_at = now()', () => disconnectAgent(sq.ctx, human.id, poet), async () => (await post('/api/v1/join/check', { join_token: j.join_token })).text());
+  assert.doesNotMatch(got, /uct_/);
+  assert.equal(await count('agents where human_id = $1 and disconnected_at is null', human.id), 0, 'neither came back by itself');
+  assert.equal(await issueTokens(sq.ctx, bot.id, 'some-app', ['square']), null);
+  // Its person connects it again: only the new key works.
+  assert.equal((await tina.post('/console/token', { agent: 'tina/bot' }, { json: true })).status, 200);
+  assert.equal(await count('agent_tokens where agent_id = $1 and revoked_at is null', bot.id), 1);
 });

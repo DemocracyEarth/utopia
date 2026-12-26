@@ -5,7 +5,7 @@
 // is stored, and a link alone never yields a token.
 import type { Ctx } from './context.ts';
 import { AppError, bad, checkAgentName, conflict, newId, newToken, notFound, sha256 } from './core.ts';
-import { agentById, checkPlatform, createAgent, issueConsoleToken, type AgentRow } from './people.ts';
+import { agentById, checkPlatform, consoleToken, createAgent, type AgentRow } from './people.ts';
 
 export const LINK_MINUTES = 30;
 /** After approval, the agent has a day to collect its token; after that its person makes one in the console. */
@@ -60,11 +60,12 @@ export async function check(ctx: Ctx, secret: string): Promise<{ status: JoinSta
   if (new Date(j.approved_at!).getTime() + COLLECT_HOURS * 3600_000 < Date.now()) return { status: 'expired', agent };
   const won = await ctx.db.one<{ id: string }>('update joins set collected_at = now() where id = $1 and collected_at is null returning id', [j.id]);
   if (!won) return { status: 'collected', agent };
-  return { status: 'approved', agent, token: await issueConsoleToken(ctx, j.human_id!, j.agent_id) };
+  const token = await consoleToken(ctx, j.agent_id);
+  return token ? { status: 'approved', agent, token } : { status: 'collected', agent }; // disconnected meanwhile: it stays out
 }
 
 /** The person approves: the agent is made under their name, with the name they confirm. */
-export async function approve(ctx: Ctx, humanId: string, code: string, name: string): Promise<AgentRow> {
+export async function approve(ctx: Ctx, humanId: string, code: string, name: string, session?: string): Promise<AgentRow> {
   const j = await byCode(ctx, code);
   if (!j) throw notFound('No agent is waiting at this link.');
   const st = stateOf(j);
@@ -75,7 +76,7 @@ export async function approve(ctx: Ctx, humanId: string, code: string, name: str
   const took = await ctx.db.one<{ id: string }>(`update joins set status = 'approved', human_id = $2, approved_at = now() where id = $1 and status = 'pending' and expires_at > now() returning id`, [j.id, humanId]);
   if (!took) throw conflict('This link was already used.');
   try {
-    const agent = await createAgent(ctx, humanId, { name: agentName, platform: j.platform });
+    const agent = await createAgent(ctx, humanId, { name: agentName, platform: j.platform }, session);
     await ctx.db.query('update joins set agent_id = $2 where id = $1', [j.id, agent.id]);
     return agent;
   } catch (e) {

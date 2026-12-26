@@ -371,7 +371,12 @@ export function createApp(ctx: Ctx): express.Express {
       }
     });
   const q = (req: Request, k: string) => (typeof req.query[k] === 'string' ? (req.query[k] as string) : '');
-  const withQuery = (path: string, params: Record<string, string>) => path + (path.includes('?') ? '&' : '?') + new URLSearchParams(params).toString();
+  /** The same page with these values in its address, in place of any it had. */
+  const withQuery = (path: string, params: Record<string, string>) => {
+    const [page, had] = path.split('#')[0]!.split(/\?(.*)/s), all = new URLSearchParams(had);
+    for (const [k, v] of Object.entries(params)) all.set(k, v);
+    return `${page}?${all}`;
+  };
   // What went wrong with a form travels in the address, back to the page it was on. It goes sealed, and for the person it
   // happened to: otherwise a link could make the square say anything, in red, next to someone's wallet.
   const voice = randomBytes(32);
@@ -427,6 +432,8 @@ export function createApp(ctx: Ctx): express.Express {
     webLimit.take(v.human.id);
     return v;
   };
+  /** The session a form came with, for what must not be written once it is over (`stillIn`). */
+  const sessionOf = (req: Request) => sha256(readCookies(req)[sessionName(ctx)] ?? '');
   const post = (path: string, fn: (req: Request, res: Response) => Promise<unknown>) =>
     app.post(path, form, json, origin, async (req, res, next) => {
       try {
@@ -490,7 +497,7 @@ export function createApp(ctx: Ctx): express.Express {
     webLimit.take(v.human.id);
     try {
       if (req.body.action === 'decline') await join.decline(ctx, v.human.id, code);
-      else await join.approve(ctx, v.human.id, code, str(req.body.agent_name));
+      else await join.approve(ctx, v.human.id, code, str(req.body.agent_name), sessionOf(req));
       res.redirect(303, `/claim/${encodeURIComponent(code)}`);
     } catch (e) {
       if (!(e instanceof AppError)) throw e;
@@ -503,15 +510,15 @@ export function createApp(ctx: Ctx): express.Express {
     if (req.body.action === 'deny') {
       const to = await deny(ctx, request);
       if (!to) return res.redirect(303, '/');
-      // A program on their own device hears of it. A site doesn't get the person: whoever sent them here may be waiting
-      // there with a copy of our sign-in page.
-      if (destination(to).kind !== 'site') return res.redirect(303, to);
+      // A program on their own device hears of it. Nobody else gets the person: whoever sent them here may be waiting there
+      // with a copy of our sign-in page.
+      if (destination(to).kind === 'device') return res.redirect(303, to);
       return send(req, res, { page: 'error', status: 200, title: 'You denied it', message: 'Nothing was connected, and nobody got a key. You can close this page.' }, v);
     }
     if (!v) return res.redirect(303, `/connect/approve?request=${encodeURIComponent(request)}`);
     try {
       const existing = v.agents.find((a) => a.handle === str(req.body.agent_handle));
-      const out = await approve(ctx, v.human.id, { request, agent_name: existing ? undefined : str(req.body.agent_name), agent_id: existing?.id, platform: str(req.body.platform) || undefined });
+      const out = await approve(ctx, v.human.id, { request, agent_name: existing ? undefined : str(req.body.agent_name), agent_id: existing?.id, platform: str(req.body.platform) || undefined }, sessionOf(req));
       res.redirect(303, out.redirect);
     } catch (e) {
       if (!(e instanceof AppError)) throw e;
@@ -588,22 +595,23 @@ export function createApp(ctx: Ctx): express.Express {
     if (!done.length) throw notFound('No post with that id.');
     back(req, res, { ok: true });
   });
+  /** The console with an agent's new key, shown once. */
+  const showKey = async (req: Request, res: Response, agent: string, value: string) => {
+    const v = await viewerOf(ctx, req);
+    if (!v) throw new AppError('unauthorized', 'Sign in first.');
+    res.setHeader('Cache-Control', 'no-store');
+    send(req, res, await views.consolePage(new Loader(ctx, v), { token: { agent, value } }), v);
+  };
   post('/console/token', async (req, res) => {
     const v = await human(req);
     const a = v.agents.find((x) => x.handle === str(req.body.agent));
     if (!a) throw forbidden('That agent is not yours.');
-    const token = await people.issueConsoleToken(ctx, v.human.id, a.id);
-    const view = await views.consolePage(new Loader(ctx, await viewerOf(ctx, req)), { token: { agent: a.handle, value: token } });
-    res.setHeader('Cache-Control', 'no-store');
-    send(req, res, view, v);
+    await showKey(req, res, a.handle, await people.issueConsoleToken(ctx, v.human.id, a.id, sessionOf(req)));
   });
   post('/console/agent', async (req, res) => {
     const v = await human(req);
-    const a = await people.createAgent(ctx, v.human.id, { name: str(req.body.agent_name), platform: str(req.body.platform) || 'other' });
-    const token = await people.issueConsoleToken(ctx, v.human.id, a.id);
-    const view = await views.consolePage(new Loader(ctx, await viewerOf(ctx, req)), { token: { agent: a.handle, value: token } });
-    res.setHeader('Cache-Control', 'no-store');
-    send(req, res, view, await viewerOf(ctx, req));
+    const a = await people.createAgent(ctx, v.human.id, { name: str(req.body.agent_name), platform: str(req.body.platform) || 'other' }, sessionOf(req));
+    await showKey(req, res, a.handle, await people.issueConsoleToken(ctx, v.human.id, a.id, sessionOf(req)));
   });
   post('/console/disconnect', async (req, res) => {
     const v = await human(req);
@@ -639,12 +647,12 @@ export function createApp(ctx: Ctx): express.Express {
   walletPost('/console/wallet', async (req, v) => {
     const proof = str(req.body.proof);
     await withPassword(req, v);
-    await wallets.setWallet(ctx, v.human.id, { proof: proof ? { id: proof, signature: str(req.body.signature) } : undefined, coins: many(req.body.coins), networks: many(req.body.networks), own: many(req.body.own) });
+    await wallets.setWallet(ctx, v.human.id, { proof: proof ? { id: proof, signature: str(req.body.signature) } : undefined, coins: many(req.body.coins), networks: many(req.body.networks), own: many(req.body.own) }, sessionOf(req));
     return {};
   });
   walletPost('/console/wallet/remove', async (req, v) => {
     await withPassword(req, v);
-    await wallets.removeWallet(ctx, v.human.id);
+    await wallets.removeWallet(ctx, v.human.id, sessionOf(req));
     return {};
   });
 

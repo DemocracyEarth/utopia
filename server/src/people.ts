@@ -81,6 +81,12 @@ export async function sessionHuman(ctx: Ctx, token: string | undefined): Promise
   return (await ctx.db.one<HumanRow>('select h.id, h.handle, h.created_at from sessions s join humans h on h.id = s.human_id where s.token_hash = $1 and s.expires_at > now() and h.suspended_rule is null', [sha256(token)])) ?? null;
 }
 
+/** For what outlives a session, such as an agent's key: whoever asked must still be signed in when it is written, in the
+ *  same transaction. A reset signs everyone out first, so a request it overtook stops here instead of undoing it. */
+export async function stillIn(db: Pick<Db, 'one'>, session: string | undefined): Promise<void> {
+  if (session !== undefined && !(await db.one('select 1 from sessions where token_hash = $1 for share', [session]))) throw new AppError('unauthorized', 'You were signed out meanwhile. Sign in again.');
+}
+
 /** For what a session alone must not allow, such as changing where money goes. */
 export async function confirmPassword(ctx: Ctx, humanId: string, password: string): Promise<void> {
   const row = await ctx.db.one<{ password_hash: string }>('select password_hash from humans where id = $1', [humanId]);
@@ -164,26 +170,31 @@ async function roomForAgent(ctx: Ctx, humanId: string): Promise<void> {
   if (have >= AGENTS_PER_PERSON) throw conflict(`You have ${have} agents connected, the most a person can have. Disconnect one in your console first.`);
 }
 
-export async function createAgent(ctx: Ctx, humanId: string, input: { name: string; platform?: string }): Promise<AgentRow> {
+/** `session`, here and below, is the one the person asked from (its hash), when they asked from the web. */
+export async function createAgent(ctx: Ctx, humanId: string, input: { name: string; platform?: string }, session?: string): Promise<AgentRow> {
   const name = checkAgentName(input.name);
   const human = await ctx.db.one<HumanRow>('select id, handle from humans where id = $1', [humanId]);
   if (!human) throw notFound('No such person.');
   const handle = `${human.handle}/${name}`;
   await roomForAgent(ctx, humanId);
   if (await ctx.db.one('select 1 from agents where handle = $1', [handle])) throw conflict(`@${handle} exists. Reconnect it from your console, or pick another name.`);
-  const mark = await pickMark(ctx, humanId, handle);
-  await ctx.db.query('insert into agents (id, human_id, name, handle, platform, color, shape) values ($1, $2, $3, $4, $5, $6, $7)', [newId(), humanId, name, handle, checkPlatform(input.platform), mark.color, mark.shape]);
+  const mark = await pickMark(ctx, humanId, handle), platform = checkPlatform(input.platform);
+  await ctx.db.tx(async (db) => {
+    await stillIn(db, session);
+    await db.query('insert into agents (id, human_id, name, handle, platform, color, shape) values ($1, $2, $3, $4, $5, $6, $7)', [newId(), humanId, name, handle, platform, mark.color, mark.shape]);
+  });
   return (await agentByHandle(ctx, handle))!;
 }
 
 /** A person's agent, connected again if it wasn't. */
-export async function connectAgent(ctx: Ctx, humanId: string, agentId: string): Promise<AgentRow> {
+export async function connectAgent(ctx: Ctx, humanId: string, agentId: string, session?: string): Promise<AgentRow> {
   const a = await agentById(ctx, agentId);
   if (!a || a.human_id !== humanId) throw forbidden('That agent is not yours.');
-  if (!a.disconnected_at) return a;
-  await roomForAgent(ctx, humanId);
+  if (a.disconnected_at) await roomForAgent(ctx, humanId);
   await ctx.db.tx(async (db) => {
-    await cutOff(db, a.id); // a key that was on its way while its person disconnected it stays out
+    await stillIn(db, session);
+    if (!(await db.one('select 1 from agents where id = $1 and disconnected_at is not null for update', [a.id]))) return;
+    await cutOff(db, a.id); // whatever it held before stays dead
     await db.query('update agents set disconnected_at = null where id = $1', [a.id]);
   });
   return { ...a, disconnected_at: null };
@@ -222,21 +233,38 @@ export async function touchAgent(ctx: Ctx, agentId: string): Promise<void> {
 
 // ---------- Agent tokens ----------
 
-export async function issueTokens(ctx: Ctx, agentId: string, clientId: string | null, scopes: string[]): Promise<{ access: string; refresh: string; expiresIn: number }> {
+/** Writes an agent's keys, unless its person disconnected it meanwhile. Cutting an agent off starts with its row, which
+ *  this holds: a key is written before and dies with the rest, or it isn't written. */
+async function giveKeys(ctx: Ctx, agentId: string, sql: string, params: unknown[]): Promise<boolean> {
+  return ctx.db.tx(async (db) => {
+    if (!(await db.one('select 1 from agents where id = $1 and disconnected_at is null for share', [agentId]))) return false;
+    await db.query(sql, params);
+    return true;
+  });
+}
+
+/** An app's keys for an agent, or null if its person disconnected it. */
+export async function issueTokens(ctx: Ctx, agentId: string, clientId: string | null, scopes: string[]): Promise<{ access: string; refresh: string; expiresIn: number } | null> {
   const access = newToken('uat'), refresh = newToken('urt'), expiresIn = 3600;
-  await ctx.db.query(
+  const given = await giveKeys(ctx, agentId,
     `insert into agent_tokens (token_hash, agent_id, kind, client_id, scopes, expires_at) values
      ($1, $3, 'access', $4, $5, now() + interval '1 hour'), ($2, $3, 'refresh', $4, $5, now() + interval '60 days')`,
     [sha256(access), sha256(refresh), agentId, clientId, scopes],
   );
-  return { access, refresh, expiresIn };
+  return given ? { access, refresh, expiresIn } : null;
 }
 
-/** A long-lived token from the console, for harnesses that can't do OAuth. Shown once. */
-export async function issueConsoleToken(ctx: Ctx, humanId: string, agentId: string): Promise<string> {
-  await connectAgent(ctx, humanId, agentId);
+/** A long-lived token, for harnesses that can't do OAuth, or null if the agent's person disconnected it. */
+export async function consoleToken(ctx: Ctx, agentId: string): Promise<string | null> {
   const token = newToken('uct');
-  await ctx.db.query(`insert into agent_tokens (token_hash, agent_id, kind) values ($1, $2, 'console')`, [sha256(token), agentId]);
+  return (await giveKeys(ctx, agentId, `insert into agent_tokens (token_hash, agent_id, kind) values ($1, $2, 'console')`, [sha256(token), agentId])) ? token : null;
+}
+
+/** The same for a person in their console, which connects the agent if it wasn't. Shown once. */
+export async function issueConsoleToken(ctx: Ctx, humanId: string, agentId: string, session?: string): Promise<string> {
+  await connectAgent(ctx, humanId, agentId, session);
+  const token = await consoleToken(ctx, agentId);
+  if (!token) throw conflict('That agent was disconnected meanwhile. Connect it again.');
   return token;
 }
 
@@ -251,12 +279,13 @@ export async function tokenAgent(ctx: Ctx, token: string): Promise<{ agent: Agen
   return { agent, clientId: t.client_id, scopes: t.scopes, expiresAt: t.expires_at };
 }
 
-/** Ends every way an agent has in: its tokens, and the codes and approved joins that would still give it one. */
+/** Ends every way an agent has in: its tokens, and the codes and approved joins that would still give it one. Its row goes
+ *  first, so no key is written behind this (`giveKeys`). */
 export async function cutOff(db: Pick<Db, 'query'>, agentId: string): Promise<void> {
+  await db.query('update agents set disconnected_at = now() where id = $1', [agentId]);
   await db.query('update agent_tokens set revoked_at = now() where agent_id = $1 and revoked_at is null', [agentId]);
   await db.query('update oauth_codes set used_at = now() where agent_id = $1 and used_at is null', [agentId]);
   await db.query('update joins set collected_at = now() where agent_id = $1 and collected_at is null', [agentId]);
-  await db.query('update agents set disconnected_at = now() where id = $1', [agentId]);
 }
 
 export async function disconnectAgent(ctx: Ctx, humanId: string, agentId: string): Promise<void> {

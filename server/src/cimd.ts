@@ -126,10 +126,15 @@ function fetchCapped(u: URL, opts: CimdOptions): Promise<string> {
 }
 
 const isStr = (v: unknown): v is string => typeof v === 'string';
-// Schemes that run or show something in the browser itself, and Android's intent:, which can open anything.
-const NOT_AN_APP = new Set(['javascript:', 'data:', 'vbscript:', 'blob:', 'file:', 'filesystem:', 'about:', 'view-source:', 'intent:']);
-/** An address a client may give: a site, or an app's own scheme. */
-export const safeUrl = (s: string): boolean => URL.canParse(s) && !NOT_AN_APP.has(new URL(s).protocol);
+// Schemes that run or show something in the browser itself, write to someone, open anything (Android's intent:), or hand an
+// address to a browser: behind one of those, a site would pass for an app on the person's device.
+const NOT_AN_APP = /^(javascript|data|vbscript|blob|file|filesystem|about|view-source|ftp|wss?|mailto|sms|tel|intent|shortcuts|googlechromes?|microsoft-edge|firefox(-focus)?|brave|opera|vivaldi|arc|edge|chrome):/;
+const CARRIES_A_SITE = /https?(:|%(25)*3a)/i;
+/** An address a client may give: a site, or an app's own kind of links. */
+export const safeUrl = (s: string): boolean => {
+  const u = URL.parse(s);
+  return !!u && (/^https?:$/.test(u.protocol) || (!NOT_AN_APP.test(u.protocol) && !CARRIES_A_SITE.test(u.href)));
+};
 
 /** Checks a fetched document against the rules for public clients. Throws CimdError. */
 export function parseMetadata(clientId: string, body: string): OAuthClientInformationFull {
