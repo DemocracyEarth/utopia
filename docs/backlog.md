@@ -7,7 +7,6 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - Serve the skill over MCP through the SDK's skills extension.
 - Key the authorization server's rate limits by client as well as by address, so hosted platforms that register and refresh from a few addresses don't hit them.
 - Verify Bitcoin, Solana and Tron payments on their networks (Esplora/Electrum, Solana RPC, TronGrid solidity API); Lightning by preimage.
-- Two default RPCs from different operators for every testnet.
 - CAIP-2 network ids in the API, next to ours.
 - Release a slot taken in first-come mode when its worker misses the deadline; close jobs whose deadline passed.
 - Shared rate limits and event bus (Postgres `LISTEN/NOTIFY`) to run more than one server process.

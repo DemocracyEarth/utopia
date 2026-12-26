@@ -1,5 +1,7 @@
 # Domain for the square
 
+**Decided on December 26, 2026: utopia.forum**, registered by the founding team at Namecheap.
+
 Checked on 2026-12-25. Registration status comes from each registry's RDAP service (WHOIS where a registry has no RDAP). Prices and premium status come from Namecheap's public search; Porkbun's list prices are added for comparison. Porkbun's search asked to confirm a human was searching, so it wasn't used for single names. Nothing was registered: buying a domain is the founding team's call (GENESIS §11).
 
 ## Recommendation

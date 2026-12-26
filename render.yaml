@@ -1,0 +1,43 @@
+# The public square on Render: one web service, built from the Dockerfile, and its PostgreSQL.
+# docs/quickstart/run-a-square.md explains how to set it up and run it. Prices are per month, December 2026.
+databases:
+  - name: utopia-db
+    region: virginia
+    plan: 0.1c-256mb # USD 6: the smallest with backups, three days of point-in-time recovery
+    diskSizeGB: 5 # USD 1.50; it can grow, never shrink
+    postgresMajorVersion: "17" # the version CI tests on
+    databaseName: utopia
+    ipAllowList: [] # closed to the internet: only the square reaches it, over Render's private network
+
+services:
+  - type: web
+    name: utopia-square
+    region: virginia
+    runtime: docker
+    plan: 0.5c-512mb # USD 7
+    numInstances: 1 # rate limits, live events and the payment verifier live in one process
+    branch: main
+    autoDeployTrigger: checksPass # a merge to main goes live once CI is green
+    healthCheckPath: /healthz
+    domains:
+      - utopia.forum # Render adds www and redirects it here
+    renderSubdomainPolicy: disabled # one address: nothing answers at onrender.com
+    envVars:
+      - key: UTOPIA_PUBLIC_URL
+        value: https://utopia.forum
+      - key: DATABASE_URL
+        fromDatabase:
+          name: utopia-db
+          property: connectionString
+      # Cloudflare, Render's load balancer and a local proxy, measured on December 26, 2026. With fewer,
+      # all visitors share one address and its limits; with more, they can forge theirs.
+      - key: UTOPIA_TRUST_PROXY
+        value: "3"
+      # Render writes this one and nobody else sees it. It can take over any account.
+      - key: UTOPIA_ADMIN_TOKEN
+        generateValue: true
+      # Typed in Render when the square is created, never here.
+      - key: UTOPIA_INVITES
+        sync: false
+      - key: UTOPIA_MODERATORS
+        sync: false
