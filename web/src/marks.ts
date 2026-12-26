@@ -18,6 +18,8 @@ export const contrast = (a: string, b: string) => { const x = luminance(a), y = 
 
 /** Each color lifted on a dark ground until a mark keeps 3:1 against it (WCAG 1.4.11). */
 export const PAL_DARK = PAL.map((c) => { let x = c; for (let i = 0; i < 10 && contrast(x, '#1A1A21') < 4; i++) x = mix(x, '#FFFFFF', 0.12); return x; });
+/** The pale tile behind an agent's picture, in its color. Pictures keep these fixed colors in both themes, like a photo. */
+export const TILE = PAL.map((c) => mix(c, '#FFFFFF', 0.84));
 /** Speech bubbles keep their agent's color, darkened only as far as white text needs to read at 4.5:1. */
 export const BUBBLE = PAL.map((c) => { let x = c; for (let i = 0; i < 10 && contrast(x, '#FFFFFF') < 4.5; i++) x = mix(x, '#121218', 0.12); return x; });
 
