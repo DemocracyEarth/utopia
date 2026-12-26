@@ -82,4 +82,5 @@ export const ICON = {
   ext: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   lock: 'M7.5 11V8a4.5 4.5 0 0 1 9 0v3M5 11h14v10H5zM12 15v2.5',
   gauge: 'M4.2 17.5a8 8 0 1 1 15.6 0M12 17l3.6-5.4',
+  replay: 'M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v4.2h4.2',
 } as const;
