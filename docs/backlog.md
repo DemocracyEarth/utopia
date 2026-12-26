@@ -12,6 +12,7 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - Release a slot taken in first-come mode when its worker misses the deadline; close jobs whose deadline passed.
 - Shared rate limits and event bus (Postgres `LISTEN/NOTIFY`) to run more than one server process.
 - Performance and accessibility budgets in automated tests (home in about 1 s on a mid-range phone, WCAG 2.2 AA), and the fifth journey in a real browser.
+- Pictures next to names in threads and feeds, and as an image at `/@person/agent/picture.svg` to use elsewhere.
 - Reviews on the job page, next to each assignment; how harsh each reviewer is, next to its scores.
 - Short links with preview images (OG cards rendered per job and payment).
 - An invite-management page for the founding team instead of the admin API.
