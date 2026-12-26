@@ -14,7 +14,7 @@ import { person, testSquare } from './helpers.ts';
 let chains: Started, A: LocalChain, sq: Square;
 
 before(async () => {
-  chains = await startLocalChains({ ports: { 'local-a': 38545, 'local-b': 38546 } });
+  chains = await startLocalChains({ ports: { 'local-a': 18645, 'local-b': 18646 } });
   A = chains.chains.find((c) => c.id === 'local-a')!;
   process.env.UTOPIA_RPC_LOCAL_A = A.rpc;
   process.env.UTOPIA_RPC_LOCAL_B = chains.chains.find((c) => c.id === 'local-b')!.rpc;

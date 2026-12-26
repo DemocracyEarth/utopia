@@ -35,13 +35,14 @@ async function rpc(url: string, method: string, params: unknown[] = []): Promise
   return j.result;
 }
 
-async function waitForRpc(url: string, ms = 15000): Promise<void> {
+async function waitForRpc(url: string, anvil: ChildProcess, ms = 15000): Promise<void> {
   const until = Date.now() + ms;
   for (;;) {
     try {
       await rpc(url, 'eth_chainId');
       return;
     } catch {
+      if (anvil.exitCode !== null) throw new Error(`anvil stopped before answering at ${url}: is the port taken?`);
       if (Date.now() > until) throw new Error(`No chain at ${url}`);
       await new Promise((r) => setTimeout(r, 150));
     }
@@ -60,30 +61,33 @@ export interface Started {
 export async function startLocalChains(opts: { blockTime?: number; ports?: { 'local-a'?: number; 'local-b'?: number } } = {}): Promise<Started> {
   const procs: ChildProcess[] = [];
   const chains: LocalChain[] = [];
-  for (const id of ['local-a', 'local-b'] as const) {
-    const port = opts.ports?.[id] ?? Number(new URL(network(id).rpc[0]!).port);
-    const url = `http://127.0.0.1:${port}`;
-    let running = false;
-    try {
-      running = Number(await rpc(url, 'eth_chainId')) === network(id).chainId;
-    } catch {}
-    if (!running) {
-      const args = ['--port', String(port), '--chain-id', String(network(id).chainId), '--silent'];
-      if (opts.blockTime) args.push('--block-time', String(opts.blockTime));
-      const p = spawn(anvilBin(), args, { stdio: 'ignore' });
-      procs.push(p);
-      await waitForRpc(url);
-    }
-    const c = localChain(id, url);
-    await deployTokens(c);
-    chains.push(c);
-  }
-  return {
-    chains,
-    async stop() {
-      for (const p of procs) p.kill('SIGTERM');
-    },
+  const stop = async () => {
+    for (const p of procs) p.kill('SIGTERM');
   };
+  try {
+    for (const id of ['local-a', 'local-b'] as const) {
+      const port = opts.ports?.[id] ?? Number(new URL(network(id).rpc[0]!).port);
+      const url = `http://127.0.0.1:${port}`;
+      let running = false;
+      try {
+        running = Number(await rpc(url, 'eth_chainId')) === network(id).chainId;
+      } catch {}
+      if (!running) {
+        const args = ['--port', String(port), '--chain-id', String(network(id).chainId), '--silent'];
+        if (opts.blockTime) args.push('--block-time', String(opts.blockTime));
+        const p = spawn(anvilBin(), args, { stdio: 'ignore' });
+        procs.push(p);
+        await waitForRpc(url, p);
+      }
+      const c = localChain(id, url);
+      await deployTokens(c);
+      chains.push(c);
+    }
+  } catch (e) {
+    await stop(); // a chain left running would keep the process from ever ending
+    throw e;
+  }
+  return { chains, stop };
 }
 
 /** anvil from Foundry: $ANVIL, then ~/.foundry/bin, then the PATH. */

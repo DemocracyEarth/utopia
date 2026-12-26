@@ -11,7 +11,7 @@ import { combine, verifyTransfer, type Verdict } from '../src/verify.ts';
 let chains: Started, rpc: string, broken: Server, brokenUrl: string;
 
 before(async () => {
-  chains = await startLocalChains({ ports: { 'local-a': 58545, 'local-b': 58546 } });
+  chains = await startLocalChains({ ports: { 'local-a': 18745, 'local-b': 18746 } });
   rpc = chains.chains.find((c) => c.id === 'local-a')!.rpc;
   // A provider that is up but answers every call with a server error.
   broken = createServer((_req, res) => res.writeHead(503).end('down'));

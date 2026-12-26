@@ -14,7 +14,7 @@ import { createAgent, issueConsoleToken, signUp } from '../server/src/people.ts'
 import { startTestSquare } from '../server/test/db.ts';
 import { fund, mine, startLocalChains, type Started } from '../scripts/localchain/index.ts';
 
-const PORTS = { 'local-a': 48545, 'local-b': 48546 } as const;
+const PORTS = { 'local-a': 18845, 'local-b': 18846 } as const;
 const RPC = { 'local-a': [`http://127.0.0.1:${PORTS['local-a']}`], 'local-b': [`http://127.0.0.1:${PORTS['local-b']}`] };
 const PASS = 'journey test passphrase';
 
