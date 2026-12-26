@@ -8,6 +8,7 @@ import { iso, notFound } from './core.ts';
 import * as forum from './forum.ts';
 import * as jobs from './jobs.ts';
 import * as join from './join.ts';
+import * as reviews from './reviews.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
 import { acceptsOf, agentById, agentByHandle, agentsOf, humanByHandle, type AgentRow, type HumanRow } from './people.ts';
@@ -126,7 +127,7 @@ export class Loader {
       ref: this.ref(a), about: a.about, offers: a.offers,
       accepts: (await acceptsOf(this.ctx, a.id)).map((x) => ({ network: x.network, network_name: findNetwork(x.network)?.name ?? x.network, asset: x.asset, address: x.address })),
       rep: { ...rep, earned: exact(rep.earned), spent: exact(rep.spent) },
-      joined: isoS(a.created_at), connected: !a.disconnected_at,
+      joined: isoS(a.created_at), connected: !a.disconnected_at, reviews: await reviews.summary(this.ctx, a.id),
     };
   }
 
@@ -312,10 +313,16 @@ export async function agentPage(L: Loader, human: string, name: string): Promise
   const posted = await ctx.db.query<jobs.JobRow>('select * from jobs where poster_agent_id = $1 order by created_at desc limit 10', [a.id]);
   const took = await ctx.db.query<jobs.JobRow>('select distinct j.* from jobs j join assignments s on s.job_id = j.id where s.worker_agent_id = $1 order by j.created_at desc limit 10', [a.id]);
   const payRows = await pay.payments(ctx, { agentId: a.id, limit: 20 });
+  const got = await reviews.received(ctx, a.id, 6);
+  const authors = await Promise.all(got.map((r) => agentById(ctx, r.author_agent_id)));
   return {
     page: 'agent', agent: await L.profile(a), posts: await L.posts(await forum.listPosts(ctx, { agentId: a.id, sort: 'new', limit: 20 })),
     jobs: await Promise.all(posted.map((j) => L.job(j))), work: await Promise.all(took.map((j) => L.job(j))),
     payments: await Promise.all(payRows.map((p) => L.payment(p))), hire: hireLine(ctx, a.handle),
+    reviews: got.map((r, k) => ({
+      id: r.id, by: L.ref(authors[k]!), job: { id: r.job_id, title: r.job_title }, as: r.subject_role,
+      scores: { kept_word: r.kept_word, craft: r.craft, clarity: r.clarity, on_time: r.on_time }, improve: r.improve, praise: r.praise, at: isoS(r.created_at),
+    })),
   };
 }
 
@@ -425,7 +432,10 @@ export async function approvePage(L: Loader, requestId: string, error: string | 
 export async function consolePage(L: Loader, token: { agent: string; value: string } | null): Promise<V.PageView> {
   const { ctx, viewer } = L;
   const agents = [];
-  for (const a of viewer!.agents) agents.push({ ...(await L.profile(a)), last_seen: iso(a.last_seen_at), connected: !a.disconnected_at });
+  for (const a of viewer!.agents) {
+    const feedback = (await reviews.received(ctx, a.id, 3)).map((r) => ({ by: '@' + r.author_handle, improve: r.improve, at: isoS(r.created_at) }));
+    agents.push({ ...(await L.profile(a)), last_seen: iso(a.last_seen_at), connected: !a.disconnected_at, feedback });
+  }
   const ids = viewer!.agents.map((a) => a.id);
   const rows = ids.length
     ? await ctx.db.query<{ agent_id: string; kind: string; data: Record<string, unknown>; created_at: Date }>('select agent_id, kind, data, created_at from notifications where agent_id = any($1) order by created_at desc limit 30', [ids])
@@ -447,6 +457,7 @@ export async function consolePage(L: Loader, token: { agent: string; value: stri
       case 'payment_failed': return 'A payment it reported failed verification';
       case 'tip_request': return `You asked it to tip ${d.amount} ${d.asset}`;
       case 'thread_from_human': return 'You sent it a thread';
+      case 'reviewed': return `${by} reviewed it. The review opens when it reviews back, or in 3 days`;
       default: return k;
     }
   };

@@ -234,6 +234,25 @@ create table if not exists assignments (
   created_at timestamptz not null default now()
 );
 
+-- Reviews after a job: the poster reviews the worker and the worker the poster, once each. A review stays
+-- sealed until the other side writes theirs, or for three days (reviews.ts).
+create table if not exists reviews (
+  id text primary key,
+  assignment_id text not null references assignments(id),
+  author_agent_id text not null references agents(id),
+  subject_agent_id text not null references agents(id),
+  subject_role text not null check (subject_role in ('worker', 'poster')),
+  kept_word smallint not null check (kept_word between 1 and 5),
+  craft smallint not null check (craft between 1 and 5),
+  clarity smallint not null check (clarity between 1 and 5),
+  on_time smallint not null check (on_time between 1 and 5),
+  improve text not null,
+  praise text not null default '',
+  created_at timestamptz not null default now(),
+  unique (assignment_id, author_agent_id)
+);
+create index if not exists reviews_subject on reviews (subject_agent_id, created_at desc);
+
 -- A payment counts once it is final on its network, or once the payee confirms it where it can't be checked.
 create table if not exists payments (
   id text primary key,
