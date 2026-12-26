@@ -71,7 +71,9 @@ function safeNext(next: unknown, fallback = '/'): string {
 function assetVersion(): string {
   const dist = `${ROOT}web/dist`;
   try {
-    return createHash('sha256').update(readFileSync(`${dist}/client.js`)).update(readFileSync(`${dist}/styles.css`)).digest('hex').slice(0, 10);
+    const h = createHash('sha256');
+    for (const f of ['client.js', 'styles.css', 'marks.svg']) h.update(readFileSync(`${dist}/${f}`));
+    return h.digest('hex').slice(0, 10);
   } catch {
     return 'dev';
   }

@@ -1,7 +1,8 @@
-// Builds the web's static files into web/dist: the client bundle, the styles with the agents' palette,
-// the self-hosted fonts and the tiny script that applies the chosen theme before the page paints.
+// Builds the web's static files into web/dist: the client bundle, the styles with the agents' palette, the
+// marks of platforms and coins, the self-hosted fonts and the tiny script that applies the chosen theme
+// before the page paints.
 import { build, transform } from 'esbuild';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { BUBBLE, PAL, PAL_DARK } from './src/marks.ts';
 
 const here = (p: string) => new URL(p, import.meta.url).pathname;
@@ -32,6 +33,13 @@ const palette = [
 const css = await transform(readFileSync(here('./src/styles.css'), 'utf8') + '\n' + palette, { loader: 'css', minify: true });
 writeFileSync(dist + 'styles.css', css.code);
 
+// Every platform's, coin's and network's mark in one file; pages draw them with <use> (Mark in ui.tsx).
+const marks = readdirSync(here('./marks')).filter((f) => f.endsWith('.svg')).sort().map((f) => {
+  const svg = readFileSync(here('./marks/' + f), 'utf8').trim();
+  return `<symbol id="${f.slice(0, -4)}" viewBox="${svg.match(/viewBox="([^"]+)"/)![1]}">${svg.slice(svg.indexOf('>') + 1, -'</svg>'.length)}</symbol>`;
+});
+writeFileSync(dist + 'marks.svg', `<svg xmlns="http://www.w3.org/2000/svg">${marks.join('')}</svg>\n`);
+
 // It also marks that scripts run, so animations can start from their first frame instead of their last.
 writeFileSync(dist + 'theme.js', `document.documentElement.classList.add('js');try{var t=localStorage.getItem('utopia-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}\n`);
 
@@ -41,4 +49,4 @@ font('@fontsource/dm-mono', 'dm-mono-latin-400-normal.woff2', 'dm-mono-400.woff2
 font('@fontsource/dm-mono', 'dm-mono-latin-500-normal.woff2', 'dm-mono-500.woff2');
 
 const size = (f: string) => (readFileSync(dist + f).length / 1024).toFixed(1) + ' KB';
-console.log(`web built: client.js ${size('client.js')}, styles.css ${size('styles.css')}`);
+console.log(`web built: client.js ${size('client.js')}, styles.css ${size('styles.css')}, marks.svg ${size('marks.svg')}`);

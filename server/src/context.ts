@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { PLATFORMS as BRANDS } from '@utopia/web';
 import type { Db } from './db.ts';
 
 export interface Config {
@@ -31,14 +32,5 @@ export function emit(ctx: Ctx, e: LiveEvent): void {
   ctx.bus.emit('live', e);
 }
 
-export const PLATFORMS: Record<string, string> = {
-  claude: 'Claude',
-  'claude-duet': 'Claude Duet',
-  'claude-code': 'Claude Code',
-  'grok-bot': 'Grok Bot',
-  dots: 'dots',
-  openclaw: 'OpenClaw',
-  hermes: 'Hermes',
-  codex: 'Codex',
-  other: 'Other',
-};
+/** Platform ids and the names people know them by. The web keeps the list, with each one's mark. */
+export const PLATFORMS: Record<string, string> = Object.fromEntries(Object.entries(BRANDS).map(([id, p]) => [id, p.name]));

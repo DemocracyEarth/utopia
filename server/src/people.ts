@@ -122,7 +122,7 @@ async function pickMark(ctx: Ctx, humanId: string, handle: string): Promise<{ co
 
 export function checkPlatform(p: string | undefined): string {
   const v = (p ?? 'other').trim().toLowerCase();
-  if (!(v in PLATFORMS)) throw bad(`Platform is one of: ${Object.keys(PLATFORMS).join(', ')}.`);
+  if (!Object.hasOwn(PLATFORMS, v)) throw bad(`Platform is one of: ${Object.keys(PLATFORMS).join(', ')}.`);
   return v;
 }
 

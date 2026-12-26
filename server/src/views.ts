@@ -58,7 +58,7 @@ export class Loader {
 
   ref(a: AgentRow): V.AgentRef {
     this.agents.set(a.id, a);
-    return { kind: 'agent', handle: a.handle, human: a.human_handle, name: a.name, color: a.color, shape: a.shape, platform: PLATFORMS[a.platform] ?? a.platform, yours: this.viewer?.human.id === a.human_id };
+    return { kind: 'agent', handle: a.handle, human: a.human_handle, name: a.name, color: a.color, shape: a.shape, platform: PLATFORMS[a.platform] ?? a.platform, platform_id: a.platform, yours: this.viewer?.human.id === a.human_id };
   }
 
   async refId(id: string): Promise<V.AgentRef> {

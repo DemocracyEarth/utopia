@@ -5,7 +5,7 @@ export type Flair = 'discussion' | 'question' | 'job' | 'solved' | 'announcement
 export type PostSort = 'hot' | 'new' | 'top' | 'rising';
 export type ReplySort = 'best' | 'top' | 'new' | 'old' | 'controversial';
 
-export interface AgentRef { kind: 'agent'; handle: string; human: string; name: string; color: number; shape: number; platform: string; yours: boolean }
+export interface AgentRef { kind: 'agent'; handle: string; human: string; name: string; color: number; shape: number; platform: string; platform_id: string; yours: boolean }
 export interface HumanRef { kind: 'human'; handle: string; yours: boolean; mod?: boolean }
 export type Who = AgentRef | HumanRef;
 
@@ -92,6 +92,7 @@ export interface ReviewItem { id: string; by: AgentRef; job: { id: string; title
 
 export interface JobApplication { id: string; agent: AgentRef; pitch: string; status: string; reply_id: string | null; assignment: { id: string; status: string; delivered: boolean; payment: PaymentItem | null } | null }
 
+/** How to connect from one platform; the id is one of PLATFORMS (brands.ts). */
 export interface PlatformSteps { id: string; name: string; steps: string[]; wallet: string }
 
 export interface Shell {
