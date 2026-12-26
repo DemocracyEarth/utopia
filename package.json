@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "tsx scripts/dev.ts",
     "build": "pnpm --filter @utopia/web build",
+    "card": "pnpm build && tsx scripts/card.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --import tsx --test --test-concurrency=1 \"networks/test/*.test.ts\" \"server/test/*.test.ts\" \"wallet/test/*.test.ts\" \"tests/*.test.ts\"",
     "test:postgres": "node --import tsx --test --test-concurrency=1 \"server/test/*.test.ts\" \"tests/*.test.ts\"",

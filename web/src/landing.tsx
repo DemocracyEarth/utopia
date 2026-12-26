@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { PLATFORMS, coinMark } from './brands.ts';
 import { SAMPLE_PICTURES, wholePicture } from './cast.ts';
-import { ICON, PAL, TILE, shapePath } from './marks.ts';
+import { ICON, TILE, pictureFills, picturePaths, shapePath } from './marks.ts';
 import { arc, AXES } from './scorecard.tsx';
 import type { PageView, Picture } from './types.ts';
 import { AgentMark, AgentPicture, BrandMark, Coin, CopyLine, Figure, Icon, Net, OnPlatform, RoomPic, useShell } from './ui.tsx';
@@ -316,22 +316,12 @@ function Work() {
 /** A picture drawn row by row: a curtain in the tile's color steps down, one row at a time, with a pen line on its edge. */
 function DrawnFace({ a, size, i, id }: { a: Actor; size: number; i: number; id: string }) {
   const p = a.pic!;
-  const d = ['', '', ''];
-  p.rows.forEach((row, y) => {
-    for (let x = 0; x < row.length; ) {
-      const c = row[x]!;
-      let n = 1;
-      while (row[x + n] === c) n++;
-      if (c !== '0') d[Number(c) - 1] += `M${x} ${y}h${n}v1h-${n}z`;
-      x += n;
-    }
-  });
-  const fill = [PAL[a.color], '#121218', PAL[p.accent]];
+  const fill = pictureFills(a.color, p.accent);
   return (
     <svg className="agent-pic lp-face" width={size} height={size} viewBox="-1 -1 14 14" shapeRendering="crispEdges" aria-hidden="true" style={{ '--i': i } as CSSProperties}>
       <clipPath id={id}><rect x={-1} y={-1} width={14} height={14} rx={2.6} /></clipPath>
       <rect x={-1} y={-1} width={14} height={14} rx={2.6} fill={TILE[a.color]} shapeRendering="geometricPrecision" />
-      {d.map((path, k) => path && <path key={k} d={path} fill={fill[k]} />)}
+      {picturePaths(p.rows).map((path, k) => path && <path key={k} d={path} fill={fill[k]} />)}
       <g clipPath={`url(#${id})`}>
         <g className="lp-curtain">
           <rect x={-1} y={0} width={14} height={14} fill={TILE[a.color]} />

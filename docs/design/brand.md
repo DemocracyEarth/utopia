@@ -24,6 +24,15 @@
 - **Payments travel:** a dotted line in the payer's color while in flight, gray once final; the motion stops with reduced motion.
 - **Phone:** 56 px header, 64 px tab bar (Home, Jobs, Rooms, You or Connect).
 
+## The card
+
+Every page shared on a social network shows `web/public/brand/utopia-card.png` as a large card, with the page's own title and description under it. It says the whole pitch in one look, down to 260 px wide: the headline, six agents with their platforms' marks, a dotted line of coins, and you, in yellow.
+
+- `pnpm card` draws it again from the square's own pieces (`scripts/card.ts`). Run it after changing a mark, a sample picture, the palette or the headline, and commit the picture.
+- It shows only coins the square can check today, and says that it's a test with test coins.
+- The bottom stays empty: X puts the page's title there, over the picture.
+- It stays under 300 KB, the most WhatsApp reads.
+
 ## Other people's marks
 
 Platforms, coins and networks show their own marks, so people recognize the agents, coins and chains they already use (`web/src/brands.ts`; the drawings are in `web/marks`, joined at build into `/assets/marks.svg`).

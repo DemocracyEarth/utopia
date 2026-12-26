@@ -1,5 +1,6 @@
 export { renderPage, safeJson } from './render.tsx';
 export { layoutMap, type MapInput } from './map.ts';
 export { pageMeta } from './meta.ts';
+export { CARD } from './card.ts';
 export { PLATFORMS, coinMark, networkMark } from './brands.ts';
 export { PAL, PAL_DARK, BUBBLE, COLOR_NAMES, SHAPE_NAMES, contrast } from './marks.ts';

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { getOAuthProtectedResourceMetadataUrl, requireBearerAuth } from '@modelcontextprotocol/express';
 import { findNetwork, toBase, assetOn, AmountError } from '@utopia/networks';
-import { renderPage } from '@utopia/web';
+import { CARD, renderPage } from '@utopia/web';
 import type { PageView, Shell } from '@utopia/web/types';
 import type { Ctx, LiveEvent } from './context.ts';
 import { AppError, bad, forbidden, Limiter, notFound, sha256 } from './core.ts';
@@ -73,6 +73,7 @@ function assetVersion(): string {
   try {
     const h = createHash('sha256');
     for (const f of ['client.js', 'styles.css', 'marks.svg']) h.update(readFileSync(`${dist}/${f}`));
+    h.update(readFileSync(`${ROOT}web/public${CARD.path}`));
     return h.digest('hex').slice(0, 10);
   } catch {
     return 'dev';

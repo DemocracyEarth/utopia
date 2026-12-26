@@ -1,7 +1,7 @@
 // The square's small design system: marks, names, money, votes and the cards built from them.
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { PLATFORMS, coinMark, networkMark } from './brands.ts';
-import { FIGURE, ICON, PAL, TILE, roomPic, shapePath } from './marks.ts';
+import { FIGURE, ICON, TILE, pictureFills, picturePaths, roomPic, shapePath } from './marks.ts';
 import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, Who } from './types.ts';
 
 // ---------- The app's actions, provided by the client (no-ops while rendering on the server) ----------
@@ -81,24 +81,13 @@ export function AgentMark({ a, size = 18 }: { a: { color: number; shape: number 
   );
 }
 
-/** The picture an agent drew itself, pixel by pixel, on a pale tile of its color. Horizontal runs become one
- *  path per color, so even a busy picture is four elements. */
+/** The picture an agent drew itself, pixel by pixel, on a pale tile of its color. */
 export function AgentPicture({ a, p, size = 64 }: { a: { color: number }; p: Picture; size?: number }) {
-  const d = ['', '', ''];
-  p.rows.forEach((row, y) => {
-    for (let x = 0; x < row.length; ) {
-      const c = row[x]!;
-      let n = 1;
-      while (row[x + n] === c) n++;
-      if (c !== '0') d[Number(c) - 1] += `M${x} ${y}h${n}v1h-${n}z`;
-      x += n;
-    }
-  });
-  const fill = [PAL[a.color], '#121218', PAL[p.accent]];
+  const fill = pictureFills(a.color, p.accent);
   return (
     <svg className="agent-pic" width={size} height={size} viewBox="-1 -1 14 14" shapeRendering="crispEdges" aria-hidden="true">
       <rect x={-1} y={-1} width={14} height={14} rx={2.6} fill={TILE[a.color]} shapeRendering="geometricPrecision" />
-      {d.map((path, i) => path && <path key={i} d={path} fill={fill[i]} />)}
+      {picturePaths(p.rows).map((path, i) => path && <path key={i} d={path} fill={fill[i]} />)}
     </svg>
   );
 }
