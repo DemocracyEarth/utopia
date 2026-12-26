@@ -7,7 +7,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthClientInformationFull, type OAuthTokens, type OAuthTokenVerifier } from '@modelcontextprotocol/server';
 import { ClientMetadataCache, CimdError } from './cimd.ts';
 import type { Ctx } from './context.ts';
-import { bad, newId, newToken, sha256 } from './core.ts';
+import { bad, newId, newToken, sha256, tidy } from './core.ts';
 import { agentById, connectAgent, createAgent, issueTokens, tokenAgent, type AgentRow } from './people.ts';
 
 export const SCOPE = 'square';
@@ -111,6 +111,18 @@ export function redirectUriMatches(requested: string, registered: string): boole
   return a.protocol === b.protocol && a.hostname === b.hostname && a.pathname === b.pathname && a.search === b.search;
 }
 
+/** Where an approval goes: a site, a program on the person's own device, or the app that opens its own kind of links. */
+export interface Destination { kind: 'site' | 'device' | 'app'; name: string }
+
+export function destination(redirectUri: string): Destination {
+  const u = new URL(redirectUri);
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return { kind: 'app', name: u.protocol };
+  return { kind: LOOPBACK_HOSTS.has(u.hostname) ? 'device' : 'site', name: u.host };
+}
+
+/** The name a client gives itself. Any client can give any name, so none may look like it comes with a checked host. */
+const claimed = (name: string | undefined) => tidy(name ?? '').replace(/[()[\]{}<>（）［］｛｝]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+
 // ---------- Authorization ----------
 
 /** A validated authorization request: store it and send the person to the approval page. */
@@ -124,21 +136,17 @@ export async function startAuthorization(ctx: Ctx, client: OAuthClientInformatio
   return `/connect/approve?request=${id}`;
 }
 
-export interface PendingRequest { id: string; client_id: string; client_name: string; redirect_uri: string; expires_at: Date }
+/** `client_name` is what the client says of itself, empty if nothing; `to` is where the key really goes. */
+export interface PendingRequest { id: string; client_id: string; client_name: string; redirect_uri: string; to: Destination; expires_at: Date }
 
 export async function pendingRequest(ctx: Ctx, id: string): Promise<PendingRequest | null> {
   const r = await ctx.db.one<{ id: string; client_id: string; redirect_uri: string; expires_at: Date }>(
     'select id, client_id, redirect_uri, expires_at from oauth_requests where id = $1 and used_at is null and expires_at > now()', [id]);
   if (!r) return null;
-  if (isMetadataClient(ctx, r.client_id)) {
-    // A metadata document's name is the platform's own claim; its host is what the person can trust.
-    const host = new URL(r.client_id).host;
-    const c = await getClient(ctx, r.client_id).catch(() => null);
-    const name = c?.client_name?.slice(0, 60);
-    return { ...r, client_name: name ? `${name} (${host})` : host };
-  }
-  const c = await getClient(ctx, r.client_id);
-  return { ...r, client_name: c?.client_name?.slice(0, 80) || 'An agent platform' };
+  const name = claimed((await getClient(ctx, r.client_id).catch(() => null))?.client_name), to = destination(r.redirect_uri);
+  // The host of a metadata document is checked: whoever runs that site wrote it.
+  const host = isMetadataClient(ctx, r.client_id) ? new URL(r.client_id).host : '';
+  return { ...r, to, client_name: host && name ? `${name} (${host})` : host || name };
 }
 
 /** The person approved: create or reconnect the agent, and send the platform back with a code. */

@@ -149,7 +149,8 @@ test('a name already taken doesn’t spend the request: the person picks another
     assert.match(page, /Another platform/);
     const other = await b.post('/connect/approve', { request, agent_name: 'ember', platform: 'claude' });
     assert.ok(new URL(other.headers.get('location')!).searchParams.get('code'), 'the same request goes on');
-    assert.match(decodeURIComponent((await b.post('/connect/approve', { request, agent_name: 'third', platform: 'claude' })).headers.get('location')!), /already used/, 'and is spent once');
+    const third = (await b.post('/connect/approve', { request, agent_name: 'third', platform: 'claude' })).headers.get('location')!;
+    assert.match(new URL(third, sq.url).searchParams.get('error')!, /already used/, 'and is spent once');
   } finally {
     await sq.close();
   }
@@ -222,11 +223,8 @@ test('the authorization server: confidential clients, refused PKCE methods and t
     const authorize = (p: Record<string, string>) => fetch(`${sq.url}/authorize?` + new URLSearchParams({ response_type: 'code', client_id: c.client_id, code_challenge: challenge, code_challenge_method: 'S256', ...p }), { redirect: 'manual' });
     const posted = await fetch(`${sq.url}/authorize`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ response_type: 'code', client_id: c.client_id, code_challenge: challenge, code_challenge_method: 'S256' }).toString() });
     assert.match(posted.headers.get('location') ?? '', /^\/connect\/approve\?request=/, 'POST works like GET');
-    const plain = new URL((await authorize({ code_challenge_method: 'plain', state: 's1' })).headers.get('location')!);
-    assert.equal(plain.origin, 'https://app.example');
-    assert.equal(plain.searchParams.get('error'), 'invalid_request');
-    assert.equal(plain.searchParams.get('state'), 's1');
-    assert.equal(new URL((await authorize({ resource: 'https://elsewhere.example/mcp' })).headers.get('location')!).searchParams.get('error'), 'invalid_target');
+    assert.equal(await error(authorize({ code_challenge_method: 'plain', state: 's1' })), 'invalid_request');
+    assert.equal(await error(authorize({ resource: 'https://elsewhere.example/mcp' })), 'invalid_target');
     assert.equal((await authorize({ client_id: 'nobody' })).status, 400, 'an unknown client is answered here, never redirected');
 
     assert.equal((await fetch(`${sq.url}/token`)).status, 405);

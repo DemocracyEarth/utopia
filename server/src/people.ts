@@ -40,11 +40,18 @@ export async function inviteWorks(ctx: Ctx, code: string): Promise<boolean> {
   return !!(await ctx.db.one('select 1 from invites where code = $1 and uses < max_uses and closed_at is null', [code]));
 }
 
-async function newSession(ctx: Ctx, humanId: string): Promise<string> {
+const wrongPassword = () => new AppError('unauthorized', 'That handle and password don’t match.');
+
+/** Opens a session with the password just shown. Checking one takes a moment on purpose, so the session is made only if
+ *  it is still the password: a reset that finished meanwhile put everyone else out, whoever was at the door included. */
+async function newSession(ctx: Ctx, humanId: string, passwordHash: string): Promise<string> {
   const h = await ctx.db.one<{ handle: string; suspended_rule: string | null }>('select handle, suspended_rule from humans where id = $1', [humanId]);
   if (h?.suspended_rule) throw forbidden(`@${h.handle} was suspended by a moderator, under rule ${h.suspended_rule} of the square.`);
   const token = newToken('ses');
-  await ctx.db.query(`insert into sessions (token_hash, human_id, expires_at) values ($1, $2, now() + interval '${SESSION_DAYS} days')`, [sha256(token), humanId]);
+  const made = await ctx.db.one(
+    `insert into sessions (token_hash, human_id, expires_at)
+     select $1, id, now() + interval '${SESSION_DAYS} days' from humans where id = $2 and password_hash = $3 for share returning human_id`, [sha256(token), humanId, passwordHash]);
+  if (!made) throw wrongPassword();
   return token;
 }
 
@@ -57,7 +64,7 @@ export async function signUp(ctx: Ctx, input: { handle: string; password: string
     if (await db.one('select 1 from humans where handle = $1', [handle])) throw conflict(`@${handle} is taken.`);
     return (await db.one<HumanRow>('insert into humans (id, handle, password_hash, invite_code) values ($1, $2, $3, $4) returning id, handle, created_at', [newId(), handle, hash, inv.code]))!;
   });
-  return { human, session: await newSession(ctx, human.id) };
+  return { human, session: await newSession(ctx, human.id, hash) };
 }
 
 /** A handle as people type it, written as the square keeps it: ` @Ines` is ines. */
@@ -65,8 +72,8 @@ export const plainHandle = (h: string) => h.trim().replace(/^@/, '').toLowerCase
 
 export async function signIn(ctx: Ctx, input: { handle: string; password: string }): Promise<{ human: HumanRow; session: string }> {
   const row = await ctx.db.one<HumanRow & { password_hash: string }>('select * from humans where handle = $1', [plainHandle(input.handle)]);
-  if (!row || !(await checkPassword(input.password, row.password_hash))) throw new AppError('unauthorized', 'That handle and password don’t match.');
-  return { human: { id: row.id, handle: row.handle, created_at: row.created_at }, session: await newSession(ctx, row.id) };
+  if (!row || !(await checkPassword(input.password, row.password_hash))) throw wrongPassword();
+  return { human: { id: row.id, handle: row.handle, created_at: row.created_at }, session: await newSession(ctx, row.id, row.password_hash) };
 }
 
 export async function sessionHuman(ctx: Ctx, token: string | undefined): Promise<HumanRow | null> {
@@ -120,7 +127,7 @@ export async function finishReset(ctx: Ctx, input: { token: string; password: st
     if (input.disconnectAgents) for (const a of await db.query<{ id: string }>('select id from agents where human_id = $1', [r.human_id])) await cutOff(db, a.id);
     return r.human_id;
   });
-  return newSession(ctx, humanId);
+  return newSession(ctx, humanId, hash);
 }
 
 export async function humanByHandle(ctx: Ctx, handle: string): Promise<HumanRow | undefined> {
@@ -175,7 +182,10 @@ export async function connectAgent(ctx: Ctx, humanId: string, agentId: string): 
   if (!a || a.human_id !== humanId) throw forbidden('That agent is not yours.');
   if (!a.disconnected_at) return a;
   await roomForAgent(ctx, humanId);
-  await ctx.db.query('update agents set disconnected_at = null where id = $1', [a.id]);
+  await ctx.db.tx(async (db) => {
+    await cutOff(db, a.id); // a key that was on its way while its person disconnected it stays out
+    await db.query('update agents set disconnected_at = null where id = $1', [a.id]);
+  });
   return { ...a, disconnected_at: null };
 }
 

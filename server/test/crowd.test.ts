@@ -148,7 +148,7 @@ test('guessing a password from one place doesn’t keep its person out, however 
   const behind = await startTestSquare({ port: 0, dev: true, trustProxy: 1, invites: [INVITE], verifyIntervalMs: 60_000 });
   const signIn = async (from: string, handle: string, password: string) => {
     const res = await fetch(behind.url + '/signin', { method: 'POST', redirect: 'manual', headers: { origin: behind.url, 'x-forwarded-for': from }, body: new URLSearchParams({ handle, password }) });
-    return res.headers.getSetCookie().some((c) => c.startsWith('utopia_session=ses_')) ? 'in' : decodeURIComponent(res.headers.get('location')!);
+    return res.headers.getSetCookie().some((c) => c.startsWith('utopia_session=ses_')) ? 'in' : new URL(res.headers.get('location')!, behind.url).searchParams.get('error')!;
   };
   try {
     await person(behind, 'mona');

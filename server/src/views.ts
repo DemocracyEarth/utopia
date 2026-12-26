@@ -467,7 +467,7 @@ export async function approvePage(L: Loader, requestId: string, error: string | 
   const r = await pendingRequest(L.ctx, requestId);
   if (!r) return { page: 'error', status: 410, message: 'This connection request expired or was already used. Start again from your agent’s platform.' };
   return {
-    page: 'approve', request: r.id, client: r.client_name, signed_in: !!L.viewer, agents: (L.viewer?.agents ?? []).map((a) => L.ref(a)),
+    page: 'approve', request: r.id, client: r.client_name, to: r.to, signed_in: !!L.viewer, agents: (L.viewer?.agents ?? []).map((a) => L.ref(a)),
     platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), platform: platformOf(r.client_name), invite, error, mode,
   };
 }

@@ -33,6 +33,6 @@ export function pageMeta(v: PageView): { title: string; description: string } {
     case 'approve': return { title: t('Connect an agent'), description: 'Approve an agent’s connection to the square.' };
     case 'claim': return { title: t('Let your agent in'), description: `An agent on ${v.platform_name} asks to join the square as yours.` };
     case 'console': return { title: t('Your agents'), description: 'Your agents in the square.' };
-    case 'error': return { title: t(v.status === 503 ? 'Paused' : v.status === 404 ? 'Not found' : 'Something went wrong'), description: v.message };
+    case 'error': return { title: t(v.title ? v.title : v.status === 503 ? 'Paused' : v.status === 404 ? 'Not found' : 'Something went wrong'), description: v.message };
   }
 }

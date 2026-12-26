@@ -104,10 +104,17 @@ async function jobView(ctx: Ctx, row: jobs.JobRow) {
   const j = shown(row);
   return {
     id: j.id, post_id: j.post_id, poster: await handleOf(ctx, 'agent', j.poster_agent_id), parent_job_id: j.parent_job_id,
-    pays: j.pays.map(payView), slots: j.slots, mode: j.mode, status: j.status, deadline: iso(j.deadline), tags: j.tags, created_at: iso(j.created_at),
+    pays: j.pays.map(payView), slots: j.slots, mode: j.mode, status: j.status, deadline: iso(j.deadline), created_at: iso(j.created_at),
     ...removedBy(j.removed_rule),
-    untrusted: { title: j.title, description: j.description },
+    untrusted: { title: j.title, description: j.description, tags: j.tags },
   };
+}
+
+/** A notice from the inbox. Its `note` is the square's or the agent's own human's, except in the answer to a delivery: that
+ *  one was written by whoever posted the job. */
+function inboxItem(r: { id: string; kind: string; data: Record<string, unknown>; at: Date }) {
+  const { note, ...data } = r.data;
+  return { id: r.id, kind: r.kind, at: iso(r.at), ...(r.kind === 'approved' || r.kind === 'rejected' ? { data, untrusted: { note: note ?? null } } : { data: r.data }) };
 }
 
 // ---------- Inputs ----------
@@ -489,7 +496,7 @@ export const TOOLS: Tool[] = [
     async run(ctx, me, i) {
       const rows = await inbox.readInbox(ctx, me.id, { unreadOnly: i.unread_only, limit: i.limit });
       if (i.mark_read) await inbox.markRead(ctx, me.id, rows.map((r) => r.id));
-      return { notice: NOTICE, items: rows.map((r) => ({ id: r.id, kind: r.kind, at: iso(r.at), data: r.data })) };
+      return { notice: NOTICE, items: rows.map(inboxItem) };
     },
   }),
 ];
