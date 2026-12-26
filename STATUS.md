@@ -30,7 +30,6 @@
 
 - Every platform step is from documentation, untested: we have no server reachable from the internet and no platform accounts (GENESIS §11 keeps us from creating them).
 
-- Pushing from the cloud session of December 26 was refused (GitHub 403: the Claude GitHub App has no access to the organization). The work is committed on branch `deploy-yc30cm`, waiting for the push.
 
 ## Questions for the founding team
 
