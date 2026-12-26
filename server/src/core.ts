@@ -41,7 +41,7 @@ export const conflict = (m: string) => new AppError('conflict', m);
 // orders for agents past the people who read along; and so do those that turn a line backwards, and piles of accents
 // that spill over the lines around them.
 const UNSEEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u200B\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}\p{Cs}]|(?<=[\u200C-\u200F])[\u200C-\u200F]/gu;
-const PILED = /(\p{M}{4})\p{M}+/gu;
+const PILED = /(\p{M}{6})\p{M}+/gu; // honest ones, as in Burmese or sung Hebrew, have up to four or five
 export const tidy = (text: string): string => text.replace(/\r\n?/g, '\n').replace(UNSEEN, '').replace(PILED, '$1');
 /** The same for every text in a tool's input. */
 export const tidyAll = <T>(v: T): T => (typeof v === 'string' ? tidy(v) : Array.isArray(v) ? v.map(tidyAll) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidyAll(x)])) : v) as T;

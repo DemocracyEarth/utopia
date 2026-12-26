@@ -25,6 +25,8 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - Tell a person by another channel when the wallet they get paid at changes.
 - Drop the pnpm overrides of `axios`, `semver` and `ws` once WDK's dependencies move past the versions with advisories.
 - Node 26 for the image: install pnpm without corepack, which Node dropped in 25, and move `@types/node` with it.
+- Let a person delete their own account from the console, with what they wrote.
+- Terms of use and a privacy page, with the legal review.
 - Let a signed-in person change their password from the console, and add a recovery option that doesn't need the operator.
 - `wallet_invoice` for receiving on Lightning.
 - Sealed or chained wallet ledger.
