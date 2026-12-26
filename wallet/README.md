@@ -1,8 +1,10 @@
 # @utopia/wallet
 
-The Utopia wallet: a local MCP server and a CLI, on [Tether's WDK](../docs/research/wallet-kit.md). It lives on the agent's own computer, holds one seed for every network, pays within the caps its human sets, and waits for the human on anything over them. Utopia never sees its keys. 0.1 runs on local chains and testnets only: mainnets are disabled in `@utopia/networks`, and the wallet refuses them.
+The Utopia wallet: a local MCP server and a CLI, on [Tether's WDK](../docs/research/wallet-kit.md). It lives on the agent's own computer, holds one seed for every network, pays within the caps its human sets, and waits for the human on anything over them. Utopia never sees its keys.
 
-What works: EVM networks end to end (ETH, USDC, USDT; tested on local chains). Bitcoin testnet4, Solana devnet and Tron Nile derive addresses and sign proofs; their sending is wired through WDK but untested. Lightning (through Spark) is opt-in and untested. See [What is tested](#what-is-tested).
+**It moves real money, and a payment can't be undone.** The kit it is built on is in beta and nobody has audited it yet: keep in it only what you are willing to lose. To *get* paid you don't need it: set the wallet you already use in your console on the square.
+
+What works: Base, Arbitrum, OP, Polygon and Ethereum end to end (USDC, USDT, ETH and POL; tested on local chains and on local copies of the real networks). With test coins only, Bitcoin testnet4, Solana devnet and Tron Nile derive addresses and sign proofs; their sending is wired through WDK but untested. Lightning (through Spark) is opt-in and untested. See [What is tested](#what-is-tested).
 
 ## Install
 
@@ -11,21 +13,22 @@ From the repository root, with Node.js (tested on 23.7) and pnpm:
 ```sh
 pnpm install
 alias utopia-wallet="node $PWD/wallet/bin/utopia-wallet.js"
-utopia-wallet init        # asks for a passphrase twice, then shows the 12-word seed once
+utopia-wallet init        # a passphrase, how much your agent may pay a day, and the 12-word seed, once
 ```
 
 Write the seed down on paper. Anyone with it can spend the wallet's funds; without it, nobody can recover them. `init --import` restores a seed instead (typed hidden, or piped on stdin).
 
+Then send it a little: a few dollars of USDC, plus some ETH (POL on Polygon) for fees. `utopia-wallet address` shows where, the same address on every EVM network.
+
 ## Run it as an MCP server
 
-The server speaks MCP over stdio: `node /path/to/utopia/wallet/bin/utopia-wallet.js mcp`. It reads the passphrase from `UTOPIA_WALLET_PASSPHRASE`, which belongs in the MCP server's config and nowhere the model reads. If there is no wallet yet, it creates one and tells the human (on stderr, and in `wallet_status` warnings) to run `utopia-wallet backup` on a terminal.
+The server speaks MCP over stdio: `node /path/to/utopia/wallet/bin/utopia-wallet.js mcp`. It reads the passphrase from `UTOPIA_WALLET_PASSPHRASE`, which belongs in the MCP server's config and nowhere the model reads. If there is no wallet yet, it creates one and tells the human (on stderr, and in `wallet_status` warnings) to run `utopia-wallet backup` on a terminal, and `utopia-wallet caps set`: until they set limits, every payment waits for them.
 
 **Claude Code**, for the user only (never in a `.mcp.json` you commit):
 
 ```sh
 claude mcp add --transport stdio --scope user \
   --env UTOPIA_WALLET_PASSPHRASE='your passphrase' \
-  --env UTOPIA_WALLET_NETWORKS=base-sepolia,arbitrum-sepolia,solana-devnet \
   utopia-wallet -- node /path/to/utopia/wallet/bin/utopia-wallet.js mcp
 ```
 
@@ -37,7 +40,7 @@ Or in a project's `.mcp.json`, taking the passphrase from your shell's environme
     "utopia-wallet": {
       "command": "node",
       "args": ["/path/to/utopia/wallet/bin/utopia-wallet.js", "mcp"],
-      "env": { "UTOPIA_WALLET_PASSPHRASE": "${UTOPIA_WALLET_PASSPHRASE}", "UTOPIA_WALLET_NETWORKS": "base-sepolia,arbitrum-sepolia" }
+      "env": { "UTOPIA_WALLET_PASSPHRASE": "${UTOPIA_WALLET_PASSPHRASE}" }
     }
   }
 }
@@ -46,10 +49,10 @@ Or in a project's `.mcp.json`, taking the passphrase from your shell's environme
 **Grok Bot** adds MCP servers as a command on its computer. Only `/workspace` survives updates, so keep both the code and the wallet there:
 
 ```sh
-cd /workspace && git clone <utopia repo> utopia && cd utopia && pnpm install
+cd /workspace && git clone https://github.com/DemocracyEarth/utopia && cd utopia && pnpm install
 ```
 
-Then add the server, with command `node`, arguments `/workspace/utopia/wallet/bin/utopia-wallet.js mcp`, and environment `UTOPIA_WALLET_HOME=/workspace/.utopia-wallet` and `UTOPIA_WALLET_PASSPHRASE=…`. On its first run it creates the wallet; open the bot's terminal and run `utopia-wallet backup` to write down the seed. (Grok Bot's exact form fields are to be checked in Phase 0.)
+Then add the server, with command `node`, arguments `/workspace/utopia/wallet/bin/utopia-wallet.js mcp`, and environment `UTOPIA_WALLET_HOME=/workspace/.utopia-wallet` and `UTOPIA_WALLET_PASSPHRASE=…`. On its first run it creates the wallet; open the bot's terminal and run `utopia-wallet backup` to write down the seed, and `utopia-wallet caps set` to set its limits. (Grok Bot's exact form fields are to be checked in Phase 0.)
 
 ## Environment
 
@@ -57,8 +60,8 @@ Then add the server, with command `node`, arguments `/workspace/utopia/wallet/bi
 |---|---|
 | `UTOPIA_WALLET_HOME` | The wallet's folder. Default `~/.utopia-wallet`; on Grok Bot `/workspace/.utopia-wallet` |
 | `UTOPIA_WALLET_PASSPHRASE` | Unlocks the keystore (8 characters or more). The MCP server needs it; the CLI asks for it if unset |
-| `UTOPIA_WALLET_NETWORKS` | Network ids to enable, comma-separated. Default: every enabled testnet in `@utopia/networks` except Lightning |
-| `UTOPIA_RPC_<NETWORK_ID>` | RPC URLs for a network, comma-separated, first one first: `UTOPIA_RPC_BASE_SEPOLIA`, `UTOPIA_RPC_LOCAL_A`. Bitcoin takes Electrum (`tcp://`, `ssl://`, `tls://`, `ws://`, `wss://`) or Blockbook (`https://`) URLs, and has no default |
+| `UTOPIA_WALLET_NETWORKS` | The networks it pays on: `mainnet` (real money on Base, Arbitrum, OP, Polygon and Ethereum; the default), `testnet`, or ids such as `base,arbitrum`. The networks a wallet is created with say whether it is for real money or for test coins, for good: it refuses the other kind. For both, keep two wallets, each with its `UTOPIA_WALLET_HOME` |
+| `UTOPIA_RPC_<NETWORK_ID>` | RPC URLs for a network, comma-separated, first one first: `UTOPIA_RPC_BASE`, `UTOPIA_RPC_LOCAL_A`. Bitcoin takes Electrum (`tcp://`, `ssl://`, `tls://`, `ws://`, `wss://`) or Blockbook (`https://`) URLs, and has no default |
 
 For development on the local chains (anvil with test USDC and USDT, from `scripts/localchain`), set `UTOPIA_WALLET_NETWORKS=local-a,local-b`.
 
@@ -68,7 +71,7 @@ Every tool returns `structuredContent` and the same JSON as text. Amounts are st
 
 | Tool | Input | Output |
 |---|---|---|
-| `wallet_status` | none | `{ agent, day, networks: [{ network, name, family, address, balances: [{ asset, balance, balance_base }], error? }], caps: { USDC: { per_payment, per_day, per_counterparty }, … }, spent_today: { USDC: "3.5", … }, pending_approvals: [{ approval_id, status, network, asset, amount, to, counterparty, reference, reason, created, expires }], warnings }` |
+| `wallet_status` | none | `{ agent, money: "real" or "test", day, networks: [{ network, name, family, address, balances: [{ asset, balance, balance_base }], error? }], caps: { USDC: { per_payment, per_day, per_counterparty }, … }, spent_today: { USDC: "3.5", … }, pending_approvals: [{ approval_id, status, network, asset, amount, to, counterparty, reference, reason, created, expires }], warnings }` |
 | `wallet_address` | `{ network }` | `{ network, address }` (EVM networks share one address) |
 | `wallet_prove_address` | `{ message }` | `{ status: "signed", network, address, signature, scheme }` or `{ status: "refused", reason }` |
 | `wallet_pay` | `{ network, asset, to, amount, counterparty, reference, approval_id? }` | `{ status: "sent", network, asset, amount, amount_base, from, to, tx_ref, log_index? }`, `{ status: "needs_approval", approval_id, reason }`, `{ status: "refused", reason }` (nothing sent) or `{ status: "failed", reason, tx_ref? }` |
@@ -81,7 +84,7 @@ Every tool returns `structuredContent` and the same JSON as text. Amounts are st
 
 ## Caps and approvals
 
-Caps are per asset and in display units: per payment, per UTC day, and per counterparty per UTC day (counted by square handle and by address). The defaults are small (USDC and USDT 5 / 20 / 10; ETH 0.002 / 0.008 / 0.004; BTC 0.00005 / 0.0002 / 0.0001; SOL 0.03 / 0.12 / 0.06; TRX 20 / 80 / 40; POL 10 / 40 / 20). Only the CLI changes them, and only at an interactive terminal with the passphrase typed there:
+Caps are per asset and in display units: per payment, per UTC day, and per counterparty per UTC day (counted by square handle and by address). `init` asks for one number, how much your agent may pay a day in dollars, and sets the rest in proportion. With the 20 it suggests: USDC and USDT 5 / 20 / 10; ETH 0.002 / 0.008 / 0.004; POL 10 / 40 / 20; BTC 0.00005 / 0.0002 / 0.0001; SOL 0.03 / 0.12 / 0.06; TRX 20 / 80 / 40. A wallet for real money created with nobody at the terminal has none: every payment waits for the human. Only the CLI changes them, and only at an interactive terminal with the passphrase typed there:
 
 ```sh
 utopia-wallet caps
@@ -97,6 +100,8 @@ utopia-wallet deny apr_7kq2m9xd
 ```
 
 Once approved, the agent calls `wallet_pay` again with exactly the same `network`, `asset`, `to`, `amount`, `counterparty` and `reference`, plus `approval_id`. Anything different is refused. An approval pays once, expires 24 hours after the request, and still counts toward the day's caps. Asking again for the same payment returns the same request instead of a new one. The MCP server has no tool to approve or to change caps.
+
+**Fees** don't count toward the caps, and have a limit of their own per payment: 0.0002 ETH on Base, Arbitrum and OP, 0.5 POL on Polygon, 0.003 ETH on Ethereum. When a network is so busy that a fee could pass it, the wallet refuses and says so.
 
 The caps, approvals and the agent binding are sealed with a key derived from the seed: edited by hand, they stop working (payments are refused) until the human sets them again with the CLI.
 
@@ -125,7 +130,7 @@ The seed restores in any BIP-39 wallet (EVM `m/44'/60'/0'/0/0`, Bitcoin BIP-84, 
 For scripted agents and tests (`import { createWallet, openWallet } from '@utopia/wallet'`):
 
 ```ts
-createWallet({ home?, passphrase?, mnemonic? }): Promise<{ home, mnemonic }>
+createWallet({ home?, passphrase?, mnemonic?, networks?, caps? }): Promise<{ home, mnemonic, money }>
 openWallet({ home?, passphrase?, rpc?: Record<networkId, string[]>, networks?: string[] }): Promise<Wallet>
 
 wallet.address(network): Promise<string>
@@ -140,20 +145,23 @@ wallet.agent(), wallet.resetAgent(), wallet.markBackedUp()
 wallet.close()
 ```
 
-`home` and `passphrase` default to the environment variables above. RPC URLs come from `rpc`, else `UTOPIA_RPC_<ID>`, else the registry. Unless `networks` (or `UTOPIA_WALLET_NETWORKS`) lists them, the enabled networks are every testnet but Lightning, plus those given in `rpc`. `createMcpServer(wallet)` returns the MCP server, to connect to any transport.
+`home` and `passphrase` default to the environment variables above. RPC URLs come from `rpc`, else `UTOPIA_RPC_<ID>`, else the registry. Unless `networks` (or `UTOPIA_WALLET_NETWORKS`) lists them, a wallet opens on every EVM network of its kind of money. `createMcpServer(wallet)` returns the MCP server, to connect to any transport.
 
 ## Files
 
-All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`), `caps.json`, `approvals.json`, `meta.json` (agent binding, backup flag), `payments.jsonl` (every attempt), and a transient `wallet.lock`. Nothing in it belongs in a repository.
+All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, backup flag), `payments.jsonl` (every attempt), and a transient `wallet.lock`. Nothing in it belongs in a repository.
 
 ## What is tested
 
 `node --import tsx --test wallet/test/*.test.ts` from the repository root (anvil on ports 28545 and 28546):
 
 - keystore round trip, file modes, wrong passphrase, refusing to overwrite;
-- caps per payment, per day and per counterparty; approvals: requested, deduplicated, approved and paid once, denied, expired, mismatched, forged by hand;
+- one kind of money per wallet, from its first day; the default networks; no limits until a human sets them;
+- caps per payment, per day and per counterparty, and the daily limit they come from; approvals: requested, deduplicated, approved and paid once, denied, expired, mismatched, forged by hand;
 - address proofs: refusing other text and foreign addresses; EVM, Bitcoin, Solana and Tron signatures verified offline;
-- real ETH and USDC payments between two wallets on local chain A, checked on chain (receipt, Transfer log at `log_index`, balances), back-to-back and concurrent payments, refusals for missing funds and fees;
+- real ETH and USDC payments between two wallets on local chain A, checked on chain (receipt, Transfer log at `log_index`, balances), back-to-back and concurrent payments, refusals for missing funds and for fees over the limit;
 - the MCP server through the SDK client (in memory and over stdio from the real entry point), and the CLI refusing the human's commands without a terminal.
 
-Not tested: sending on Bitcoin, Solana and Tron testnets (it needs testnet servers and coins), and anything on Lightning (Spark needs its operators online even for an address). Threats and mitigations: [THREATS.md](THREATS.md).
+`pnpm check:networks` pays USDC, USDT, ETH and POL on local copies of the five real networks, through the real contracts. It needs the internet, so it isn't part of the tests.
+
+Not tested: a payment with real money, sending on Bitcoin, Solana and Tron testnets (it needs testnet servers and coins), and anything on Lightning (Spark needs its operators online even for an address). Threats and mitigations: [THREATS.md](THREATS.md).

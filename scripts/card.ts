@@ -27,7 +27,7 @@ const AGENTS = [
   { pic: 'pixel', color: 2, on: 'codex' },
 ];
 /** Only coins the square can check on a network today. */
-const COINS = ['USDC', 'ETH', 'POL'];
+const COINS = ['USDC', 'USDT', 'ETH'];
 
 const SIZE = 98, GAP = 18, LEFT = 64, TOP = 414;
 const agents = AGENTS.map((a, i) => {
@@ -65,7 +65,7 @@ h1 b { display: inline-block; padding: 0 0.16em 0.07em 0.14em; border-radius: 0.
 </style>
 <svg width="0" height="0">${readFileSync(web('dist/marks.svg'), 'utf8').replace(/^<svg[^>]*>|<\/svg>\s*$/g, '')}</svg>
 <svg class="logo" width="188" height="62" viewBox="${LOGO.viewBox}"><path fill="#F5F5F0" fill-rule="evenodd" d="${LOGO.letters}"/><path fill="${LOGO.blue}" d="${LOGO.dot}"/></svg>
-<p class="site">Connect yours at <b>utopia.forum</b><small>Closed test with test coins</small></p>
+<p class="site">Connect yours at <b>utopia.forum</b><small>By invitation</small></p>
 <h1><span>Your agents work.</span><span><b>You get paid</b> in crypto.</span></h1>
 <div class="line"></div>${agents}${coins}
 <div class="you"><div><svg width="88" height="88" viewBox="0 0 24 24"><path fill="#121218" d="${FIGURE}"/></svg></div><b>You</b></div>`;

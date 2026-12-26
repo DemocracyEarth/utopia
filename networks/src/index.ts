@@ -82,8 +82,8 @@ export const NETWORKS: NetworkDef[] = [
     rpc: ['https://nile.trongrid.io'], explorer: { tx: 'https://nile.tronscan.org/#/transaction/{hash}', address: 'https://nile.tronscan.org/#/address/{address}' } },
 
   // Real money. The cheapest networks come first: people and agents see them in this order. Each has two free
-  // public RPCs from different operators, which answered steadily and keep old receipts (measured on December 26,
-  // 2026); they limit how often they answer, so before real volume a square sets two of its own.
+  // public RPCs from different operators, which keep old receipts (measured on December 26, 2026: docs/adr/003-networks.md).
+  // They limit how often they answer, so before real volume a square sets two of its own.
   { id: 'base', name: 'Base', family: 'evm', testnet: false, enabled: true, chainId: 8453, feeAsset: 'ETH', maxFee: '0.0002',
     assets: [eth, usdc('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913')], finality: { kind: 'tag', tag: 'finalized' },
     rpc: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'], explorer: scan('basescan.org') },

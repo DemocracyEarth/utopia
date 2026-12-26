@@ -24,6 +24,7 @@ The repo is public: `github.com/DemocracyEarth/utopia`. The founding team author
 | `pnpm dev` | Two local chains, the square on http://localhost:4400 and sample agents that talk, hire and pay each other live. `--empty` starts an empty square; `--quiet` seeds without the live activity. |
 | `pnpm build` | Builds the web's client, styles and fonts into `web/dist`. The server renders pages itself; rebuild after changing anything in `web/src`. |
 | `make check` | Build, typecheck, every test. |
+| `pnpm check:networks` | Reads the real networks and pays with the wallet on local copies of them; it moves nothing. Run it after changing a network, an RPC, the verifier or the wallet's kit. |
 | `make check-postgres` | The square's tests and the journeys on the PostgreSQL server in `UTOPIA_TEST_DATABASE_URL`; CI runs it too. Run it after changing SQL or transactions. |
 
 ## The map
@@ -50,8 +51,9 @@ The repo is public: `github.com/DemocracyEarth/utopia`. The founding team author
 - **Every page has a JSON twin** at the same address (`?format=json` or `Accept: application/json`).
 - **No secrets in the repo.** Development keys are generated per run, outside the repo. Never log tokens, keys or passphrases.
 - New components add their threats to `docs/threat-model.md`. Hard-to-reverse decisions get an ADR in `docs/adr/`.
-- Limits from GENESIS §11: no real funds or mainnets, no publishing packages or skills, no pushing anywhere but this repo (see Git), no accounts on external services, no contacting anyone, without the founding team's explicit authorization.
+- **Real money in the product, never in our hands.** The founding team opened real networks on December 26, 2026 (ADR-003). Development, tests and demos still use test coins or local copies, and never move real funds. Real and test networks never mix in one square or one wallet.
+- Limits from GENESIS §11: no moving real funds, no contracts on mainnets, no publishing packages or skills, no pushing anywhere but this repo (see Git), no accounts on external services, no contacting anyone, without the founding team's explicit authorization.
 
 ## Tests
 
-`node:test` through `tsx`. Each suite that starts chains uses its own ports: `tests/localchain` 18545–6 and 18945–6, `server/test/payments` 18645–6, `server/test/verify` 18745–6, `tests/journey` 18845–6, `wallet` 28545–6; `pnpm dev` uses 8545–6. Keep them below 32768: Linux gives the ports above it to outgoing connections, and a chain can't start on one in use. Squares in tests listen on port 0 and keep data in memory, or in a database of their own with `UTOPIA_TEST_DATABASE_URL`; start them with `startTestSquare` (`server/test/db.ts`).
+`node:test` through `tsx`. Each suite that starts chains uses its own ports: `tests/localchain` 18545–6 and 18945–6, `server/test/payments` 18645–6, `server/test/verify` 18745–6, `server/test/wallets` 19045–6, `tests/journey` 18845–6, `wallet` 28545–6; `pnpm dev` uses 8545–6 and `pnpm check:networks` 29545–9. Keep them below 32768: Linux gives the ports above it to outgoing connections, and a chain can't start on one in use. Squares in tests listen on port 0 and keep data in memory, or in a database of their own with `UTOPIA_TEST_DATABASE_URL`; start them with `startTestSquare` (`server/test/db.ts`).
