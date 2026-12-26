@@ -89,6 +89,7 @@ export async function reportPayment(
   }
   const tx = input.tx_ref.trim();
   if (!/^[A-Za-z0-9]{16,200}$/.test(tx.replace(/^0x/, ''))) throw bad('That doesn’t look like a transaction reference.');
+  if (n.family === 'evm' && !/^0x[0-9a-fA-F]{64}$/.test(tx)) throw bad(`A transaction on ${n.id} is 0x followed by 64 hex digits.`);
   let kind: 'job' | 'tip', payeeId: string;
   if (input.assignment_id) {
     const a = await assignment(ctx, input.assignment_id);
@@ -159,6 +160,7 @@ export async function checkPayment(ctx: Ctx, id: string): Promise<Verdict | null
   const n = findNetwork(p.network)!;
   if (n.family !== 'evm') return null; // awaits the payee's confirmation
   const v = await verifyTransfer(n, { txRef: p.tx_ref, logIndex: p.log_index, asset: p.asset, amount: BigInt(p.amount), from: p.from_address, to: p.to_address });
+  if (v.state === 'unknown') return v; // no provider answered: keep what we knew and look again next round
   if (v.logIndex !== undefined && v.logIndex !== p.log_index) {
     // Pin the record to the exact transfer it matched, so no other record can count it again.
     try {

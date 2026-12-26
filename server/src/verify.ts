@@ -1,15 +1,21 @@
 // Reads a transfer on its network and decides whether it matches a payment record exactly.
 // Only the asset's official contract counts. With two providers configured, both must agree.
-import { createPublicClient, http, getAddress, parseEventLogs, erc20Abi, type Hex, type PublicClient, type TransactionReceipt } from 'viem';
+// A provider that doesn't answer is no evidence either way: the payment waits, and never fails for it.
+import { createPublicClient, http, getAddress, parseEventLogs, erc20Abi, TransactionReceiptNotFoundError, type Hex, type PublicClient, type TransactionReceipt } from 'viem';
 import { type NetworkDef, rpcUrls } from '@utopia/networks';
 
 export type Verdict =
   | { state: 'final'; confirmations: number; block: bigint; logIndex?: number }
   | { state: 'pending'; confirmations: number; block?: bigint; logIndex?: number }
   | { state: 'missing'; confirmations: 0; block?: undefined; logIndex?: undefined }
-  | { state: 'failed'; reason: string; confirmations: 0; block?: undefined; logIndex?: undefined };
+  | { state: 'failed'; reason: string; confirmations: 0; block?: undefined; logIndex?: undefined }
+  /** No provider answered, or none is configured: nothing is concluded and nothing changes. */
+  | { state: 'unknown'; confirmations: 0; block?: undefined; logIndex?: undefined };
 
 export interface Claim { txRef: string; logIndex: number; asset: string; amount: bigint; from: string; to: string }
+
+const MISSING: Verdict = { state: 'missing', confirmations: 0 };
+const UNKNOWN: Verdict = { state: 'unknown', confirmations: 0 };
 
 const clients = new Map<string, PublicClient>();
 function client(url: string): PublicClient {
@@ -25,8 +31,11 @@ async function readOne(n: NetworkDef, c: PublicClient, claim: Claim): Promise<Ve
   let receipt: TransactionReceipt;
   try {
     receipt = await c.getTransactionReceipt({ hash });
-  } catch {
-    return { state: 'missing', confirmations: 0 };
+  } catch (e) {
+    // Only an answer saying there is no such transaction counts as missing. Anything else means the
+    // provider didn't answer, and verifyTransfer reads that as unknown.
+    if (e instanceof TransactionReceiptNotFoundError) return MISSING;
+    throw e;
   }
   if (receipt.status !== 'success') return { state: 'failed', reason: 'The transaction reverted.', confirmations: 0 };
   const def = n.assets.find((a) => a.asset === claim.asset);
@@ -58,14 +67,50 @@ async function readOne(n: NetworkDef, c: PublicClient, claim: Claim): Promise<Ve
 }
 
 export async function verifyTransfer(n: NetworkDef, claim: Claim): Promise<Verdict> {
-  if (n.family !== 'evm') return { state: 'missing', confirmations: 0 };
+  if (n.family !== 'evm') return UNKNOWN; // the square doesn't read this network: its payee confirms
   const urls = rpcUrls(n).slice(0, 2);
-  if (!urls.length) return { state: 'missing', confirmations: 0 };
-  const verdicts = await Promise.all(urls.map((u) => readOne(n, client(u), claim).catch((): Verdict => ({ state: 'missing', confirmations: 0 }))));
-  const [a, b] = verdicts;
-  if (!b) return a!;
-  // Two providers: a payment is final only if both say so; any failure that both see is a failure.
-  if (a!.state === b.state) return a!.confirmations <= b.confirmations ? a! : b;
-  if (a!.state === 'failed' || b.state === 'failed') return { state: 'pending', confirmations: 0 };
-  return a!.state === 'final' ? b : a!;
+  if (!urls.length) {
+    warn(n, `no RPC is configured (UTOPIA_RPC_${n.id.toUpperCase().replace(/-/g, '_')})`);
+    return UNKNOWN;
+  }
+  const verdicts = await Promise.all(
+    urls.map((u) => readOne(n, client(u), claim).catch((e: unknown): Verdict => {
+      warn(n, `the RPC at ${host(u)} did not answer (${e instanceof Error ? e.name : 'error'})`);
+      return UNKNOWN;
+    })),
+  );
+  return combine(verdicts[0]!, verdicts[1]);
+}
+
+/**
+ * Two providers' readings as one. A payment is final only if both say so, and failed only if both see
+ * the failure. A provider that didn't answer proves nothing: the other one can show progress, never more.
+ */
+export function combine(a: Verdict, b?: Verdict): Verdict {
+  if (!b) return a;
+  if (a.state === 'unknown' || b.state === 'unknown') {
+    const seen = a.state === 'unknown' ? b : a;
+    return seen.state === 'final' || seen.state === 'pending' ? { state: 'pending', confirmations: seen.confirmations, block: seen.block, logIndex: seen.logIndex } : UNKNOWN;
+  }
+  if (a.state === b.state) return a.confirmations <= b.confirmations ? a : b;
+  if (a.state === 'failed' || b.state === 'failed') return { state: 'pending', confirmations: 0 };
+  return a.state === 'final' ? b : a;
+}
+
+// Says which provider failed by its host alone: RPC URLs often carry API keys, and viem's error
+// messages repeat the whole URL. Once a minute per problem, so a long outage doesn't flood the logs.
+const warned = new Map<string, number>();
+function warn(n: NetworkDef, problem: string): void {
+  const key = `${n.id} ${problem}`, now = Date.now();
+  if (now - (warned.get(key) ?? 0) < 60_000) return;
+  warned.set(key, now);
+  console.warn(`Payments on ${n.id} wait: ${problem}.`);
+}
+
+function host(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return 'an address that is not a URL';
+  }
 }
