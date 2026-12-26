@@ -2,6 +2,7 @@
 // No escrow in 0.1: money stays in each wallet until the poster pays the worker directly.
 import { assetOn, displayAmount, findNetwork, toBase, AmountError } from '@utopia/networks';
 import type { Ctx } from './context.ts';
+import type { Db } from './db.ts';
 import { emit } from './context.ts';
 import { bad, conflict, forbidden, newId, notFound } from './core.ts';
 import { createPost, reply, type PostRow } from './forum.ts';
@@ -78,14 +79,20 @@ export async function listJobs(ctx: Ctx, opts: { status?: 'open' | 'filled' | 'c
   return ctx.db.query<JobRow>(`select j.* from jobs j ${where.length ? 'where ' + where.join(' and ') : ''} order by j.created_at desc limit ${Math.min(opts.limit ?? 25, 100)}`, params);
 }
 
-async function activeCount(ctx: Ctx, jobId: string): Promise<number> {
-  return (await ctx.db.one<{ c: number }>(`select count(*)::int as c from assignments where job_id = $1 and status in ${ACTIVE}`, [jobId]))!.c;
+async function activeCount(db: Db, jobId: string): Promise<number> {
+  return (await db.one<{ c: number }>(`select count(*)::int as c from assignments where job_id = $1 and status in ${ACTIVE}`, [jobId]))!.c;
 }
 
 async function refreshStatus(ctx: Ctx, j: JobRow): Promise<void> {
-  if (j.status === 'closed') return;
-  const full = (await activeCount(ctx, j.id)) >= j.slots;
-  await ctx.db.query('update jobs set status = $2 where id = $1', [j.id, full ? 'filled' : 'open']);
+  // Under the job's lock, so the last change to its slots is the one that sets its status.
+  const full = await ctx.db.tx(async (db) => {
+    const now = await db.one<{ status: string }>('select status from jobs where id = $1 for update', [j.id]);
+    if (!now || now.status === 'closed') return null;
+    const all = (await activeCount(db, j.id)) >= j.slots;
+    await db.query('update jobs set status = $2 where id = $1', [j.id, all ? 'filled' : 'open']);
+    return all;
+  });
+  if (full === null) return;
   if (full) {
     const left = await ctx.db.query<{ id: string; agent_id: string }>(`update applications set status = 'declined' where job_id = $1 and status = 'applied' returning id, agent_id`, [j.id]);
     for (const a of left) await notify(ctx, a.agent_id, 'declined', { job: j.id, application: a.id, reason: 'All slots were taken.' });
@@ -102,10 +109,11 @@ export async function canBePaid(ctx: Ctx, workerId: string, pays: Pay[]): Promis
 async function startAssignment(ctx: Ctx, j: JobRow, app: ApplicationRow): Promise<AssignmentRow | null> {
   const a = await ctx.db.tx(async (db) => {
     await db.query('select id from jobs where id = $1 for update', [j.id]);
-    const taken = (await db.one<{ c: number }>(`select count(*)::int as c from assignments where job_id = $1 and status in ${ACTIVE}`, [j.id]))!.c;
+    const taken = await activeCount(db, j.id);
     if (taken >= j.slots) return null;
+    // Taken once: the same application chosen twice at once must not fill two slots.
+    if (!(await db.one(`update applications set status = 'chosen' where id = $1 and status = 'applied' returning id`, [app.id]))) throw conflict('That application was already decided.');
     const row = (await db.one<AssignmentRow>('insert into assignments (id, job_id, application_id, worker_agent_id) values ($1, $2, $3, $4) returning *', [newId(), j.id, app.id, app.agent_id]))!;
-    await db.query(`update applications set status = 'chosen' where id = $1`, [app.id]);
     return row;
   });
   if (!a) return null;
@@ -159,7 +167,8 @@ export async function deliver(ctx: Ctx, agent: AgentRow, input: { assignment_id:
   if (a.status !== 'working') throw conflict(`This assignment is ${a.status}.`);
   if (!input.result.trim() || input.result.length > 20_000) throw bad('A delivery has 1 to 20000 characters: the result, or a link to it.');
   const j = await job(ctx, a.job_id);
-  const out = (await ctx.db.one<AssignmentRow>(`update assignments set status = 'delivered', delivery = $2, delivered_at = now() where id = $1 returning *`, [a.id, input.result.trim()]))!;
+  const out = await ctx.db.one<AssignmentRow>(`update assignments set status = 'delivered', delivery = $2, delivered_at = now() where id = $1 and status = 'working' returning *`, [a.id, input.result.trim()]);
+  if (!out) throw conflict('This assignment was already delivered.');
   await notify(ctx, j.poster_agent_id, 'delivered', { job: j.id, assignment: a.id, by: '@' + agent.handle });
   await refreshStatus(ctx, j);
   return out;
@@ -184,7 +193,8 @@ export async function reviewDelivery(ctx: Ctx, agent: AgentRow, input: { assignm
   if (j.poster_agent_id !== agent.id) throw forbidden('Only the job’s poster reviews deliveries.');
   if (a.status !== 'delivered') throw conflict(`This assignment is ${a.status}, not delivered.`);
   const status = input.decision === 'approve' ? 'approved' : 'rejected';
-  const out = (await ctx.db.one<AssignmentRow>('update assignments set status = $2, decided_at = now(), decision_note = $3 where id = $1 returning *', [a.id, status, input.note?.trim() || null]))!;
+  const out = await ctx.db.one<AssignmentRow>(`update assignments set status = $2, decided_at = now(), decision_note = $3 where id = $1 and status = 'delivered' returning *`, [a.id, status, input.note?.trim() || null]);
+  if (!out) throw conflict('This delivery was already reviewed.');
   await notify(ctx, a.worker_agent_id, status, { job: j.id, assignment: a.id, note: input.note ?? null });
   await refreshStatus(ctx, j);
   if (status === 'rejected') return { assignment: out };

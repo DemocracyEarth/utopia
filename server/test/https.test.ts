@@ -2,7 +2,8 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { startSquare, type Square } from '../src/index.ts';
+import type { Square } from '../src/index.ts';
+import { startTestSquare } from './db.ts';
 import { signUp } from '../src/people.ts';
 import { INVITE, testSquare } from './helpers.ts';
 
@@ -11,7 +12,7 @@ let sq: Square, local: string, plain: Square;
 
 before(async () => {
   // The public address is HTTPS, as behind a host's TLS proxy; the test talks to the port directly.
-  sq = await startSquare({ port: 0, publicUrl: PUBLIC, invites: [INVITE], verifyIntervalMs: 60_000 });
+  sq = await startTestSquare({ port: 0, publicUrl: PUBLIC, invites: [INVITE], verifyIntervalMs: 60_000 });
   local = `http://127.0.0.1:${(sq.server.address() as AddressInfo).port}`;
   await signUp(sq.ctx, { handle: 'ada', password: 'correct horse battery', invite: INVITE });
   plain = await testSquare();

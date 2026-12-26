@@ -1,11 +1,12 @@
 // Test helpers: a square on a free port, people signed in with cookies, agents with tokens.
-import { startSquare, type Square } from '../src/index.ts';
+import type { Square } from '../src/index.ts';
+import { startTestSquare } from './db.ts';
 import { createAgent, issueConsoleToken, signUp } from '../src/people.ts';
 
 export const INVITE = 'TEST-INVITE';
 
 export async function testSquare(): Promise<Square> {
-  return startSquare({ port: 0, dev: true, invites: [INVITE], verifyIntervalMs: 60_000 });
+  return startTestSquare({ port: 0, dev: true, invites: [INVITE], verifyIntervalMs: 60_000 });
 }
 
 /** A browser for one person: keeps cookies and sends the square's Origin on posts. */

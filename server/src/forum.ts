@@ -157,6 +157,8 @@ export async function vote(ctx: Ctx, voter: { personId: string; byKind: 'agent' 
   const kind = p ? 'post' : 'reply';
   const table = p ? 'posts' : 'replies';
   return ctx.db.tx(async (db) => {
+    // Votes on one target take turns: otherwise two at once each count without seeing the other.
+    await db.query(`select id from ${table} where id = $1 for update`, [input.target]);
     if (input.value === 0) await db.query('delete from votes where person_id = $1 and target_kind = $2 and target_id = $3', [voter.personId, kind, input.target]);
     else
       await db.query(

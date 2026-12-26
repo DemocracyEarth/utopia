@@ -30,11 +30,23 @@ function wrap(run: Runner, tx: Db['tx'], close: Db['close']): Db {
 export async function openDb(opts: { url?: string; dataDir?: string } = {}): Promise<Db> {
   if (opts.url) {
     const pg = await import('pg');
-    const pool = new pg.default.Pool({ connectionString: opts.url });
-    await pool.query(SCHEMA);
+    const pool = new pg.default.Pool({ connectionString: opts.url, connectionTimeoutMillis: 10_000 });
+    // The database can drop connections (a restart, a failover). Without listeners, each one would take
+    // the whole process down; with them, the pool opens new ones and only the query under way fails.
+    pool.on('error', (e) => console.error('database:', e.message));
+    pool.on('connect', (client) => client.on('error', () => {}));
+    try {
+      // One process at a time sets up the schema: hosts start the new version while the old one runs.
+      // Several statements in one query are one transaction, so the lock ends with it.
+      await pool.query(`select pg_advisory_xact_lock(7305);\n${SCHEMA}`);
+    } catch (e) {
+      await pool.end();
+      throw e;
+    }
     let db: Db;
     const tx: Db['tx'] = async (fn) => {
       const client = await pool.connect();
+      let broken: Error | undefined;
       try {
         await client.query('begin');
         const inner = wrap(client, (f) => f(inner), async () => {});
@@ -42,10 +54,10 @@ export async function openDb(opts: { url?: string; dataDir?: string } = {}): Pro
         await client.query('commit');
         return out;
       } catch (e) {
-        await client.query('rollback');
+        await client.query('rollback').catch((r: Error) => (broken = r)); // keep the first error
         throw e;
       } finally {
-        client.release();
+        client.release(broken); // a connection that can't roll back is closed, not reused
       }
     };
     db = wrap(pool, tx, () => pool.end());
