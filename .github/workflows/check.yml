@@ -26,6 +26,7 @@ jobs:
         with:
           version: stable
       - uses: ./.github/actions/bitcoin-core
+      - uses: ./.github/actions/java-tron
       - run: pnpm install --frozen-lockfile
       - run: make check
   # The same square on the database it uses in production.
@@ -54,6 +55,7 @@ jobs:
         with:
           version: stable
       - uses: ./.github/actions/bitcoin-core
+      - uses: ./.github/actions/java-tron
       - run: pnpm install --frozen-lockfile
       - run: make check-postgres
   secrets:

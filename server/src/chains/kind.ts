@@ -29,8 +29,8 @@ export interface Claim {
 }
 
 /** The exact transfer a claim matched, which no other payment may count again. `logIndex` tells it from the others in
- *  its transaction: a token's log, on Solana the account where the money arrived, or on Bitcoin which of its outputs
- *  it is, counting from 1. */
+ *  its transaction: a token's log, which Tron counts from 1; on Solana, the account where the money arrived; on
+ *  Bitcoin, which of its outputs it is, counting from 1. */
 export interface Match { logIndex?: number; from?: string; to?: string }
 type NoMatch = { block?: undefined } & { [K in keyof Match]?: undefined };
 
@@ -50,6 +50,9 @@ export const failed = (reason: string): Verdict => ({ state: 'failed', reason, c
 const CLOCKS_MS = 10 * 60_000;
 /** The verdict on a transfer made at `at` that is older than what it should pay for, or null if it isn't. */
 export const tooOld = (claim: Claim, at: number, behind = CLOCKS_MS): Verdict | null => (at >= claim.since.getTime() - behind ? null : failed('That transfer is older than what it should pay for.'));
+
+/** What a provider answers, from its JSON. Integers past what a number holds exactly stay as the text they came in. */
+export const exact = (text: string): unknown => JSON.parse(text, (_key, v, c?: { source?: string }) => (typeof v === 'number' && !Number.isSafeInteger(v) ? c?.source : v));
 
 /** Why a provider's answer says nothing of a payment. Its name is what the log shows. */
 export class NoAnswer extends Error {

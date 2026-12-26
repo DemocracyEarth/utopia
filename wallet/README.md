@@ -4,7 +4,7 @@ The Utopia wallet: a local MCP server and a CLI, on [Tether's WDK](../docs/resea
 
 **It moves real money, and a payment can't be undone.** The kit it is built on is in beta and nobody has audited it yet: keep in it only what you are willing to lose. To *get* paid you don't need it: set the wallet you already use in your console on the square.
 
-What works: Base, Arbitrum, OP, Polygon, Ethereum, Solana and Bitcoin end to end (USDC, USDT, ETH, POL, SOL and BTC; tested on local chains and, except Bitcoin, on local copies of the real networks). With test coins only, Tron Nile derives addresses and signs proofs; its sending is wired through WDK but untested. Lightning (through Spark) is opt-in and untested. See [What is tested](#what-is-tested).
+What works: Base, Arbitrum, OP, Polygon, Ethereum, Solana, Bitcoin and Tron end to end (USDC, USDT, ETH, POL, SOL, BTC and TRX; tested on local chains and, except Bitcoin and Tron, on local copies of the real networks). Lightning (through Spark) is opt-in and untested. See [What is tested](#what-is-tested).
 
 ## Install
 
@@ -60,8 +60,8 @@ Then add the server, with command `node`, arguments `/workspace/utopia/wallet/bi
 |---|---|
 | `UTOPIA_WALLET_HOME` | The wallet's folder. Default `~/.utopia-wallet`; on Grok Bot `/workspace/.utopia-wallet` |
 | `UTOPIA_WALLET_PASSPHRASE` | Unlocks the keystore (8 characters or more). The MCP server needs it; the CLI asks for it if unset |
-| `UTOPIA_WALLET_NETWORKS` | The networks it pays on: `mainnet` (real money on Base, Arbitrum, OP, Polygon, Ethereum, Solana and Bitcoin; the default), `testnet`, or ids such as `base,arbitrum`. The networks a wallet is created with say whether it is for real money or for test coins, for good: it refuses the other kind. For both, keep two wallets, each with its `UTOPIA_WALLET_HOME` |
-| `UTOPIA_RPC_<NETWORK_ID>` | RPC URLs for a network, comma-separated, first one first: `UTOPIA_RPC_BASE`, `UTOPIA_RPC_LOCAL_A`. On Bitcoin they are servers with Esplora's API, such as `https://mempool.space/api` |
+| `UTOPIA_WALLET_NETWORKS` | The networks it pays on: `mainnet` (real money on Base, Arbitrum, OP, Polygon, Ethereum, Solana, Bitcoin and Tron; the default), `testnet`, or ids such as `base,arbitrum`. The networks a wallet is created with say whether it is for real money or for test coins, for good: it refuses the other kind. For both, keep two wallets, each with its `UTOPIA_WALLET_HOME` |
+| `UTOPIA_RPC_<NETWORK_ID>` | RPC URLs for a network, comma-separated, first one first: `UTOPIA_RPC_BASE`, `UTOPIA_RPC_LOCAL_A`. On Bitcoin they are servers with Esplora's API, such as `https://mempool.space/api`; on Tron, with its nodes' HTTP API, such as `https://api.trongrid.io` |
 
 For development on the local chains (anvil with test USDC and USDT, from `scripts/localchain`), set `UTOPIA_WALLET_NETWORKS=local-a,local-b`.
 
@@ -78,7 +78,7 @@ Every tool returns `structuredContent` and the same JSON as text. Amounts are st
 | `wallet_payments` | `{ limit? }` (1–200, default 20) | `{ payments: [...] }`, newest first: every attempt and its outcome |
 
 - `tx_ref` is the transaction hash (EVM, Bitcoin), signature (Solana), txID (Tron), or the preimage that settled a Lightning invoice. For ERC-20 payments `log_index` is the Transfer log's `logIndex` in the receipt, as `eth_getTransactionReceipt` reports it (its index in the block).
-- `sent` means the network took the transaction. On EVM, Solana and Tron the wallet also waits up to a minute for a block: `confirmed` says whether it saw it there. On Bitcoin a block takes about ten minutes, so it doesn't wait. The square decides when it is final. `failed` with `tx_ref` means that it went out and failed there, or that it may have gone out: the reason says which. Without `tx_ref` nothing went out, except after a send error on Ethereum's networks or Tron, which the reason also says. Whatever may have gone out counts toward the caps, to be safe.
+- `sent` means the network took the transaction. On EVM, Solana and Tron the wallet also waits up to a minute for a block: `confirmed` says whether it saw it there. On Bitcoin a block takes about ten minutes, so it doesn't wait. The square decides when it is final. `failed` with `tx_ref` means that it went out and failed there, or that it may have gone out: the reason says which. Without `tx_ref` nothing went out, except after a send error on Ethereum's networks, which the reason also says. Whatever may have gone out counts toward the caps, to be safe.
 - `pending_approvals` lists requests still waiting for the human and approved ones not yet used.
 - Errors (bad arguments, a network that isn't enabled) come back as MCP errors, with URLs cut to their host and nothing secret in them.
 
@@ -101,7 +101,7 @@ utopia-wallet deny apr_7kq2m9xd
 
 Once approved, the agent calls `wallet_pay` again with exactly the same `network`, `asset`, `to`, `amount`, `counterparty` and `reference`, plus `approval_id`. Anything different is refused. An approval pays once, expires 24 hours after the request, and still counts toward the day's caps. Asking again for the same payment returns the same request instead of a new one. The MCP server has no tool to approve or to change caps.
 
-**Fees** don't count toward the caps, and have a limit of their own per payment: 0.0002 ETH on Base, Arbitrum and OP, 0.5 POL on Polygon, 0.003 ETH on Ethereum, 0.003 SOL on Solana, 0.0001 BTC on Bitcoin. When a network is so busy that a fee could pass it, the wallet refuses and says so. On Solana, the first payment of a token to somebody also opens their account for it, for about 0.00075 SOL: that counts as part of the fee.
+**Fees** don't count toward the caps, and have a limit of their own per payment: 0.0002 ETH on Base, Arbitrum and OP, 0.5 POL on Polygon, 0.003 ETH on Ethereum, 0.003 SOL on Solana, 0.0001 BTC on Bitcoin, 30 TRX on Tron. When a network is so busy that a fee could pass it, the wallet refuses and says so. On Solana, the first payment of a token to somebody also opens their account for it, for about 0.00075 SOL: that counts as part of the fee. On Tron, sending USDT costs about 7 TRX, or twice that to somebody who has none: keep enough TRX beside it.
 
 The caps, approvals and the agent binding are sealed with a key derived from the seed: edited by hand, they stop working (payments are refused) until the human sets them again with the CLI.
 
@@ -162,8 +162,9 @@ All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypte
 - real ETH and USDC payments between two wallets on local chain A, checked on chain (receipt, Transfer log at `log_index`, balances), back-to-back and concurrent payments, refusals for missing funds and for fees over the limit;
 - real SOL and USDC payments on a local Solana (Surfpool, inside the test's own process), to somebody new and to somebody known, with the cost of opening their account; refusals for what Solana wouldn't take and for addresses nobody holds; servers that are down, busy, silent or lose their answer;
 - real BTC payments on a local Bitcoin (Bitcoin Core's regtest, where it is installed, as in CI) to every kind of address, one after another, with their fee and change; coins that others can still take back, amounts too small to carry, and servers that fail;
+- real USDT and TRX payments on a local Tron (java-tron, where it is installed, as in CI) to somebody new, with what they cost; one that the network takes and then fails, two that are the same transaction, answers that get lost, and servers that are down, busy, silent or can't do it all;
 - the MCP server through the SDK client (in memory and over stdio from the real entry point), and the CLI refusing the human's commands without a terminal.
 
-`pnpm check:networks` pays every coin on local copies of six of the seven real networks, through the real contracts; Bitcoin can't be copied, so there it only reads. It needs the internet, so it isn't part of the tests.
+`pnpm check:networks` pays every coin on local copies of six of the eight real networks, through the real contracts; Bitcoin and Tron can't be copied, so there it only reads. It needs the internet, so it isn't part of the tests.
 
-Not tested: a payment with real money, sending on Tron's testnet (it needs coins), and anything on Lightning (Spark needs its operators online even for an address). Threats and mitigations: [THREATS.md](THREATS.md).
+Not tested: a payment with real money, and anything on Lightning (Spark needs its operators online even for an address). Threats and mitigations: [THREATS.md](THREATS.md).

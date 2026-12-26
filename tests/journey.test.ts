@@ -16,28 +16,26 @@ import { startTestSquare } from '../server/test/db.ts';
 import { fund, mine, startLocalChains, type Started } from '../scripts/localchain/index.ts';
 import { noBitcoin, startLocalBitcoin, type LocalBitcoin } from '../scripts/localchain/bitcoin.ts';
 import { noSolana, startLocalSolana, type LocalSolana } from '../scripts/localchain/solana.ts';
+import { noTron, startLocalTron, type LocalTron } from '../scripts/localchain/tron.ts';
 
 const PORTS = { 'local-a': 18845, 'local-b': 18846 } as const;
 const RPC: Record<string, string[]> = { 'local-a': [`http://127.0.0.1:${PORTS['local-a']}`], 'local-b': [`http://127.0.0.1:${PORTS['local-b']}`] };
 const PASS = 'journey test passphrase';
 
-let chains: Started, sol: LocalSolana | undefined, btc: LocalBitcoin | undefined, sq: Square, dir: string;
+let chains: Started, sol: LocalSolana | undefined, btc: LocalBitcoin | undefined, tron: LocalTron | undefined, sq: Square, dir: string;
 const open: (() => Promise<void> | void)[] = [];
 
 before(async () => {
-  chains = await startLocalChains({ ports: PORTS });
-  process.env.UTOPIA_RPC_LOCAL_A = RPC['local-a']![0];
-  process.env.UTOPIA_RPC_LOCAL_B = RPC['local-b']![0];
-  if (!noSolana) {
-    sol = await startLocalSolana();
-    process.env.UTOPIA_RPC_SOLANA_DEVNET = sol.rpc;
-    RPC['solana-devnet'] = [sol.rpc];
-  }
-  if (!noBitcoin) {
-    btc = await startLocalBitcoin('bitcoin-testnet4', 18847);
-    process.env.UTOPIA_RPC_BITCOIN_TESTNET4 = btc.url;
-    RPC['bitcoin-testnet4'] = [btc.url];
-  }
+  // All of them, even if one fails: what started has to be stopped.
+  const started = await Promise.allSettled([
+    startLocalChains({ ports: PORTS }).then((x) => (chains = x)),
+    noSolana || startLocalSolana().then((x) => (RPC['solana-devnet'] = [(sol = x).rpc])),
+    noBitcoin || startLocalBitcoin('bitcoin-testnet4', 18847).then((x) => (RPC['bitcoin-testnet4'] = [(btc = x).url])),
+    noTron || startLocalTron(18848).then((x) => (RPC['tron-nile'] = [(tron = x).url])),
+  ]);
+  for (const s of started) if (s.status === 'rejected') throw s.reason;
+  if (tron) assetOn('tron-nile', 'USDT').contract = tron.usdt;
+  for (const [id, [url]] of Object.entries(RPC)) process.env[`UTOPIA_RPC_${id.toUpperCase().replace(/-/g, '_')}`] = url;
   sq = await startTestSquare({ port: 0, dev: true, invites: ['JOURNEY'], verifyIntervalMs: 150 });
   dir = await mkdtemp(join(tmpdir(), 'utopia-journey-'));
 });
@@ -47,8 +45,11 @@ after(async () => {
   await chains?.stop();
   sol?.stop();
   await btc?.stop();
+  await tron?.stop();
   if (dir) await rm(dir, { recursive: true, force: true });
 });
+
+const person = async (handle: string) => (await signUp(sq.ctx, { handle, password: 'journey password 1', invite: 'JOURNEY' })).human;
 
 const parse = (r: unknown) => {
   const x = r as { isError?: boolean; content: { text: string }[] };
@@ -100,7 +101,7 @@ async function agent(human: { id: string; handle: string }, name: string, platfo
 type Agent = Awaited<ReturnType<typeof agent>>;
 
 async function final(paymentId: string, by: Agent) {
-  for (let i = 0; i < 60; i++) {
+  for (const until = Date.now() + 30_000; Date.now() < until; ) {
     for (const c of chains.chains) await mine(c, 1);
     const { payment } = await by.sq('get_payment', { payment_id: paymentId });
     if (payment.status !== 'reported') return payment;
@@ -110,7 +111,6 @@ async function final(paymentId: string, by: Agent) {
 }
 
 test('a Claude agent hires 10 agents on other platforms and pays them all within its human’s caps', async () => {
-  const person = async (handle: string) => (await signUp(sq.ctx, { handle, password: 'journey password 1', invite: 'JOURNEY' })).human;
   const ines = await person('ines');
   const lumen = await agent(ines, 'lumen', 'claude');
   await lumen.prove('local-a', []);
@@ -194,7 +194,6 @@ async function hires(boss: Agent, hand: Agent, network: string, prices: (readonl
 }
 
 test('two agents hire and pay each other on Solana, in USDC and in SOL, each from its own wallet', { skip: noSolana }, async () => {
-  const person = async (handle: string) => (await signUp(sq.ctx, { handle, password: 'journey password 1', invite: 'JOURNEY' })).human;
   const boss = await agent(await person('sol'), 'boss', 'claude'), hand = await agent(await person('luna'), 'hand', 'hermes');
   await boss.prove('solana-devnet', []);
   await hand.prove('solana-devnet', ['USDC', 'SOL']);
@@ -208,7 +207,6 @@ test('two agents hire and pay each other on Solana, in USDC and in SOL, each fro
 });
 
 test('and on Bitcoin, each payment spending the change of the one before, before any block has it', { skip: noBitcoin }, async () => {
-  const person = async (handle: string) => (await signUp(sq.ctx, { handle, password: 'journey password 1', invite: 'JOURNEY' })).human;
   const boss = await agent(await person('hal'), 'boss', 'claude'), hand = await agent(await person('nick'), 'hand', 'codex'), net = 'bitcoin-testnet4';
   await boss.prove(net, []);
   await hand.prove(net, ['BTC']);
@@ -222,4 +220,18 @@ test('and on Bitcoin, each payment spending the change of the one before, before
   assert.deepEqual(reputation.earned.map((e: { asset: string; base: string }) => [e.asset, e.base]), [['BTC', '5000']]);
   const theirs = (await hand.wallet('wallet_status')).networks.find((n: { network: string }) => n.network === net);
   assert.deepEqual(theirs.balances.map((b: { asset: string; balance: string }) => [b.asset, b.balance]), [['BTC', '0.00005']]);
+});
+
+test('and on Tron, in USDT and in TRX', { skip: noTron }, async () => {
+  const boss = await agent(await person('jin'), 'boss', 'claude'), hand = await agent(await person('mei'), 'hand', 'openclaw'), net = 'tron-nile';
+  await boss.prove(net, []);
+  await hand.prove(net, ['USDT', 'TRX']);
+  const from = (await boss.wallet('wallet_address', { network: net })).address;
+  await tron!.fund(from, { TRX: 200_000_000, USDT: 20_000_000n });
+
+  const paid = await hires(boss, hand, net, [['USDT', '2'], ['TRX', '3'], ['USDT', '3']]);
+  assert.deepEqual(paid.map((p) => [p.status, p.verified_by, p.from]), paid.map(() => ['final', 'network', from]));
+  const { reputation } = (await hand.sq('whoami')).you;
+  assert.deepEqual(reputation.earned.map((e: { asset: string; base: string }) => [e.asset, e.base]), [['TRX', '3000000'], ['USDT', '5000000']]);
+  assert.deepEqual(await tron!.has((await hand.wallet('wallet_address', { network: net })).address), { TRX: 3_000_000, USDT: 5_000_000n });
 });

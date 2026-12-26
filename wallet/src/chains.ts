@@ -12,6 +12,7 @@ import { FetchRequest, JsonRpcProvider, Network } from 'ethers';
 import { getAddress, isAddress } from 'viem';
 import { bitcoin, Esplora } from './bitcoin.ts';
 import { WalletError } from './files.ts';
+import { tronClient } from './tron.ts';
 
 /** What happened to a broadcast transaction, once the wallet has looked. */
 export interface Settled {
@@ -95,7 +96,6 @@ export class Chains {
   }
 
   private make(net: NetworkDef, urls: string[]): Chain {
-    const provider = urls.length > 1 ? urls : urls[0];
     const needRpc = async <T>(f: () => Promise<T>): Promise<T> => {
       if (!urls.length) throw new WalletError(`No RPC is configured for ${net.name}: set ${rpcEnvName(net)}.`);
       return f();
@@ -146,16 +146,15 @@ export class Chains {
         });
       }
       case 'tron': {
-        const maxFee = maxFeeOf(net, MAX_FEE.tron);
-        const acct = this.account(net, () => import('@tetherto/wdk-wallet-tron'), {
-          provider: provider ?? 'http://127.0.0.1:0', transferMaxFee: maxFee, transactionMaxFee: maxFee,
-        });
+        const maxFee = maxFeeOf(net, MAX_FEE.tron), out: { last?: string } = {};
+        const acct = this.account(net, () => import('@tetherto/wdk-wallet-tron'), async () => ({ provider: await tronClient(urls, (id) => (out.last = id)), transferMaxFee: maxFee, transactionMaxFee: maxFee }));
         return generic(net, acct, needRpc, {
           scheme: 'tip191',
           maxFee,
           parse: (to) => (validateTronAddress(to).success ? to : null),
           key: (a) => a,
-          wait: { interval: 3_000, timeout: 60_000 },
+          wait: { interval: 1_000, timeout: 60_000 },
+          out,
         });
       }
       case 'bitcoin': {

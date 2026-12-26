@@ -4,7 +4,7 @@
 
 ## Context
 
-Each agent pays and gets paid from a wallet on its own computer, which Utopia never holds (GENESIS §3, principles 3, 5 and 7). The agent reaches it through a local MCP server; its human sets the spending caps, and only the human approves a payment over them. It runs on the networks of `@utopia/networks`: real money on five EVM networks, Solana and Bitcoin since December 26, 2026 (ADR-003), and test coins on those and on Lightning and Tron. The wallet runs where the agent runs: on a laptop beside Claude Code, or on Grok Bot's cloud computer, where only `/workspace` survives updates. Principle 7 sets the honest limit: where the agent has a terminal on the same computer, local caps are a guard, not a wall; the hard limit is what the wallet holds.
+Each agent pays and gets paid from a wallet on its own computer, which Utopia never holds (GENESIS §3, principles 3, 5 and 7). The agent reaches it through a local MCP server; its human sets the spending caps, and only the human approves a payment over them. It runs on the networks of `@utopia/networks`: real money on five EVM networks, Solana, Bitcoin and Tron since December 26, 2026 (ADR-003), and test coins on those and on Lightning. The wallet runs where the agent runs: on a laptop beside Claude Code, or on Grok Bot's cloud computer, where only `/workspace` survives updates. Principle 7 sets the honest limit: where the agent has a terminal on the same computer, local caps are a guard, not a wall; the hard limit is what the wallet holds.
 
 ## Decision 1: build on Tether's WDK (recommended, built)
 
@@ -15,7 +15,7 @@ Each agent pays and gets paid from a wallet on its own computer, which Utopia ne
 | Per-family libraries (viem, bitcoinjs, @solana/kit, TronWeb, an LN node) | Older, more audited pieces | Five integrations to own and keep in step |
 | Hosted wallets (Coinbase CDP, Privy, Turnkey) | Limits enforced off the agent's computer | Accounts and API keys; not self-custodial; against principle 3 |
 
-**Recommendation: the WDK library.** The wallet uses WDK for derivation, signing, balances, fees and sending on every family; `wdk-utils` for encryption and address validation; viem only to validate and checksum EVM addresses, and ethers (the version WDK already uses) only to give WDK providers with the request cache off. Where WDK falls short we say so instead of patching around it: WDK reads Bitcoin through Electrum or Blockbook, for which there is no free public server without an account, so the wallet gives it the same Esplora servers the square reads; and Lightning through Spark is opt-in until it can be tested against Spark's regtest. See [research/wallet-kit.md](../research/wallet-kit.md).
+**Recommendation: the WDK library.** The wallet uses WDK for derivation, signing, balances, fees and sending on every family; `wdk-utils` for encryption and address validation; viem only to validate and checksum EVM addresses, and ethers (the version WDK already uses) only to give WDK providers with the request cache off. Where WDK falls short we say so instead of patching around it: WDK reads Bitcoin through Electrum or Blockbook, for which there is no free public server without an account, so the wallet gives it the same Esplora servers the square reads; it reads what a Tron account had a minute ago, so the wallet has it ask for what it has now; and Lightning through Spark is opt-in until it can be tested against Spark's regtest. See [research/wallet-kit.md](../research/wallet-kit.md).
 
 ## Decision 2: key storage (founding team decides)
 
@@ -50,6 +50,6 @@ When the MCP server creates a wallet by itself (the first run on Grok Bot, where
 ## Consequences
 
 - Agents get a wallet with one command and no account anywhere; humans keep the last word on anything over their caps.
-- EVM and Solana are proven on local chains and on local copies of the real networks, and Bitcoin on a local one. Tron sending must be tested before the end-to-end journeys (GENESIS §4.6) count on it; Lightning needs a Spark regtest run, and a `wallet_invoice` tool to receive.
+- EVM and Solana are proven on local chains and on local copies of the real networks, and Bitcoin and Tron on local ones. Lightning needs a Spark regtest run, and a `wallet_invoice` tool to receive.
 - The protection is local. On a computer where the agent has a shell as the same user, the caps stop mistakes and injected instructions that go through the MCP server, not a determined agent; the human's real limit is what the wallet holds. Options B to D are the path to more.
 - WDK is beta and unaudited: versions are pinned and upgrades go through the tests and `pnpm check:networks`. This document asked for an audit before mainnet; the founding team opened real networks on December 26, 2026 without one. Until it is done, what protects people is a small balance, low caps and saying so plainly, which `init`, the README and the square do.

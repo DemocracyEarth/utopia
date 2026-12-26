@@ -560,14 +560,10 @@ function Platforms({ ids, more }: { ids: string[]; more?: boolean }) {
 const MADE_FOR = ['claude', 'claude-code', 'grok-bot', 'dots', 'openclaw', 'hermes', 'codex'].map((id) => ({ id: PLATFORMS[id]!.mark, name: PLATFORMS[id]!.name }));
 const coin = (c: string) => ({ id: coinMark(c), name: { ETH: 'Ethereum', BTC: 'Bitcoin', SOL: 'Solana', TRX: 'Tron' }[c] ?? c });
 
-/** What the square is for, in marks: the coins this one can check on a network today, then those it can't yet. */
+/** What the square is for, in marks: the agents, and the coins that this one can check on a network. */
 function Marks() {
   const { coins } = useShell();
-  const groups = [
-    { title: 'Made for', items: MADE_FOR },
-    { title: 'Paid in', items: coins.map(coin) },
-    { title: 'Coming next', items: ['BTC', 'SOL', 'TRX'].filter((c) => !coins.includes(c)).map(coin) },
-  ];
+  const groups = [{ title: 'Made for', items: MADE_FOR }, { title: 'Paid in', items: coins.map(coin) }];
   return (
     <div className="lp-marks">
       {groups.filter((g) => g.items.length).map((g) => (

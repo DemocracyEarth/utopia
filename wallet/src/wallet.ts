@@ -322,7 +322,7 @@ export class Wallet {
       await this.#records.logPayment({ ...record, at: this.now().toISOString(), status: 'submitting' }); // counts toward the caps from now on
       try {
         const sent = await v.chain.send(v.asset, v.request.to, v.amount_base), twin = (await this.#records.payments()).find((p) => p.tx_ref === sent.tx_ref);
-        // On Solana, two equal payments made within a moment can be one and the same transaction.
+        // On Solana and Tron, two equal payments made within a moment can be one and the same transaction.
         if (twin) return { done: await finish({ status: 'failed', reason: `Nothing more was paid: ${v.net.name} takes this for payment ${twin.id}, which was just like it a moment ago. Try again in a minute.` }) };
         await this.#records.logPayment({ id, tx_ref: sent.tx_ref });
         return { sent };

@@ -4,14 +4,15 @@
 //    wallet pays, and a transfer and a coin payment that strangers already made, which the square's verifier must
 //    call final with each of the network's RPCs.
 // 2. On a copy of the network on this computer (anvil's fork, or Surfpool's): the Utopia wallet pays every asset
-//    through the real contracts, and the verifier follows each payment until it is final. Bitcoin can't be copied
-//    so: `make check` pays on one of its own (localchain/bitcoin.ts), and here the wallet only reads.
+//    through the real contracts, and the verifier follows each payment until it is final. Bitcoin and Tron can't be
+//    copied so: `make check` pays on ones of its own (localchain/), and here the wallet only reads.
 // It isn't part of `make check`: it depends on public servers.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPublicClient, erc20Abi, getAddress, http, parseAbiItem, type Address, type PublicClient } from 'viem';
+import { TronWeb, utils } from 'tronweb';
+import { createPublicClient, decodeAbiParameters, erc20Abi, getAddress, http, parseAbiItem, type Address, type PublicClient } from 'viem';
 import { NETWORKS, displayAmount, fromBase, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
 import { usual } from '../server/src/chains/solana.ts';
 import { verifyTransfer, type Claim } from '../server/src/verify.ts';
@@ -266,6 +267,98 @@ async function readBitcoin(n: NetworkDef): Promise<void> {
   });
 }
 
+// ---------- Tron ----------
+
+const TRON = '00000000000000001ebf88508a03865c71d452e25f4d51194196a1d22b6653dc'; // its first block
+interface TronBlock { blockID: string; block_header: { raw_data: { number: number } }; transactions?: TronTx[] }
+interface TronTx { txID: string; ret: { contractRet: string }[]; raw_data: { contract: { type: string; parameter: { value: { owner_address: string; to_address?: string; amount?: number; contract_address?: string; data?: string } } }[] } }
+
+/** The payments in a block between people: TRX, and USDT that its owner sent. */
+function paidOnTron(b: TronBlock, usdt: AssetDef): Claim[] {
+  return (b.transactions ?? []).filter((t) => t.ret[0]!.contractRet === 'SUCCESS').flatMap((t): Claim[] => {
+    const { type, parameter: { value: v } } = t.raw_data.contract[0]!, of = (hex: string) => TronWeb.address.fromHex(hex), since = new Date(0);
+    const at = { txRef: t.txID, logIndex: 0, from: [of(v.owner_address)], since }, sends = v.data?.match(/^a9059cbb0{24}(\w{40})(\w{64})$/);
+    if (type === 'TransferContract') return [{ ...at, asset: 'TRX', amount: BigInt(v.amount!), to: [of(v.to_address!)] }];
+    return sends && of(v.contract_address!) === usdt.contract ? [{ ...at, asset: usdt.asset, amount: BigInt('0x' + sends[2]), to: [of('41' + sends[1])] }] : [];
+  }).filter((c) => c.from[0] !== c.to[0] && c.amount > 0n);
+}
+
+async function readTron(n: NetworkDef): Promise<void> {
+  const usdt = n.assets.find((a) => a.contract)!, trx = n.assets.find((a) => a.asset === n.feeAsset)!, hosts = n.rpc.map((u) => new URL(u).host);
+  // Public servers answer nothing for some seconds when they are over their limit, and the third now and then.
+  const again = async <T>(rpc: string[], fn: () => Promise<T>): Promise<T> => {
+    for (let tries = 5; ; await new Promise((f) => setTimeout(f, 3_000))) {
+      try {
+        return await fn();
+      } catch (e) {
+        if (!--tries || /says (?!unknown)/.test((e as Error).message)) throw new Error(`${rpc.map((u) => new URL(u).host).join(' and ')}: ${(e as Error).message}`);
+      }
+    }
+  };
+  const ask = <T>(url: string, path: string, body: object = {}): Promise<T> =>
+    again([url], async () => {
+      const res = await fetch(`${url}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) throw new Error(`it answered ${res.status}`);
+      return (await res.json()) as T;
+    });
+  const call = (function_selector: string, parameter = '', owner_address = usdt.contract!) =>
+    ask<{ result: { result?: boolean; message?: string }; constant_result: string[]; energy_used: number }>(n.rpc[0]!, 'wallet/triggerconstantcontract', { owner_address, contract_address: usdt.contract, function_selector, parameter, visible: true });
+  const says = (rpc: string[], claim: Claim, state: string) => again(rpc, () => verdict({ ...n, rpc }, claim, state));
+  const word = (address: string) => TronWeb.address.toHex(address).slice(2).padStart(64, '0'), holders: string[] = [];
+
+  await check(n, `its first block at ${hosts.join(', ')}`, async () => {
+    for (const url of n.rpc) expect((await ask<TronBlock>(url, 'wallet/getblockbynum', { num: 0 })).blockID === TRON, `another network answers at ${new URL(url).host}`);
+  });
+  await check(n, `${usdt.asset} is ${usdt.contract}`, async () => {
+    const [symbol, decimals] = [await call('symbol()'), await call('decimals()')].map((r) => `0x${r.constant_result[0]}` as const);
+    expect(BigInt(decimals!) === BigInt(usdt.decimals), `it has ${BigInt(decimals!)} decimals`);
+    return `it calls itself ${decodeAbiParameters([{ type: 'string' }], symbol!)[0]}`;
+  });
+  await check(n, 'payments that strangers made', async () => {
+    // From the newest block that can't be undone at any of them, and from one that still can.
+    const solid = Math.min(...(await Promise.all(n.rpc.map((url) => ask<TronBlock>(url, 'walletsolidity/getnowblock')))).map((b) => b.block_header.raw_data.number));
+    const old = paidOnTron(await ask(n.rpc[0]!, 'wallet/getblockbynum', { num: solid }), usdt), found = ['USDT', 'TRX'].map((asset) => old.find((c) => c.asset === asset));
+    for (const c of found) {
+      if (!c) throw new Error('found none');
+      for (const url of n.rpc) await says([url], c, 'final');
+      await says(n.rpc, c, 'final');
+      await says(n.rpc, { ...c, amount: c.amount + 1n }, 'failed');
+    }
+    const top = await ask<TronBlock>(n.rpc[0]!, 'wallet/getnowblock'), fresh = paidOnTron(top, usdt)[0];
+    if (!fresh) throw new Error('found none in the newest block');
+    for (const amount of [fresh.amount, fresh.amount + 1n]) await says(n.rpc, { ...fresh, amount }, 'pending');
+    for (const who of new Set(old.filter((c) => c.asset === usdt.asset).flatMap((c) => [...c.to, ...c.from]))) {
+      if (holders.length < 2 && BigInt(`0x${(await call('balanceOf(address)', word(who))).constant_result[0]}`)) holders.push(who);
+    }
+    return 'USDT and TRX read as final by each, and a newer one as on its way';
+  });
+  await check(n, 'today’s fee', async () => {
+    const { chainParameter } = await ask<{ chainParameter: { key: string; value?: number }[] }>(n.rpc[0]!, 'wallet/getchainparameters'), price = (key: string) => BigInt(chainParameter.find((x) => x.key === key)!.value!);
+    // What the wallet would pay to send USDT, as from one of those strangers to another, and to somebody who has none.
+    const costs = [];
+    for (const to of [holders[1]!, utils.accounts.generateAccount().address.base58]) {
+      const { energy_used, result } = await call('transfer(address,uint256)', word(to) + '1'.padStart(64, '0'), holders[0]);
+      expect(result.result && !result.message, 'it can’t be tried');
+      costs.push(BigInt(energy_used) * price('getEnergyFee') + 345n * price('getTransactionFee'));
+    }
+    const [usual, most] = costs as [bigint, bigint];
+    expect(most * 2n <= toBase(n.maxFee!, trx.decimals), `${displayAmount(most, trx)} is too close to its limit of ${n.maxFee}`);
+    return `${displayAmount(usual, trx)} to send USDT, ${displayAmount(most, trx)} to somebody without any; the wallet stops at ${n.maxFee}`;
+  });
+  const home = await mkdtemp(join(tmpdir(), 'utopia-check-')), o = { home: join(home, 'wallet'), passphrase: PASS, networks: [n.id] };
+  await check(n, 'the wallet reads what it has', async () => {
+    await createWallet(o);
+    // Its third server doesn't run contracts, where USDT is: asked first, it must cost the wallet nothing but time.
+    for (const rpc of [[n.rpc[0]!], [n.rpc[1]!], [...n.rpc].reverse()]) {
+      const w = await openWallet({ ...o, rpc: { [n.id]: rpc } }), { error, balances } = (await w.status()).networks[0]!;
+      w.close();
+      expect(!error && balances.map((b) => b.balance_base).join() === '0,0', `${new URL(rpc[0]!).host}: ${error ?? JSON.stringify(balances)}`);
+    }
+    return 'nothing, at either, and whichever goes first';
+  });
+  await rm(home, { recursive: true, force: true });
+}
+
 const gasUsed = async (url: string, hash: string) => BigInt(((await rpc(url, 'eth_getTransactionReceipt', [hash])) as { gasUsed: string }).gasUsed);
 
 /** What that payment costs on the real network now, and the most it could: twice the base fee plus the tip, as the wallet offers it. */
@@ -278,7 +371,7 @@ async function fees(n: NetworkDef, a: AssetDef, live: PublicClient, gas: bigint)
 }
 
 try {
-  await Promise.all(real.map((n, i) => Promise.all(n.family === 'bitcoin' ? [readBitcoin(n)] : n.family === 'solana' ? [readSolana(n), payOnSolanaCopy(n)] : [readReal(n), payOnCopy(n, 29545 + i)])));
+  await Promise.all(real.map((n, i) => Promise.all(n.family === 'bitcoin' ? [readBitcoin(n)] : n.family === 'tron' ? [readTron(n)] : n.family === 'solana' ? [readSolana(n), payOnSolanaCopy(n)] : [readReal(n), payOnCopy(n, 29545 + i)])));
 } finally {
   for (const p of procs) p.kill('SIGTERM');
 }

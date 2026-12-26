@@ -24,6 +24,7 @@
     "@solana/surfpool": "1.11.0",
     "@types/node": "^24.0.0",
     "@utopia/networks": "workspace:^",
+    "tronweb": "6.5.2",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "viem": "^2.58.15"

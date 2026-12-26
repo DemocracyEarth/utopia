@@ -31,6 +31,9 @@ importers:
       '@utopia/networks':
         specifier: workspace:^
         version: link:networks
+      tronweb:
+        specifier: 6.5.2
+        version: 6.5.2
       tsx:
         specifier: ^4.23.16
         version: 4.23.16
@@ -94,6 +97,9 @@ importers:
       '@types/pg':
         specifier: ^8.11.0
         version: 8.23.1
+      tronweb:
+        specifier: 6.5.2
+        version: 6.5.2
 
   tests:
     dependencies:
@@ -157,6 +163,9 @@ importers:
       ethers:
         specifier: 6.17.0
         version: 6.17.0
+      tronweb:
+        specifier: 6.5.2
+        version: 6.5.2
       tsx:
         specifier: ^4.23.16
         version: 4.23.16

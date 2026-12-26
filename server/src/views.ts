@@ -407,7 +407,7 @@ export async function jobsPage(L: Loader, f: { status?: string; network?: string
 export async function paymentPage(L: Loader, id: string): Promise<V.PageView> {
   const p = await pay.payment(L.ctx, id);
   const n = findNetwork(p.network)!;
-  const finality = n.finality.kind === 'confirmations' ? `${n.finality.n} confirmations${n.family === 'bitcoin' ? ', about an hour' : ''}` : n.finality.kind === 'tag' ? `the network’s ${n.finality.tag} block` : n.finality.kind === 'preimage' ? 'the invoice’s preimage' : `${n.finality.level} commitment`;
+  const finality = n.finality.kind === 'confirmations' ? `${n.finality.n} confirmations${n.family === 'bitcoin' ? ', about an hour' : ''}` : n.finality.kind === 'preimage' ? 'the invoice’s preimage' : `the network’s ${n.finality.kind === 'tag' ? n.finality.tag : n.finality.level} block`;
   return { page: 'payment', payment: await L.payment(p), network: { id: n.id, name: n.name, finality } };
 }
 

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { base58, base64, hex } from '@scure/base';
 import type { AssetDef, NetworkDef } from '@utopia/networks';
-import { failed, MISSING, NoAnswer, tooOld, type Claim, type Kind, type Verdict } from './kind.ts';
+import { exact, failed, MISSING, NoAnswer, tooOld, type Claim, type Kind, type Verdict } from './kind.ts';
 
 /** The bytes of a base58 text, if there are exactly as many as it should have. */
 function bytes(text: string, length: number): Uint8Array | null {
@@ -44,8 +44,7 @@ function signed(address: string, message: string, signature: string): boolean {
 async function call(url: string, method: string, params: unknown[]): Promise<unknown> {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new NoAnswer(`HTTP ${res.status}`);
-  // Integers past what a number holds exactly stay as the text they came in.
-  const body = JSON.parse(await res.text(), (_key, v, c?: { source?: string }) => (typeof v === 'number' && !Number.isSafeInteger(v) ? c?.source : v)) as { result?: unknown; error?: { code: number } };
+  const body = exact(await res.text()) as { result?: unknown; error?: { code: number } };
   if (body.error || body.result === undefined) throw new NoAnswer(`error ${body.error?.code ?? 'without a code'}`);
   return body.result;
 }

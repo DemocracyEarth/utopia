@@ -22,6 +22,16 @@ const evm = (key: string, name: string, icon: string, provider: Provider): Found
   },
 });
 
+/** Tron's wallets work as Ethereum's do, except that they sign through the TronWeb they carry, once they connect. */
+interface TronProvider extends Provider { tronWeb: { trx: { signMessageV2(message: string): Promise<string> } } }
+const tron = (key: string, name: string, icon: string, provider: TronProvider): Found => ({
+  key: `tron ${key}`, name, icon, family: 'tron',
+  async sign(start) {
+    const proof = await start(((await provider.request({ method: 'eth_requestAccounts' })) as string[])[0]);
+    return proof && { proof, signature: await provider.tronWeb.trx.signMessageV2(proof.message) };
+  },
+});
+
 interface Account { address: string; features: string[] }
 interface Connects { connect(how?: { purposes: readonly string[] }): Promise<{ accounts: Account[] }> }
 interface Signs { signMessage(input: { account: Account; message: Uint8Array }): Promise<{ signature: Uint8Array }[]> }
@@ -44,28 +54,35 @@ const standard = ({ name, icon, features }: Standard): Found[] =>
     }];
   });
 
-/** The wallets in this browser. Each announces itself, by EIP-6963 or by the Wallet Standard; an older one for
- *  Ethereum only sits at window.ethereum. */
+interface Announced<P> { info: { uuid: string; name: string; icon: string }; provider: P }
+
+/** The wallets in this browser. Each announces itself, by EIP-6963, by TIP-6963 on Tron or by the Wallet Standard; an
+ *  older one only sits at window.ethereum or window.tron. */
 function useWallets(): Found[] {
   const [found, setFound] = useState<Found[]>([]);
   useEffect(() => {
     const add = (w: Found) => setFound((xs) => (xs.some((x) => x.key === w.key) ? xs : [...xs, w]));
-    const onEvm = (e: Event) => {
-      const { info, provider } = (e as CustomEvent<{ info: { uuid: string; name: string; icon: string }; provider: Provider }>).detail;
-      add(evm(info.uuid, info.name, info.icon, provider));
+    const announced = <P,>(of: (key: string, name: string, icon: string, provider: P) => Found) => (e: Event) => {
+      const { info, provider } = (e as CustomEvent<Announced<P>>).detail;
+      add(of(info.uuid, info.name, info.icon, provider));
     };
+    const onEvm = announced(evm), onTron = announced(tron);
     const api = { register: (...ws: Standard[]) => (ws.flatMap(standard).forEach(add), () => {}) };
     const onStandard = (e: Event) => (e as CustomEvent<(to: typeof api) => void>).detail(api);
     addEventListener('eip6963:announceProvider', onEvm);
+    addEventListener('TIP6963:announceProvider', onTron);
     addEventListener('wallet-standard:register-wallet', onStandard);
     dispatchEvent(new Event('eip6963:requestProvider'));
+    dispatchEvent(new Event('TIP6963:requestProvider'));
     dispatchEvent(new CustomEvent('wallet-standard:app-ready', { detail: api }));
     const older = setTimeout(() => {
-      const provider = (window as { ethereum?: Provider }).ethereum;
-      if (provider) setFound((xs) => (xs.some((x) => x.family === 'evm') ? xs : [...xs, evm('older', 'this browser’s wallet', '', provider)]));
+      const at = window as { ethereum?: Provider; tron?: TronProvider }, one = ['older', 'this browser’s wallet', ''] as const;
+      const silent = [...(at.ethereum ? [evm(...one, at.ethereum)] : []), ...(at.tron ? [tron(...one, at.tron)] : [])];
+      setFound((xs) => [...xs, ...silent.filter((w) => !xs.some((x) => x.family === w.family))]);
     }, 400);
     return () => {
       removeEventListener('eip6963:announceProvider', onEvm);
+      removeEventListener('TIP6963:announceProvider', onTron);
       removeEventListener('wallet-standard:register-wallet', onStandard);
       clearTimeout(older);
     };
@@ -81,14 +98,16 @@ function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (
   const { post, toast } = useActions();
   const [busy, setBusy] = useState<string | null>(null);
   const wallets = useWallets().filter((w) => families.some((f) => f.id === w.family));
+  const others = families.filter((f) => f.id !== 'evm').map((f) => names(f));
+  const looks = [families.length > others.length && '0x…', others.length > 0 && `a ${list(others)} address`].filter(Boolean).join(', or ');
   const sign = async (w: Found) => {
     setBusy(w.key);
     try {
       const signed = await w.sign(async (address) => (address ? ((await post('/console/wallet/start', { address })) as Proof | null) : null));
       if (signed) onSigned(signed);
     } catch (e) {
-      const { code, message } = (e ?? {}) as { code?: number; message?: string };
-      toast(code === 4001 || /reject|cancel|denied/i.test(message ?? '') ? 'You cancelled in your wallet. Nothing changed.' : 'Your wallet didn’t sign. Unlock it and try again, or paste its address.');
+      const { code, message } = (typeof e === 'string' ? { message: e } : (e ?? {})) as { code?: number; message?: string };
+      toast(code === 4001 || /reject|cancel|denied|declined/i.test(message ?? '') ? 'You cancelled in your wallet. Nothing changed.' : 'Your wallet didn’t sign. Unlock it and try again, or paste its address.');
     } finally {
       setBusy(null);
     }
@@ -110,7 +129,7 @@ function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (
         </div>
       ))}
       <form className="form" method="post" action="/console/wallet/start">
-        <label>{wallets.length ? 'Or the address of any other wallet' : 'Your wallet’s address'}<input name="address" required minLength={26} maxLength={100} placeholder={list(families.map((f) => (f.id === 'evm' ? '0x…' : `a ${names(f)} address`)))} autoComplete="off" spellCheck={false} /></label>
+        <label>{wallets.length ? 'Or the address of any other wallet' : 'Your wallet’s address'}<input name="address" required minLength={26} maxLength={100} placeholder={looks} autoComplete="off" spellCheck={false} /></label>
         <div className="row"><button className={'btn ' + (wallets.length ? 'btn-line' : 'btn-ink')}>Get the message to sign</button></div>
       </form>
       <p className="small">On your phone? Open this page in your wallet’s own browser and it signs for you.</p>

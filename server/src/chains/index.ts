@@ -5,8 +5,9 @@ import { bitcoin } from './bitcoin.ts';
 import { evm } from './evm.ts';
 import type { Kind } from './kind.ts';
 import { solana } from './solana.ts';
+import { tron } from './tron.ts';
 
-const KINDS: Partial<Record<Family, Kind>> = { evm, solana, bitcoin };
+const KINDS: Partial<Record<Family, Kind>> = { evm, solana, bitcoin, tron };
 
 /** What the square knows of a network, or undefined where it can't check anything. */
 export const kindOf = (n: NetworkDef): Kind | undefined => KINDS[n.family];
