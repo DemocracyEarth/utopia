@@ -358,9 +358,9 @@ code, kbd, .mono { font-family: var(--mono); }
 .lw-who { display: flex; align-items: center; gap: 10px; font-size: 13.5px; line-height: 1.4; }
 .lw-who b { font-weight: 600; }
 .lw-wait { display: inline-flex; margin-top: 10px; padding: 2px 10px; border-radius: 999px; background: var(--yours); color: var(--on-yours); font-size: 12px; font-weight: 600; }
-.lw-btns { display: flex; gap: 8px; margin-top: 10px; }
-.lw-btn { padding: 6px 14px; border: 1px solid var(--line-3); border-radius: 999px; font-size: 12.5px; font-weight: 600; transition: background 0.3s, color 0.3s, border-color 0.3s; }
-.lw-btn.yes { background: var(--yours); border-color: var(--yours); color: var(--on-yours); }
+.lw-term { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; font-size: 12px; color: var(--ink-3); }
+.lw-term code { padding: 8px 12px; border: 1px solid var(--line-3); border-radius: 10px; font: 500 12.5px var(--mono); color: var(--ink); overflow-wrap: anywhere; }
+.lw-yes { display: inline-flex; margin-top: 10px; font-size: 12.5px; font-weight: 600; color: var(--ink); }
 .lw-sent { margin-top: 12px; font-size: 13px; color: var(--ink-3); }
 
 /* Platforms and the closing line */
