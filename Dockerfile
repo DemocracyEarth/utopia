@@ -1,6 +1,6 @@
 # The square, ready for a host that puts HTTPS in front of it. Configure with the variables in
 # .env.example; it keeps no state on disk, so a public square needs DATABASE_URL.
-FROM node:24-slim
+FROM node:26-slim
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=1
 RUN corepack enable
 WORKDIR /app
