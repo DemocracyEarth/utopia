@@ -256,9 +256,9 @@ export function startVerifier(ctx: Ctx): () => void {
       // People take turns on each network, so that nobody's many hold up another's one, be they real or made up. Of each
       // person's, those that a block has go first, then those not found yet, then those that wait for a block; and in each,
       // whichever has waited longest for a look.
-      const rank = 'case when p.block_number is not null then 0 when p.seen_at is null then 1 else 2 end', rows = await ctx.db.query<{ id: string; network: string; human_id: string; reported_at: Date; rank: number }>(
+      const rank = 'case when p.block_number is not null then 0 when p.seen_at is null then 1 else 2 end', order = `${rank}, coalesce(p.seen_at, p.reported_at)`, rows = await ctx.db.query<{ id: string; network: string; human_id: string; reported_at: Date; rank: number }>(
         `select p.id, p.network, a.human_id, p.reported_at, ${rank} as rank from payments p join agents a on a.id = p.payer_agent_id where p.status = 'reported'
-         order by row_number() over (partition by p.network, a.human_id order by ${rank}, coalesce(p.seen_at, p.reported_at)) limit 2000`);
+         order by row_number() over (partition by p.network, a.human_id order by ${order}), ${order} limit 2000`);
       const now = Date.now(), open = new Set(rows.map((r) => r.id)), turns: Record<string, number> = {}, turn = (who: string) => (turns[who] = (turns[who] ?? 0) + 1);
       for (const id of next.keys()) if (!open.has(id)) next.delete(id);
       const queue = rows.filter((r) => due(r) <= now).sort((a, b) => a.rank - b.rank || due(a) - due(b))
