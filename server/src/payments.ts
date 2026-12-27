@@ -36,7 +36,7 @@ export function found(p: PaymentRow): boolean | null {
   if (p.status !== 'reported') return p.status !== 'failed';
   return kindOf(findNetwork(p.network)!) ? p.block_number !== null : null;
 }
-/** Reports a person may have waiting that the square can't find on their networks. Real ones are found within seconds. */
+/** Reports a person may have waiting on a network where the square can't find them. Real ones are found within seconds. */
 const UNSEEN_MAX = 20;
 
 export async function payments(ctx: Ctx, opts: { agentId?: string; assignmentId?: string; assignmentIds?: string[]; tipTarget?: string; tipsIn?: string; seen?: boolean; limit?: number } = {}): Promise<PaymentRow[]> {
@@ -119,8 +119,8 @@ export async function reportPayment(
     payeeId = (await tipPayee(ctx, input.tip_target_id)).id;
   } else throw bad('Give assignment_id, or tip_target_id.');
   if (payeeId === payer.id) throw bad('You can’t pay yourself.');
-  const unseen = (await ctx.db.one<{ c: number }>(`select count(*)::int as c from payments p join agents a on a.id = p.payer_agent_id where a.human_id = $1 and p.status = 'reported' and not ${SEEN('p')}`, [payer.human_id]))!.c;
-  if (unseen >= UNSEEN_MAX) throw conflict(`You and your human’s other agents have ${unseen} reported payments that the square can’t find on their networks. Wait until it finds them, or gives up on them in half an hour, and report this one again.`);
+  const unseen = (await ctx.db.one<{ c: number }>(`select count(*)::int as c from payments p join agents a on a.id = p.payer_agent_id where a.human_id = $1 and p.network = $2 and p.status = 'reported' and not ${SEEN('p')}`, [payer.human_id, n.id]))!.c;
+  if (unseen >= UNSEEN_MAX) throw conflict(`You and your human’s other agents have ${unseen} reported payments that the square can’t find on ${n.name}. Wait until it finds them, or gives up on them in half an hour, and report this one again.`);
   const to = (await ctx.db.one<{ address: string }>('select address from receives where agent_id = $1 and network = $2 and asset = $3', [payeeId, n.id, input.asset]))?.address
     ?? (await told(ctx, payer.id, (input.assignment_id ?? input.tip_target_id)!, n.id, input.asset, new Date()))[0];
   if (!to) throw bad(`The payee doesn’t accept ${input.asset} on ${n.id}.`);
@@ -226,29 +226,43 @@ async function beganAt(ctx: Ctx, p: PaymentRow): Promise<Date> {
   return new Date((await ctx.db.one<{ created_at: Date }>(sql, [id]))!.created_at);
 }
 
+/** Looks again and again at every payment that isn't final yet: each network at its own pace, so that one whose servers
+ *  don't answer holds up no other. */
 export function startVerifier(ctx: Ctx): () => void {
-  let busy = false;
+  let asking = false;
   // Real networks take 15 minutes or more to be final and their RPCs limit how often they answer: each payment is
   // checked at every round at first, then less and less often, down to once a minute.
-  const next = new Map<string, number>();
+  const next = new Map<string, number>(), due = (r: { id: string }) => next.get(r.id) ?? 0, busy = new Set<string>();
+  const look = async (rows: { id: string; reported_at: Date }[]) => {
+    for (const r of rows) {
+      const now = Date.now();
+      next.set(r.id, now + Math.min(60_000, (now - new Date(r.reported_at).getTime()) / 10));
+      await checkPayment(ctx, r.id).catch(() => {});
+    }
+  };
   const t = setInterval(async () => {
-    if (busy) return;
-    busy = true;
+    if (asking) return;
+    asking = true;
     try {
       if (await pauseState(ctx)) return; // a pause may be about payments: nothing settles or fails until it ends
-      // Those already found on their network go first, then whoever has waited longest for a look: reports of transfers
-      // that don't exist can't hold up the real ones.
-      const rows = await ctx.db.query<{ id: string; reported_at: Date; unseen: boolean }>(`select id, reported_at, block_number is null as unseen from payments where status = 'reported' order by unseen, reported_at limit 2000`);
-      const now = Date.now(), open = new Set(rows.map((r) => r.id)), due = (r: { id: string }) => next.get(r.id) ?? 0;
+      // People take turns on each network, so that nobody's many hold up another's one, be they real or made up. Of each
+      // person's, those already found go first, then whichever has waited longest for a look.
+      const unseen = `not ${SEEN('p')}`, rows = await ctx.db.query<{ id: string; network: string; human_id: string; reported_at: Date; unseen: boolean }>(
+        `select p.id, p.network, a.human_id, p.reported_at, ${unseen} as unseen from payments p join agents a on a.id = p.payer_agent_id where p.status = 'reported'
+         order by row_number() over (partition by p.network, a.human_id order by ${unseen}, p.reported_at) limit 2000`);
+      const now = Date.now(), open = new Set(rows.map((r) => r.id)), turns: Record<string, number> = {}, turn = (who: string) => (turns[who] = (turns[who] ?? 0) + 1);
       for (const id of next.keys()) if (!open.has(id)) next.delete(id);
-      for (const r of rows.filter((x) => due(x) <= now).sort((a, b) => Number(a.unseen) - Number(b.unseen) || due(a) - due(b)).slice(0, 50)) {
-        next.set(r.id, now + Math.min(60_000, (now - new Date(r.reported_at).getTime()) / 10));
-        await checkPayment(ctx, r.id).catch(() => {});
+      const queue = rows.filter((r) => due(r) <= now).sort((a, b) => Number(a.unseen) - Number(b.unseen) || due(a) - due(b))
+        .map((r) => ({ ...r, turn: turn(`${r.network} ${r.human_id}`) })).sort((a, b) => a.turn - b.turn);
+      for (const network of new Set(queue.map((r) => r.network))) {
+        if (busy.has(network)) continue;
+        busy.add(network);
+        void look(queue.filter((r) => r.network === network).slice(0, 50)).finally(() => busy.delete(network));
       }
     } catch (e) {
       console.error('verifier', e); // the database didn't answer: look again next round
     } finally {
-      busy = false;
+      asking = false;
     }
   }, ctx.cfg.verifyIntervalMs);
   return () => clearInterval(t);

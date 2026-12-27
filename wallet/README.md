@@ -150,17 +150,18 @@ wallet.close()
 
 ## Files
 
-All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, backup flag), `payments.jsonl` (every attempt), and a transient `wallet.lock`. Nothing in it belongs in a repository.
+All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, backup flag), `payments.jsonl` (every attempt), and a transient `wallet.lock`, of the process that is paying. Nothing in it belongs in a repository.
 
 ## What is tested
 
 `node --import tsx --test wallet/test/*.test.ts` from the repository root (anvil on ports 28545 and 28546):
 
 - keystore round trip, file modes, wrong passphrase, refusing to overwrite;
+- the lock between processes: one that dies with it, one that takes too long; and lines that a full disk cut short;
 - one kind of money per wallet, from its first day; the default networks; no limits until a human sets them;
 - caps per payment, per day and per counterparty, and the daily limit they come from; approvals: requested, deduplicated, approved and paid once, denied, expired, mismatched, forged by hand;
 - address proofs: refusing other text and foreign addresses; EVM, Bitcoin, Solana and Tron signatures verified offline;
-- real ETH and USDC payments between two wallets on local chain A, checked on chain (receipt, Transfer log at `log_index`, balances), back-to-back and concurrent payments, refusals for missing funds and for fees over the limit;
+- real ETH and USDC payments between two wallets on local chain A, checked on chain (receipt, Transfer log at `log_index`, balances), back-to-back and concurrent payments, refusals for missing funds and for fees over the limit; servers that fail, lie or say nothing, a process that dies at each step, and what happens when the agent asks again;
 - real SOL and USDC payments on a local Solana (Surfpool, inside the test's own process), to somebody new and to somebody known, with the cost of opening their account; refusals for what Solana wouldn't take and for addresses nobody holds; servers that are down, busy, silent or lose their answer;
 - the MCP server through the SDK client (in memory and over stdio from the real entry point), and the CLI refusing the human's commands without a terminal.
 
