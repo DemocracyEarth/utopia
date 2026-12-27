@@ -242,10 +242,14 @@ test('what waits for a block pays for one thing, and a person can have only so m
   await sq.ctx.db.query(
     `insert into payments (id, kind, tip_target_kind, tip_target_id, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, log_index, from_address, to_address, status, seen_at)
      select 'waits' || i, kind, tip_target_kind, tip_target_id, payer_agent_id, payee_agent_id, network, asset, amount, 'waits' || i, log_index, from_address, to_address, status, now() from payments, generate_series(1, 99) i where id = $1`, [first.id]);
-  await assert.rejects(report(post.id, wait()), /have 100 payments that wait for a block\. Report this one again once a block has some of them\./);
+  const full = () => assert.rejects(report(post.id, wait()), /have 100 payments on Bitcoin testnet4 that wait for a block\. Report this one again once a block has some of them\./);
+  await full();
   await sq.ctx.db.query(`update payments set block_number = 7 where id = 'waits1'`);
   assert.equal((await report(post.id, newId())).seen_at, null, 'one that it can’t find has a limit of its own');
   assert.equal((await report(post.id, wait())).status, 'reported');
+  await full();
+  await sq.ctx.db.query(`update payments set network = 'local-a' where id = 'waits2'`);
+  assert.equal((await report(post.id, wait())).status, 'reported', 'and so has each network');
 });
 
 test('only the exact payment counts: its amount, both sides and time', async () => {

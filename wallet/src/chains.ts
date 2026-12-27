@@ -27,15 +27,12 @@ export interface Settled {
 export interface Broadcast {
   tx_ref: string; // tx hash, Solana signature, Tron txID, or Lightning preimage
   error?: unknown; // sending it failed, so it may not have gone out: only finding it says that it did
-  coins?: string[]; // Bitcoin: the coins that it holds from now on, if not those that it was going to spend
   settle(): Promise<Settled>;
 }
 
-/** The payment failed before anything went out. */
-export class NotSent extends Error {}
-
-/** Gets a transaction's reference, and on Bitcoin the coins it spends, just before it goes out. If it fails, nothing does. */
-export type Going = (tx_ref: string, coins?: string[]) => Promise<void>;
+/** Called just before a payment goes out, with its reference where it is known, and on Bitcoin with the coins it spends. If
+ *  it fails, nothing goes out. */
+export type Going = (tx_ref?: string, coins?: string[]) => Promise<void>;
 
 export interface Chain {
   readonly net: NetworkDef;
@@ -49,7 +46,8 @@ export interface Chain {
   readonly maxFee?: bigint; // no payment costs more than this in fees
   refuses?(asset: AssetDef, to: string, amount: bigint, left: bigint): Promise<string | null>; // why the network would refuse it, `left` being what stays in the fee asset
   sign(message: string): Promise<string>;
-  send(asset: AssetDef, to: string, amount: bigint, going: Going): Promise<Broadcast>;
+  has?(tx_ref: string): Promise<boolean>; // whether the network has it, where one that seemed to fail can go out at any time: Bitcoin
+  send(asset: AssetDef, to: string, amount: bigint, going: Going, only?: string[]): Promise<Broadcast>; // `only`: the coins it can spend, on Bitcoin
 }
 
 /** How long the wallet looks for a payment that it sent. Many agents wait a minute for an answer, and then ask again. */
@@ -263,13 +261,13 @@ function generic(net: NetworkDef, acct: () => Promise<Account>, needRpc: <T>(f: 
         const x = await acct();
         const from = await x.getAddress();
         let hash = '', error: unknown;
-        if (o.out) o.out.going = async (ref) => (await going(ref), void (hash = ref));
+        if (o.out) o.out.going = async (ref) => (await going(ref), void (hash = ref!));
+        else await going();
         try {
           const r = a.kind === 'native' ? await x.sendTransaction({ to, value: amount }) : await x.transfer({ token: a.contract!, recipient: to, amount });
           hash ||= r.hash; // what the server calls it only counts where the wallet can't tell
         } catch (e) {
-          if (!o.out) throw e;
-          if (!hash) throw new NotSent('Nothing went out', { cause: e });
+          if (!hash) throw e;
           error = e;
         }
         return {
@@ -351,12 +349,14 @@ function lightning(net: NetworkDef, acct: () => Promise<Account>): Chain {
     balance: async () => (await acct()).getBalance(),
     fee: async (_a, to, amount) =>
       invoice(to) ? (await spark()).quotePayLightningInvoice({ encodedInvoice: to, amountSats: zeroAmount(to) ? Number(amount) : undefined }) : 0n,
-    send: async (_a, to, amount) => {
+    send: async (_a, to, amount, going) => {
+      const x = await spark();
+      await going();
       if (invoice(to)) {
-        const r = await (await spark()).payLightningInvoice({ invoice: to, maxFeeSats: MAX_LN_FEE_SATS, amountSatsToSend: zeroAmount(to) ? Number(amount) : undefined });
+        const r = await x.payLightningInvoice({ invoice: to, maxFeeSats: MAX_LN_FEE_SATS, amountSatsToSend: zeroAmount(to) ? Number(amount) : undefined });
         return { tx_ref: r.paymentPreimage ?? r.id, settle: async () => ({ ok: true, confirmed: Boolean(r.paymentPreimage) }) };
       }
-      const { hash } = await (await acct()).sendTransaction({ to, value: amount });
+      const { hash } = await x.sendTransaction({ to, value: amount });
       return { tx_ref: hash, settle: async () => ({ ok: true, confirmed: true }) };
     },
   };

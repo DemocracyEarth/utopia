@@ -3,7 +3,7 @@
 import { displayAmount, findNetwork, fromBase, isReal, parseProofMessage, pickNetworks as pick, rpcUrls, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
 import { join } from 'node:path';
 import { DEFAULT_CAPS, capDecimals, normalizeCaps, overCaps, spentToday, type AssetCaps, type Caps } from './caps.ts';
-import { Chains, NotSent, type Broadcast, type Chain, type Settled } from './chains.ts';
+import { Chains, type Broadcast, type Chain, type Going, type Settled } from './chains.ts';
 import { FILE, WalletError, defaultHome, ensureDir, exists, readJson, withLock, writeSecure } from './files.ts';
 import { newMnemonic, normalizeMnemonic, openSeed, recordKey, sealSeed, type KeystoreFile } from './keystore.ts';
 import { APPROVAL_TTL_MS, Records, newId, wentOut, type Approval, type ApprovalView, type PayRequest, type PaymentRecord } from './records.ts';
@@ -168,7 +168,6 @@ interface Valid {
 /** What makes a payment another one than the one asked for. */
 const differ = (p: Partial<PayRequest>, v: Valid) => MATCHED.filter((k) => (k === 'to' ? !p.to || v.chain.key(p.to) !== v.to_key : p[k] !== v.request[k]));
 
-
 export class Wallet {
   readonly #mnemonic: string;
   readonly #chains: Chains;
@@ -302,11 +301,17 @@ export class Wallet {
     };
 
     // Everything up to the broadcast runs under the lock, so concurrent payments can't both fit under a cap.
-    const step = await withLock(this.home, async (): Promise<{ done: PayResult } | { sent: Broadcast }> => {
+    const step = await withLock(this.home, async (held): Promise<{ done: PayResult } | { sent: Broadcast }> => {
       if (v.to_key === v.chain.key(from)) return { done: await finish(refused('The wallet cannot pay itself.')) };
       if (!(await this.#records.meta()).valid) return { done: await finish(refused('meta.json is missing or was changed outside the CLI, so no payment is sent until the human runs `utopia-wallet agent --reset`.')) };
+      await this.#look(v);
       const paid = await this.#paid(v);
       if (paid) return { done: paid };
+      const late = (await this.#alike(v)).find((p) => p.late);
+      if (late) {
+        await this.#records.logPayment({ id: late.id, late: false });
+        return { done: await finish({ status: 'failed', reason: `Nothing more was paid: payment ${late.id}, just like this one, seemed to fail and did go out. It is ${late.tx_ref}. If this one is for something else, ask for it again.` }) };
+      }
       let approval: Approval | undefined;
       if (approvalId !== undefined) {
         approval = await this.#records.rawApproval(approvalId);
@@ -327,25 +332,28 @@ export class Wallet {
       );
       if (short) return { done: await finish(short) };
       if (approval) await this.#records.putApproval({ ...approval, status: 'used', used: this.now().toISOString(), payment_id: id });
-      await this.#records.logPayment({ ...record, at: this.now().toISOString(), status: 'submitting' }); // counts toward the caps from now on
-      let made: PaymentRecord | undefined;
+      await this.#records.logPayment({ ...record, at: this.now().toISOString(), status: 'submitting', maybe_sent: false });
+      const again = await this.#again(v);
+      let made: PaymentRecord | undefined, gone = false;
       // On record before it goes out: if this process dies then, whoever opens the wallet next knows what to look for.
-      const going = async (tx_ref: string, coins?: string[]) => {
-        const same = (await this.#records.payments()).filter((p) => p.tx_ref === tx_ref && p.id !== id);
-        // On Solana, two equal payments made within a moment can be one and the same transaction.
-        made = same.find((p) => p.status !== 'failed');
+      const going: Going = async (tx_ref, coins) => {
+        // On Solana, two equal payments made within a moment can be one and the same transaction. So can one that failed and is
+        // tried again, on any network: that one goes out again, and is still one.
+        made = tx_ref ? (await this.#records.payments()).find((p) => p.tx_ref === tx_ref && p.id !== id && p.status !== 'failed') : undefined;
         if (made) throw new WalletError('it already went out');
-        // So can one that failed and is tried again, on Bitcoin too. From now on it is this payment, whatever happens to it, and it counts once.
-        for (const p of same) await this.#records.logPayment({ id: p.id, maybe_sent: false, reason: `Tried again as payment ${id}, which is the same transaction.` });
-        await this.#records.logPayment({ id, tx_ref, coins });
+        await this.#records.logPayment({ id, tx_ref, coins, maybe_sent: true }); // it counts toward the caps from now on
+        // Whoever takes the lock from this process finds this payment written down. If it took it before that, this one stops.
+        if (!(await held())) throw new WalletError('another payment of this wallet went first, because this one took too long. Ask for it again');
+        gone = true;
       };
       try {
-        const sent = await v.chain.send(v.asset, v.request.to, v.amount_base, going);
-        await this.#records.logPayment({ id, tx_ref: sent.tx_ref, coins: sent.coins }); // some networks say it only now
+        const sent = await v.chain.send(v.asset, v.request.to, v.amount_base, going, again?.coins);
+        await this.#records.logPayment({ id, tx_ref: sent.tx_ref }); // some networks say it only now
         return { sent };
       } catch (e) {
         if (made) return { done: await finish({ status: 'failed', reason: `Nothing more was paid: it is so equal to payment ${made.id}, made a moment before, that both are one transaction (${made.tx_ref}). Ask for it again in a minute.` }) };
-        if (e instanceof NotSent) return { done: await finish({ status: 'failed', reason: `Nothing was sent: ${this.safeError(e.cause)}.` }) };
+        const other = again ? ` An earlier try at this payment can still go through, and this one spends the same coins so that only one of them does: look for ${again.tx_ref} on ${v.net.name}, and ask again later if it isn’t there.` : '';
+        if (!gone) return { done: await finish({ status: 'failed', reason: `Nothing was sent: ${this.safeError(e)}.${other}` }, { maybe_sent: false }) };
         // Some errors come after the transaction went out (a timeout, a dropped connection): count it, to be safe.
         return { done: await finish({ status: 'failed', reason: `Sending failed: ${this.safeError(e)}. ${await this.#unsure(v)}` }, { maybe_sent: true }) };
       }
@@ -365,15 +373,36 @@ export class Wallet {
     return finish(sent, extra);
   }
 
-  /** Payments to the same address, for the same amount, that went out in the last day or may have. */
+  /** Payments that went out in the last day, or may have. */
+  async #recent(): Promise<PaymentRecord[]> {
+    return (await this.#records.payments()).filter((p) => wentOut(p) && this.now().getTime() - Date.parse(p.at) < SAME_MS);
+  }
+
+  /** Those to the same address, for the same amount. */
   async #alike(v: Valid): Promise<PaymentRecord[]> {
-    return (await this.#records.payments()).filter((p) => wentOut(p) && this.now().getTime() - Date.parse(p.at) < SAME_MS && differ(p, v).every((k) => k === 'counterparty' || k === 'reference'));
+    return (await this.#recent()).filter((p) => differ(p, v).every((k) => k === 'counterparty' || k === 'reference'));
+  }
+
+  /** On Bitcoin a payment never expires, so one that seemed to fail can go out later. Puts on record those that did. */
+  async #look(v: Valid): Promise<void> {
+    if (!v.chain.has) return;
+    const lost = [...new Map((await this.#recent()).filter((p) => p.network === v.net.id && p.status !== 'sent' && p.tx_ref).map((p) => [p.tx_ref!, p])).values()];
+    const has = await withTimeout(Promise.all(lost.map((p) => v.chain.has!(p.tx_ref!))), 20_000, `${v.net.name} payments`).catch(() => []);
+    for (const [i, p] of lost.entries()) if (has[i]) await this.#records.logPayment({ id: p.id, status: 'sent', late: true });
+  }
+
+  /** The last try at this payment that can still go through, on Bitcoin: until another payment of this wallet spends its
+   *  coins, it always can. The network takes only one of two that spend the same. */
+  async #again(v: Valid): Promise<PaymentRecord | undefined> {
+    const taken = new Set((await this.#records.payments()).flatMap((p) => (p.status === 'sent' && p.coins) || []));
+    return (await this.#alike(v)).findLast((p) => p.status !== 'sent' && p.coins && !p.coins.some((c) => taken.has(c)));
   }
 
   /** What to do about a payment that nobody knows whether it went out. If it was tried before under another reference, that
    *  one may be the one that did: an agent that looked only for the last would pay again. */
   async #unsure(v: Valid, tx_ref?: string): Promise<string> {
-    const others = (await this.#alike(v)).filter((p) => p.status !== 'sent' && !p.confirmed && p.tx_ref && p.tx_ref !== tx_ref).map((p) => `${p.tx_ref} (${p.id})`);
+    const tries = (await this.#alike(v)).filter((p) => p.status !== 'sent' && !p.confirmed && p.tx_ref && p.tx_ref !== tx_ref);
+    const others = [...new Map(tries.map((p) => [p.tx_ref, `${p.tx_ref} (${p.id})`])).values()];
     const look = tx_ref ? `look for ${tx_ref} on ${v.net.name} in two minutes, and pay again, with another reference, only if it isn’t there` : 'check the balance, and pay again, with another reference, only if it didn’t';
     return `It may have gone out, so it counts toward today's caps: ${look}.${others.length ? ` Look too for any of these that was another try at the same payment: ${others.join(', ')}.` : ''}`;
   }
@@ -459,9 +488,9 @@ export class Wallet {
     }
   }
 
-  async payments(limit = 20): Promise<Omit<PaymentRecord, 'to_key' | 'coins'>[]> {
+  async payments(limit = 20): Promise<Omit<PaymentRecord, 'to_key' | 'coins' | 'late'>[]> {
     const n = Math.max(1, Math.min(200, Math.floor(limit) || 20));
-    return (await this.#records.payments()).slice(-n).reverse().map(({ to_key: _, coins: __, ...p }) => p);
+    return (await this.#records.payments()).slice(-n).reverse().map(({ to_key: _, coins: __, late: ___, ...p }) => p);
   }
 
   // ---------- the human's side: the CLI calls these; the MCP server never exposes them ----------
