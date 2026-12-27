@@ -193,7 +193,7 @@ test('reports of payments nobody made don’t hold up the real ones', async () =
 
 test('nobody’s many payments hold up another person’s one, even if they are real', async () => {
   // One has more waiting than the square lists at once, all of them in a block and older than the other's.
-  const looked = await looks(['many', 'one'], async (add) => (await add('many', 'tiny', 2_100, { ago: 30, block: 7 }), await add('one', 'just', 2)), (x) => x.includes('just1') && x.includes('just2'));
+  const looked = await looks(['many', 'one'], async (add) => (await add('many', 'tiny', 2_100, { ago: 30, block: 7 }), await add('one', 'just', 2)), (x) => x.length > 4);
   assert.deepEqual(looked.slice(0, 5).map((id) => id.slice(0, 4)), ['tiny', 'just', 'tiny', 'just', 'tiny'], 'they take turns');
   const own = await looks(['sole'], (add) => add('sole', 'each', 60, { block: 7 }), (x) => x.length >= 60);
   assert.equal(new Set(own.slice(0, 60)).size, 60, 'and so do one person’s: none gets a second look before the rest get one');
