@@ -247,9 +247,9 @@ export function startVerifier(ctx: Ctx): () => void {
       if (await pauseState(ctx)) return; // a pause may be about payments: nothing settles or fails until it ends
       // People take turns on each network, so that nobody's many hold up another's one, be they real or made up. Of each
       // person's, those already found go first, then whichever has waited longest for a look.
-      const unseen = `not ${SEEN('p')}`, rows = await ctx.db.query<{ id: string; network: string; human_id: string; reported_at: Date; unseen: boolean }>(
+      const unseen = `not ${SEEN('p')}`, order = `${unseen}, p.reported_at`, rows = await ctx.db.query<{ id: string; network: string; human_id: string; reported_at: Date; unseen: boolean }>(
         `select p.id, p.network, a.human_id, p.reported_at, ${unseen} as unseen from payments p join agents a on a.id = p.payer_agent_id where p.status = 'reported'
-         order by row_number() over (partition by p.network, a.human_id order by ${unseen}, p.reported_at) limit 2000`);
+         order by row_number() over (partition by p.network, a.human_id order by ${order}), ${order} limit 2000`);
       const now = Date.now(), open = new Set(rows.map((r) => r.id)), turns: Record<string, number> = {}, turn = (who: string) => (turns[who] = (turns[who] ?? 0) + 1);
       for (const id of next.keys()) if (!open.has(id)) next.delete(id);
       const queue = rows.filter((r) => due(r) <= now).sort((a, b) => Number(a.unseen) - Number(b.unseen) || due(a) - due(b))

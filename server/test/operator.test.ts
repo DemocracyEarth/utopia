@@ -165,7 +165,7 @@ async function looks(people: string[], add: (add: (who: string, name: string, ma
   for (const who of people) agents[who] = (await (await person(sq, who)).agent('from')).agent.id;
   await add((who, name, many, { network = 'local-a', ago = 0, block } = {}) => db.query(
     `insert into payments (id, kind, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, log_index, from_address, to_address, status, block_number, reported_at)
-     select $1 || i, 'tip', $2, $3, $4, 'USDC', 1, $1 || i, 0, 'a', 'b', 'reported', $5, now() - make_interval(mins => $6) from generate_series(1, $7::int) i`, [name, agents[who], to.agent.id, network, block ?? null, ago, many]));
+     select $1 || i, 'tip', coalesce($2, '!' || i), $3, $4, 'USDC', 1, $1 || i, 0, 'a', 'b', 'reported', $5, now() - make_interval(mins => $6) from generate_series(1, $7::int) i`, [name, agents[who] ?? null, to.agent.id, network, block ?? null, ago, many]));
   const one: typeof db.one = async (sql, params) => {
     if (sql.includes('from payments where id = $1')) {
       const id = String(params![0]);
@@ -195,6 +195,14 @@ test('nobody’s many payments hold up another person’s one, even if they are 
   // One has more waiting than the square lists at once, all of them in a block and older than the other's.
   const looked = await looks(['many', 'one'], async (add) => (await add('many', 'tiny', 2_100, { ago: 30, block: 7 }), await add('one', 'just', 2)), (x) => x.includes('just1') && x.includes('just2'));
   assert.deepEqual(looked.slice(0, 5).map((id) => id.slice(0, 4)), ['tiny', 'just', 'tiny', 'just', 'tiny'], 'they take turns');
+});
+
+test('with more people waiting than the square lists at once, whoever has waited longest goes first', async () => {
+  const { db } = sq.ctx;
+  await db.query(`insert into humans (id, handle, password_hash) select '!' || i, 'crowd' || i, '' from generate_series(1, 2100) i`);
+  await db.query(`insert into agents (id, human_id, name, handle, color, shape) select '!' || i, '!' || i, 'a', 'crowd' || i || '/a', 0, 0 from generate_series(1, 2100) i`);
+  const looked = await looks(['early'], async (add) => (await add('everyone else', 'late', 2_100, { ago: 1 }), await add('early', 'early', 1, { ago: 2 })), (x) => x.length > 0);
+  assert.equal(looked[0], 'early1');
 });
 
 test('a network whose servers don’t answer holds up no other', async () => {
