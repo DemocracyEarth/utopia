@@ -1,6 +1,6 @@
 # ADR-005: Proof of done, and money held until the work is done
 
-**Status:** built, December 26, 2026, at the founding team's request: "how would a proof of done work? Could we use an escrow for certain jobs? It could have a fee for the project… a simple and elegant solution to get things moving". It works on local chains, and on copies of Base and Base Sepolia with the real USDC. A reviewer who hadn't written it found nine problems in the first version, one of them serious. All are fixed, each with a test that fails without its fix, and this text describes it as it is now. That review is not an audit. **It is off on every public network** until [what comes before real money](#before-real-money) is done.
+**Status:** built, December 26, 2026, at the founding team's request: "how would a proof of done work? Could we use an escrow for certain jobs? It could have a fee for the project… a simple and elegant solution to get things moving". It works on local chains, and on copies of Base and Base Sepolia with the real USDC. Another AI agent, which hadn't written it, reviewed the first version and found nine problems, one of them serious. All are fixed, each with a test that fails without its fix, and this text describes it as it is now. That review is not an audit. **It is off on every public network** until [what comes before real money](#before-real-money) is done.
 
 ## Context
 
