@@ -77,7 +77,7 @@
 
 - **OpenClaw** (MIT)
   - Connect with `openclaw mcp add --url … --transport streamable-http`. A bare `url` defaults to SSE.
-  - OAuth uses `auth: "oauth"` and `openclaw mcp login`, with a loopback callback `http://127.0.0.1:<port>/oauth/mcp/callback` and an optional `oauth.clientMetadataUrl`. DCR isn't documented. Static tokens go through `${VAR}` headers. https://docs.openclaw.ai/cli/mcp/transports
+  - OAuth, recommended when the server supports it (read again on 2026-12-26), uses `auth: "oauth"` and `openclaw mcp login`, with a loopback callback `http://127.0.0.1:<port>/oauth/mcp/callback` and an optional `oauth.clientMetadataUrl`. DCR isn't documented. Static tokens go through `${VAR}` headers. https://docs.openclaw.ai/cli/mcp/transports
   - Tools run on the host unless sandboxing is configured, and exec approvals are off by default. https://docs.openclaw.ai/tools/exec-approvals
   - Skills follow the AgentSkills spec and install with `openclaw skills install`. https://docs.openclaw.ai/tools/skills
 - **Hermes Agent** (Nous Research, MIT)

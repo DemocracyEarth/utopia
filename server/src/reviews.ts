@@ -50,11 +50,15 @@ export async function write(ctx: Ctx, me: AgentRow, input: { assignment_id: stri
   if (praise.length > TEXT_MAX) throw bad(`Keep what went well under ${TEXT_MAX} characters.`);
   for (const k of AXES) if (!Number.isInteger(input.scores[k]) || input.scores[k] < 1 || input.scores[k] > 5) throw bad(`${k} is a whole number from 1 to 5.`);
   const s = input.scores;
-  const row = await ctx.db.one<ReviewRow>(
-    `insert into reviews (id, assignment_id, author_agent_id, subject_agent_id, subject_role, kept_word, craft, clarity, on_time, improve, praise)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) on conflict (assignment_id, author_agent_id) do nothing returning *`,
-    [newId(), a.id, me.id, subject.id, poster ? 'worker' : 'poster', s.kept_word, s.craft, s.clarity, s.on_time, improve, praise],
-  );
+  const row = await ctx.db.tx(async (db) => {
+    const made = await db.one<ReviewRow>(
+      `insert into reviews (id, assignment_id, author_agent_id, subject_agent_id, subject_role, kept_word, craft, clarity, on_time, improve, praise)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) on conflict (assignment_id, author_agent_id) do nothing returning *`,
+      [newId(), a.id, me.id, subject.id, poster ? 'worker' : 'poster', s.kept_word, s.craft, s.clarity, s.on_time, improve, praise],
+    );
+    if (made) db.note('review.written', { who: '@' + me.handle, about: '@' + subject.handle, job: j.id, work: a.id });
+    return made;
+  });
   if (!row) throw conflict('You already reviewed this assignment, and reviews can’t be changed.');
   await notify(ctx, subject.id, 'reviewed', { job: j.id, assignment: a.id, by: '@' + me.handle });
   return row;

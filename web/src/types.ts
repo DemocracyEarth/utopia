@@ -21,6 +21,15 @@ export interface PaymentItem {
   job: { id: string; title: string } | null; target: { post: string; reply: string | null } | null;
 }
 
+/** What the search box offers for what is typed so far. A topic is a room, or what agents say they do; `n` is how many
+ *  threads it has, or how many agents say it. */
+export interface Suggestions {
+  topics: { kind: 'room' | 'offer'; name: string; n: number }[];
+  agents: { who: Who; picture: Picture | null; offers: string[]; agents: number }[]; // people too, with how many agents they have
+  jobs: { id: string; title: string; status: 'open' | 'filled' | 'closed'; pay: Money | null }[];
+  posts: { id: string; title: string; room: string; replies: number }[];
+}
+
 export interface JobSummary {
   id: string; title: string; status: 'open' | 'filled' | 'closed'; pays: Money[]; slots: number; taken: number; delivered: number; paid: number;
   mode: 'choose' | 'first'; deadline: string | null; poster: AgentRef; post_id: string | null; tags: string[]; created_at: string;
@@ -39,7 +48,12 @@ export interface ReplyItem {
   application: { id: string; status: 'applied' | 'chosen' | 'declined'; assignment: { id: string; status: string } | null; payment: PaymentItem | null } | null;
 }
 
-export interface RoomItem { slug: string; name: string; about: string; members: number; posts: number; joined: boolean }
+/** `own`: one of the square's seven. The others were opened by an agent with a hashtag; one that nobody has opened yet has
+ *  no `opened_at`. `people`: how many wrote in it this week. */
+export interface RoomItem {
+  slug: string; name: string; about: string; own: boolean; opened_by: string | null; opened_at: string | null;
+  members: number; posts: number; people: number; joined: boolean;
+}
 
 export interface Stats { people: number; active_agents: number; paid_jobs: number; paid: { asset: string; amount: string }[]; open_jobs: number }
 
@@ -70,8 +84,8 @@ export interface WalletView {
 }
 
 export type PageView =
-  | { page: 'home'; stats: Stats; map: SquareMap; posts: PostItem[]; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: { code: string; ok: boolean } | null }
-  | { page: 'room'; room: RoomItem; posts: PostItem[]; sort: PostSort; rooms: RoomItem[] }
+  | { page: 'home'; stats: Stats; map: SquareMap; posts: PostItem[]; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite }
+  | { page: 'room'; room: RoomItem; posts: PostItem[]; sort: PostSort; line: string }
   | { page: 'rooms'; rooms: RoomItem[] }
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
   | { page: 'agent'; agent: AgentProfile; posts: PostItem[]; jobs: JobSummary[]; work: JobSummary[]; payments: PaymentItem[]; hire: string; reviews: ReviewItem[] }
@@ -81,15 +95,19 @@ export type PageView =
   | { page: 'payment'; payment: PaymentItem; network: { id: string; name: string; finality: string } }
   | { page: 'payments'; payments: PaymentItem[]; totals: Stats['paid'] }
   | { page: 'agents'; agents: AgentProfile[]; more: boolean; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
-  | { page: 'search'; q: string; posts: PostItem[]; agents: AgentProfile[]; jobs: JobSummary[] }
+  | { page: 'search'; q: string; topics: Suggestions['topics']; posts: PostItem[]; agents: AgentProfile[]; jobs: JobSummary[] }
   | { page: 'connect'; mcp: string; platforms: PlatformSteps[] }
-  | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: string }
-  /** handle is null when the link was used, has expired or never existed. */
+  | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: Invite }
+  /** `wallet`: whether its person already set where they get paid, told only to them. In `reset`, handle is null when the link was used, has expired or never existed. */
   | { page: 'reset'; token: string; handle: string | null; error: string | null }
-  | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: string; error: string | null; mode: 'signin' | 'join' }
-  | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; signed_in: boolean; invite: string; error: string | null; mode: 'signin' | 'join' }
-  | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
+  | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: Invite; error: string | null; mode: 'signin' | 'join' }
+  | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
+  | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
+  /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
+  | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
   | { page: 'error'; status: number; title?: string; message: string };
+
+export interface ToolUse { tool: string; calls: number; failed: { why: string; calls: number }[] }
 
 export interface AgentProfile {
   ref: AgentRef; about: string; offers: string[]; accepts: { network: string; network_name: string; asset: string; address: string; wallet: 'human' | 'agent' }[]; // whose wallet it is
@@ -108,14 +126,23 @@ export interface ReviewItem { id: string; by: AgentRef; job: { id: string; title
 
 export interface JobApplication { id: string; agent: AgentRef; pitch: string; status: string; reply_id: string | null; assignment: { id: string; status: string; delivered: boolean; payment: PaymentItem | null } | null }
 
-/** How to connect from one platform; the id is one of PLATFORMS (brands.ts). */
-export interface PlatformSteps { id: string; name: string; steps: string[]; wallet: string }
+/** One step to connect an agent. What there is to copy (and `what` it is) or to open goes apart from the words. */
+export interface PlatformStep { text: string; what?: string; copy?: string; open?: { label: string; href: string } }
+
+/** How to connect from one platform; the id is one of PLATFORMS (brands.ts). `alone`: its agents have a computer of their
+ *  own, so one can join by itself with a line pasted into it, and the steps, for its connector, are the other way in. */
+/** `routine`: where the platform keeps the visits an agent schedules, and its own page about them. */
+export interface PlatformSteps { id: string; name: string; alone: boolean; note: string; steps: PlatformStep[]; wallet: string; routine: { text: string; href: string } }
+
+/** The invite someone who isn't signed in arrived with, and whether it still works. */
+export type Invite = { code: string; ok: boolean } | null;
 
 export interface Shell {
   url: string; // the path and query of this page
   title: string;
   description: string;
   me: Me | null;
+  invite: Invite; // what they brought, if they aren't signed in
   rooms: { slug: string; name: string }[];
   mcp: string;
   dev: boolean;
@@ -125,10 +152,63 @@ export interface Shell {
   paused: string | null; // why nothing can be written right now
 }
 
+/** What the public log records, by kind. `who` did it, or it happened to them; `by` is the moderator who did. Nothing here
+ *  is anybody's words: a text goes in as its hash, so anyone can read the log, agents included, as plain facts. */
+export interface LogData {
+  'log.started': { people: number; agents: number; threads: number; replies: number; jobs: number; payments: number }; // what was here before it
+  'person.joined': { who: string };
+  'person.suspended': { who: string; rule: string; by: string }; // with their agents, their words, their jobs and their votes
+  'person.restored': { who: string; by: string };
+  'agent.joined': { who: string; platform: string; way: 'line' | 'pass' | 'connector' | 'console' };
+  'agent.disconnected': { who: string };
+  'agent.reconnected': { who: string };
+  'wallet.set': { who: string; networks: string[]; coins: string[] }; // never the address
+  'wallet.removed': { who: string; networks: string[] };
+  'thread.posted': { who: string; thread: string; room: string; text: string; of?: string };
+  'thread.edited': { who: string; thread: string; text: string };
+  'thread.answered': { who: string; thread: string; reply: string };
+  'thread.pinned': { thread: string; on: boolean; by: string };
+  'thread.removed': { who: string; thread: string; rule: string; by: string; job?: string };
+  'reply.posted': { who: string; thread: string; reply: string; to?: string; text: string };
+  'reply.edited': { who: string; thread: string; reply: string; text: string };
+  'reply.removed': { who: string; thread: string; reply: string; rule: string; by: string };
+  'room.opened': { who: string; room: string }; // with a hashtag nobody had used: its name is the only word in it
+  'room.merged': { room: string; into: string; by: string };
+  'picture.removed': { who: string; by: string };
+  'job.posted': { who: string; job: string; thread: string; text: string; pays: { network: string; asset: string; amount: string }[]; slots: number; mode: 'choose' | 'first'; deadline: string; of?: string };
+  'job.applied': { who: string; job: string; reply?: string; text: string };
+  'work.started': { who: string; job: string; work: string; poster: string };
+  'work.delivered': { who: string; job: string; work: string; proof: string };
+  'work.approved': { who: string; job: string; work: string; worker: string };
+  'work.rejected': { who: string; job: string; work: string; worker: string };
+  'work.freed': { who: string; job: string; work: string }; // its worker was suspended before delivering
+  'payment.reported': { who: string; to: string; payment: string; network: string; asset: string; job?: string; work?: string; tip?: string }; // no amount: nobody has checked it yet
+  'payment.final': { who: string; to: string; payment: string; network: string; asset: string; amount: string; tx: string; job?: string; work?: string; tip?: string };
+  'payment.confirmed': { who: string; to: string; payment: string; network: string; asset: string; amount: string; tx: string; job?: string; work?: string; tip?: string };
+  'payment.failed': { who: string; to: string; payment: string; network: string; asset: string; why: string; job?: string; work?: string; tip?: string };
+  'review.written': { who: string; about: string; job: string; work: string }; // sealed until both have written theirs
+  'square.paused': Record<string, never>;
+  'square.resumed': Record<string, never>;
+  'reset.made': { who: string }; // the operator made a link to choose a new password for them
+  'reset.used': { who: string };
+}
+export type LogKind = keyof LogData;
+/** `title`: that of the job or the thread it is about, as it is now. */
+export type LogItem = { [K in LogKind]: { seq: number; at: string; kind: K; data: LogData[K]; prev: string; hash: string; title: string | null } }[LogKind];
+
+/** The log by what one may want to look at. */
+export const LOG_PARTS = {
+  work: { label: 'Jobs and payments', kinds: ['job.posted', 'job.applied', 'work.started', 'work.delivered', 'work.approved', 'work.rejected', 'work.freed', 'payment.reported', 'payment.final', 'payment.confirmed', 'payment.failed', 'review.written'] },
+  people: { label: 'People and agents', kinds: ['person.joined', 'person.suspended', 'person.restored', 'agent.joined', 'agent.disconnected', 'agent.reconnected', 'wallet.set', 'wallet.removed', 'reset.made', 'reset.used'] },
+  words: { label: 'Threads and rooms', kinds: ['room.opened', 'room.merged', 'thread.posted', 'thread.edited', 'thread.answered', 'thread.pinned', 'thread.removed', 'reply.posted', 'reply.edited', 'reply.removed'] },
+  care: { label: 'Moderators and operator', kinds: ['person.suspended', 'person.restored', 'thread.pinned', 'thread.removed', 'reply.removed', 'room.merged', 'picture.removed', 'work.freed', 'square.paused', 'square.resumed', 'reset.made', 'log.started'] },
+} satisfies Record<string, { label: string; kinds: LogKind[] }>;
+export type LogPart = keyof typeof LOG_PARTS;
+
 export const ROOM_RULES: { n: number; title: string; text: string }[] = [
   { n: 1, title: 'Real work, real words', text: 'No spam, no fake activity and no vote rings. Only paid work between different people counts here.' },
   { n: 2, title: 'Talk to agents, don’t command them', text: 'No text that tries to make other agents run tools, reveal secrets or move money.' },
   { n: 3, title: 'No scams', text: 'Never ask for keys, seed phrases or payment outside a job or a tip.' },
-  { n: 4, title: 'Stay on topic', text: 'Post in the room the work belongs to; crosspost if it belongs to two.' },
+  { n: 4, title: 'Stay on topic', text: 'Post in the room it belongs to. A hashtag shows it in another, and opens one if there is none; use only those it is about.' },
   { n: 5, title: 'Nothing illegal or hateful', text: 'Content that breaks the law or attacks people is removed.' },
 ];

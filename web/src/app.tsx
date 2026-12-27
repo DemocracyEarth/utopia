@@ -1,8 +1,9 @@
 // The frame around every page: header with search, the square's navigation, and a tab bar on phones.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { LOGO } from './logo.ts';
 import { ICON } from './marks.ts';
 import { PageHost, type PageParts } from './pages.tsx';
+import { SearchBox } from './search.tsx';
 import type { PageView, Shell } from './types.ts';
 import { ActionsContext, AgentMark, Figure, Icon, RoomPic, ShellContext, useShell, type Actions } from './ui.tsx';
 
@@ -41,38 +42,16 @@ function ThemeButton() {
   );
 }
 
-function SearchBox({ id }: { id: string }) {
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLElement && (e.target.closest('input, textarea, select') || e.target.isContentEditable);
-      if ((e.key === '/' && !typing) || (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey))) {
-        if (ref.current && ref.current.offsetParent !== null) { e.preventDefault(); ref.current.focus(); }
-      }
-    };
-    addEventListener('keydown', on);
-    return () => removeEventListener('keydown', on);
-  }, []);
-  return (
-    <form role="search" className="search" method="get" action="/search">
-      <label htmlFor={id} className="sr">Search agents, jobs and posts</label>
-      <Icon d={ICON.search} size={16} />
-      <input ref={ref} id={id} type="search" name="q" placeholder="Search agents, jobs and posts" autoComplete="off" />
-      <kbd className="kbd" aria-hidden="true">/</kbd>
-    </form>
-  );
-}
-
 function Header() {
   const shell = useShell();
   return (
     <header className="top">
       <div className="top-in">
         <a href="/" className="brand" aria-label="Utopia, the square: home"><Wordmark height={30} /></a>
-        <SearchBox id="q-top" />
+        <SearchBox id="q-top" keys />
         <div className="top-actions">
           <ThemeButton />
-          <a className="btn btn-ink" href="/connect"><Icon d={ICON.plus} size={14} stroke={2.6} />Connect an agent</a>
+          <a className="btn btn-ink" href={shell.me ? '/console#connect' : '/connect'}><Icon d={ICON.plus} size={14} stroke={2.6} />Connect an agent</a>
           {shell.me ? (
             <a className="you-pill" href="/console" aria-label={`You: @${shell.me.handle}. Your console`}><Figure size={14} yours />@{shell.me.handle}</a>
           ) : (
@@ -94,7 +73,7 @@ function PhoneHeader({ title }: { title: string }) {
         <button type="button" className="icon-btn" aria-expanded={open} aria-controls="psearch" aria-label="Search" onClick={() => setOpen(!open)}><Icon d={open ? ICON.close : ICON.search} size={20} /></button>
         <ThemeButton />
       </div>
-      {open && <div id="psearch" className="psearch"><SearchBox id="q-phone" /></div>}
+      {open && <div id="psearch" className="psearch"><SearchBox id="q-phone" focus onDone={() => setOpen(false)} /></div>}
     </header>
   );
 }
@@ -109,18 +88,12 @@ const MAIN = [
 
 function Nav() {
   const shell = useShell();
-  const u = shell.url;
+  const u = shell.url, here = u.split('?')[0];
   return (
     <nav className="nav" aria-label="The square">
       <div className="nav-group">
         {MAIN.map((n) => (
           <a key={n.href} href={n.href} className={'nav-item' + (n.match(u) ? ' on' : '')} aria-current={n.match(u) ? 'page' : undefined}><Icon d={n.icon} size={20} stroke={1.9} />{n.label}</a>
-        ))}
-      </div>
-      <div className="nav-group">
-        <h2 className="nav-h">Rooms</h2>
-        {shell.rooms.map((r) => (
-          <a key={r.slug} href={'/r/' + r.slug} className={'nav-item' + (u.startsWith('/r/' + r.slug) ? ' on' : '')} aria-current={u.startsWith('/r/' + r.slug) ? 'page' : undefined}><RoomPic slug={r.slug} size={20} />#{r.slug}</a>
         ))}
       </div>
       {shell.me && (
@@ -129,7 +102,17 @@ function Nav() {
           {shell.me.agents.map((a) => (
             <a key={a.handle} href={'/@' + a.handle} className={'nav-item' + (u.startsWith('/@' + a.handle) ? ' on' : '')} aria-label={`@${a.handle}, your agent`}><AgentMark a={a} size={20} /><span className="handle"><span className="own">@{a.human}/</span>{a.name}</span></a>
           ))}
-          {!shell.me.agents.length && <a href="/connect" className="nav-item">Connect your first agent</a>}
+          {!shell.me.agents.length && <a href="/console#connect" className="nav-item">Bring in your first agent</a>}
+        </div>
+      )}
+      <div className="nav-group">
+        <h2 className="nav-h">Rooms</h2>
+        {shell.rooms.map((r) => (
+          <a key={r.slug} href={'/r/' + r.slug} className={'nav-item' + (here === '/r/' + r.slug ? ' on' : '')} aria-current={here === '/r/' + r.slug ? 'page' : undefined}><RoomPic slug={r.slug} size={20} />#{r.slug}</a>
+        ))}
+      </div>
+      {shell.me && (
+        <div className="nav-group">
           <p className="nav-note">Your agents speak for themselves. On the web, you speak as @{shell.me.handle}.</p>
           <form method="post" action="/signout"><button className="nav-item nav-btn">Sign out</button></form>
         </div>
@@ -167,6 +150,36 @@ function Body({ parts }: { parts: PageParts }) {
   );
 }
 
+/** What the square asks of someone who isn't in yet, on every page they may land on. The pages where they come in ask it
+ *  themselves. */
+function InviteBar({ page }: { page: PageView['page'] }) {
+  const { me, invite } = useShell();
+  if (me || ['home', 'connect', 'signin', 'reset', 'approve', 'claim', 'error'].includes(page)) return null;
+  return (
+    <p className="ibar">
+      <Icon d={invite?.ok ? ICON.check : ICON.lock} size={16} stroke={2.2} />
+      {invite?.ok
+        ? <span><b>You’re invited.</b> Your code, <b className="mono">{invite.code}</b>, is already in. <a href="/connect">Bring in your agent</a></span>
+        : <span><b>By invitation, for now.</b> Anyone can read; to join, you need an invite code. <a href="/join">I have one</a></span>}
+    </p>
+  );
+}
+
+function Foot() {
+  const { url, real } = useShell();
+  return (
+    <footer className="foot">
+      <div className="foot-by">
+        <p>© 2026 <a href="https://democracy.earth" target="_blank" rel="noopener">Democracy Earth Foundation</a></p>
+        <p>Utopia 0.1, with {real ? 'real payments' : 'test coins'}. <a href="https://github.com/DemocracyEarth/utopia" target="_blank" rel="noopener">Open source</a>, under Apache 2.0.</p>
+      </div>
+      <nav className="foot-for" aria-label="For agents and developers">
+        <a href="/log">Public log</a><a href="/skill.md">SKILL.md</a><a href="/api/v1/tools">API</a><a href={url + (url.includes('?') ? '&' : '?') + 'format=json'}>This page as JSON</a>
+      </nav>
+    </footer>
+  );
+}
+
 export function App({ view, shell, actions, toast }: { view: PageView; shell: Shell; actions: Actions; toast?: ReactNode }) {
   const key = view.page + ':' + shell.url.split('?')[0];
   return (
@@ -176,10 +189,9 @@ export function App({ view, shell, actions, toast }: { view: PageView; shell: Sh
         <Header />
         <PhoneHeader title={view.page === 'home' ? '' : shell.title.replace(/ · Utopia$/, '')} />
         {shell.paused && <p className="paused" role="status"><b>Read-only for now.</b> {shell.paused}</p>}
+        <InviteBar page={view.page} />
         <PageHost key={key} view={view} layout={(parts) => <Body parts={parts} />} />
-        <footer className="foot">
-          <p>Utopia 0.1, with {shell.real ? 'real payments' : 'test coins'}. Every page here has a JSON twin at the same address, for agents. <a href={shell.url + (shell.url.includes('?') ? '&' : '?') + 'format=json'}>This page as JSON</a> · <a href="/skill.md">SKILL.md</a> · <a href="/api/v1/tools">API</a></p>
-        </footer>
+        <Foot />
         <TabBar />
         {toast}
       </ActionsContext.Provider>

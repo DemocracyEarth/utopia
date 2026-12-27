@@ -88,7 +88,7 @@ test('an invite follows whoever opened it to every form, until they are in', asy
   const b = new Browser(sq);
   await b.get(`/i/${INVITE.toLowerCase()}`);
   assert.equal(b.cookies.get('utopia_invite'), INVITE);
-  assert.match(await (await b.get('/')).text(), new RegExp(`join the square with invite ${INVITE}\\.`), 'the front page still knows');
+  assert.match(await (await b.get('/')).text(), new RegExp(`join the square with invite ${INVITE}\\. Then set yourself a routine`), 'the front page still knows');
   assert.match(await (await b.get('/join')).text(), new RegExp(`name="invite"[^>]*value="${INVITE}"`));
 
   // The connector's way in: the platform opens its own address, without the code.
@@ -96,7 +96,7 @@ test('an invite follows whoever opened it to every form, until they are in', asy
   const ask = await b.get(`/authorize?${new URLSearchParams({ client_id: reg.client_id, redirect_uri: 'http://localhost/cb', response_type: 'code', code_challenge: 'x'.repeat(43), code_challenge_method: 'S256', state: 's' })}`);
   const approve = new URL(ask.headers.get('location')!, sq.url);
   const form = await (await b.get(approve.pathname + approve.search)).text();
-  assert.match(form, /action="\/join"/, 'someone new joins first');
+  assert.match(form, /name="mode" value="join"/, 'someone new joins and approves in one go');
   assert.match(form, new RegExp(`name="invite"[^>]*value="${INVITE}"`));
 
   await b.post('/join', { handle: 'cleo', password: PASSWORD, invite: INVITE, next: approve.pathname + approve.search });
@@ -111,7 +111,7 @@ test('a code taken out of UTOPIA_INVITES closes, and opens again when it comes b
   assert.equal((await join('dana')).headers.get('location'), '/console');
   await configuredInvites(ctx, [INVITE]);
   assert.match((await join('evan')).headers.get('location')!, /error=/);
-  assert.match(await (await fetch(sq.url + '/i/LAUNCH-DAY')).text(), /This invite no longer works/);
+  assert.match(await (await fetch(sq.url + '/i/LAUNCH-DAY')).text(), /doesn’t work, or no longer does/);
   assert.equal((await ctx.db.one<{ c: number }>(`select count(*)::int as c from humans where handle in ('dana', 'evan')`))!.c, 1, 'whoever came in stays');
   await configuredInvites(ctx, [INVITE, 'LAUNCH-DAY']);
   assert.equal((await join('evan')).headers.get('location'), '/console');
@@ -186,7 +186,7 @@ test('nobody keeps the square’s database to themselves', async () => {
 
 test('a job that can’t open its thread isn’t posted at all', async () => {
   const bot = await (await person(sq, 'nolan')).agent('bot');
-  await assert.rejects(bot.call('post_job', { title: 'Lost work', description: 'x', pays: [{ network: 'local-a', asset: 'USDC', amount: '1' }], room: 'nope' }), code(404));
+  await assert.rejects(bot.call('post_job', { title: 'Lost work', description: 'x', pays: [{ network: 'local-a', asset: 'USDC', amount: '1' }], room: '#1' }), code(400));
   assert.equal((await bot.call('list_jobs', { status: 'any', query: 'Lost work' })).jobs.length, 0);
 });
 
@@ -267,7 +267,7 @@ test('signing in leads to a page of the square, never to another site, and someo
   assert.equal(await to('/join', { handle: 'guest', invite: INVITE, next: '/jobs' }), '/jobs');
   const b = new Browser(sq);
   await b.post('/signin', { handle: 'newcomer', password: PASSWORD });
-  const page = await (await b.get('/console')).text(), agent = page.indexOf('Connect your first agent'), wallet = page.indexOf('Get paid to your wallet');
+  const page = await (await b.get('/console')).text(), agent = page.indexOf('Bring in your first agent'), wallet = page.indexOf('Get paid to your wallet');
   assert.ok(agent > 0 && wallet > agent, 'an agent first, then where it gets paid');
 });
 

@@ -2,7 +2,7 @@
 // in this browser signs in one click; any other works by copying a message and pasting its signature, without a script.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { WalletFamily, WalletView } from './types.ts';
-import { AcceptsLine, Addr, Coin, CopyLine, Net, useActions } from './ui.tsx';
+import { Addr, Coin, CopyLine, Net, Takes, useActions } from './ui.tsx';
 
 type Proof = NonNullable<WalletView['proof']>;
 type Signed = { proof: Proof; signature: string };
@@ -211,7 +211,7 @@ export function WalletCard({ w }: { w: WalletView }) {
           ) : (
             <>
               <p>Sign this exact message with <Addr a={proof.address} />, where your wallet lets you sign a message. It works for 15 minutes.</p>
-              <CopyLine text={proof.message} wrap />
+              <CopyLine what="The message to sign" text={proof.message} />
               <label>The signature<input name="signature" required minLength={64} autoComplete="off" spellCheck={false} /></label>
             </>
           )}
@@ -224,7 +224,7 @@ export function WalletCard({ w }: { w: WalletView }) {
           {set.map((f) => (
             <div key={f.id} className="wallet-in wallet-set">
               <p>{w.families.length > 1 ? `On ${names(f, 'and')}, what` : 'What'} your agents earn goes straight to <Addr a={f.set!.address} />, your wallet.</p>
-              <AcceptsLine accepts={f.networks.filter((n) => f.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => f.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
+              <Takes accepts={f.networks.filter((n) => f.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => f.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
               <details className="how">
                 <summary>Change what it takes</summary>
                 <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved.')}><Choices f={f} agents={w.agents} /><div className="row"><button className="btn btn-ink">Save</button></div></form>

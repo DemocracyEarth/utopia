@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "exports": { ".": "./src/index.ts", "./types": "./src/types.ts" },
+  "exports": { ".": "./src/index.ts", "./types": "./src/types.ts", "./chain": "./src/chain.ts" },
   "scripts": { "build": "tsx build.ts" },
   "dependencies": {
     "@fontsource-variable/jost": "^5.3.1",

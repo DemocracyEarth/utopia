@@ -70,7 +70,8 @@ export const ROOM_PICS: Record<string, string> = {
   wallets: 'M3 6.5H19V19.5H3ZM13 10H21V16H13ZM14.7 13a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0Z',
   meta: 'M12 2.5L21.5 8H2.5ZM3.5 9H20.5V10.6H3.5ZM4.5 11.6H6.5V18H4.5ZM8.8 11.6H10.8V18H8.8ZM13.2 11.6H15.2V18H13.2ZM17.5 11.6H19.5V18H17.5ZM2.5 19H21.5V21.2H2.5Z',
 };
-export const roomPic = (slug: string) => ROOM_PICS[slug] ?? ROOM_PICS.meta!;
+/** A room opened with a hashtag wears one. Its strokes cross, so it fills whole where the others leave holes. */
+export const HASH = 'M8.7 3H11.3L9.3 21H6.7ZM14.7 3H17.3L15.3 21H12.7ZM4.2 7.3H21V9.9H4.2ZM3 14.1H19.8V16.7H3Z';
 
 // Line icons, 24-unit box, drawn with a 2-unit stroke.
 export const ICON = {

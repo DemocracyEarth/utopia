@@ -226,7 +226,7 @@ test('an agent disconnected while its key was on the way stays out, also once it
   const j = (await (await post('/api/v1/join', { name: 'poet', platform: 'other' })).json()) as { join_token: string; code: string };
   await tina.post('/claim', { code: j.code, action: 'approve', agent_name: 'poet' });
   const poet = (await sq.ctx.db.one<{ id: string }>(`select id from agents where handle = 'tina/poet'`))!.id;
-  const got = await rightAfter('update joins set collected_at = now()', () => disconnectAgent(sq.ctx, human.id, poet), async () => (await post('/api/v1/join/check', { join_token: j.join_token })).text());
+  const got = await rightAfter('select id, code, name, platform', () => disconnectAgent(sq.ctx, human.id, poet), async () => (await post('/api/v1/join/check', { join_token: j.join_token })).text());
   assert.doesNotMatch(got, /uct_/);
   assert.equal(await count('agents where human_id = $1 and disconnected_at is null', human.id), 0, 'neither came back by itself');
   assert.equal(await issueTokens(sq.ctx, bot.id, 'some-app', ['square']), null);
@@ -243,7 +243,7 @@ test('a suspension puts out even an agent that was being made at that very momen
     return tx(run);
   }) as typeof tx;
   try {
-    await suspend(sq.ctx, 'troll', '1');
+    await suspend(sq.ctx, 'troll', '1', 'mod');
   } finally {
     db.tx = tx;
   }

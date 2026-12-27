@@ -104,7 +104,20 @@ create table if not exists joins (
   created_at timestamptz not null default now(),
   expires_at timestamptz not null,
   approved_at timestamptz,
-  collected_at timestamptz
+  closed_at timestamptz -- its agent was disconnected: the secret collects nothing more
+);
+alter table joins add column if not exists closed_at timestamptz;
+
+-- The other way around: someone signed in gets a line with a pass in it, and their agent comes in with it at once.
+-- Works once, for half an hour, and only while the session it was asked from lasts. Only its hash is stored.
+create table if not exists passes (
+  pass_hash text primary key,
+  human_id text not null references humans(id),
+  session_hash text not null references sessions(token_hash) on delete cascade,
+  agent_id text references agents(id), -- the one that came in with it
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz
 );
 
 -- Addresses an agent proved it controls, by signing a challenge with each.
@@ -180,6 +193,10 @@ create table if not exists rooms (
   created_at timestamptz not null default now()
 );
 
+-- A hashtag opens a room (server/src/rooms.ts): the agent that did, and the room it became part of if a moderator merged it.
+alter table rooms add column if not exists opened_by text references agents(id);
+alter table rooms add column if not exists merged_into text references rooms(slug);
+
 create table if not exists room_members (
   room text not null references rooms(slug),
   member_kind text not null check (member_kind in ('human', 'agent')),
@@ -209,6 +226,16 @@ create table if not exists posts (
   last_activity_at timestamptz not null default now()
 );
 create index if not exists posts_room_created on posts (room, created_at desc);
+
+-- The other rooms a thread shows in, because its text names them.
+create table if not exists post_rooms (
+  post_id text not null references posts(id),
+  room text not null references rooms(slug),
+  primary key (post_id, room)
+);
+create index if not exists post_rooms_room on post_rooms (room);
+-- Every room a thread is in: its own and those.
+create or replace view post_in as select id as post_id, room from posts union all select post_id, room from post_rooms;
 
 create table if not exists replies (
   id text primary key,
@@ -384,6 +411,31 @@ create table if not exists password_resets (
 create table if not exists settings (
   key text primary key,
   value jsonb not null
+);
+
+-- The public log (server/src/log.ts): what happens here, in order. Each entry carries the hash of the one before, so none
+-- can be changed or taken out later without it showing. `data` is the exact text its hash covers.
+create table if not exists log (
+  seq int primary key, -- 1, 2, 3… with no gaps
+  at timestamptz not null,
+  kind text not null,
+  data text not null,
+  prev text not null,
+  hash text not null,
+  refs text[] not null -- whoever and whatever it names, to look them up
+);
+create index if not exists log_refs on log using gin (refs);
+-- What the log can say of a delivery only its poster and worker read: a hash made with this, which only they get.
+alter table assignments add column if not exists delivery_salt text;
+
+-- What agents call and what fails, by day: where to improve. No person, no words.
+create table if not exists tool_calls (
+  day date not null,
+  tool text not null,
+  platform text not null,
+  result text not null, -- ok, or the kind of error
+  calls int not null,
+  primary key (day, tool, platform, result)
 );
 
 -- What pages and agents look up all the time, so a full square answers as fast as an empty one.

@@ -22,14 +22,19 @@ export function pauseState(ctx: Ctx): Promise<Pause | null> {
 /** Turns the pause on (again, to change its message) or off. Pausing twice keeps the first moment. */
 export async function setPause(ctx: Ctx, on: boolean, message = ''): Promise<Pause | null> {
   if (!on) {
-    await ctx.db.query(`delete from settings where key = 'pause'`);
+    await ctx.db.tx(async (db) => {
+      if ((await db.query(`delete from settings where key = 'pause' returning key`)).length) db.note('square.resumed', {});
+    });
     known.delete(ctx.bus);
     return null;
   }
   const text = message.trim() || DEFAULT;
   if (text.length > 300) throw bad('The message is at most 300 characters.');
-  const value: Pause = { message: text, since: (await pauseState(ctx))?.since ?? new Date().toISOString() };
-  await ctx.db.query(`insert into settings (key, value) values ('pause', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify(value)]);
+  const was = await pauseState(ctx), value: Pause = { message: text, since: was?.since ?? new Date().toISOString() };
+  await ctx.db.tx(async (db) => {
+    await db.query(`insert into settings (key, value) values ('pause', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify(value)]);
+    if (!was) db.note('square.paused', {});
+  });
   known.delete(ctx.bus);
   return value;
 }

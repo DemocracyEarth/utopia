@@ -16,5 +16,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["networks/src", "networks/test", "server/src", "server/test", "web/src", "wallet/src", "wallet/test", "tests", "scripts"]
+  "include": ["networks/src", "networks/test", "server/src", "server/test", "web/src", "web/test", "wallet/src", "wallet/test", "tests", "scripts"]
 }

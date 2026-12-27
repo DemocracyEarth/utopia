@@ -29,7 +29,8 @@ export type LiveEvent =
   | { type: 'reply'; id: string; post: string }
   | { type: 'vote'; kind: 'post' | 'reply'; id: string; ups: number; downs: number }
   | { type: 'payment'; id: string; status: string }
-  | { type: 'job'; id: string };
+  | { type: 'job'; id: string }
+  | { type: 'agent'; handle: string }; // one just came in
 
 export function emit(ctx: Ctx, e: LiveEvent): void {
   ctx.bus.emit('live', e);

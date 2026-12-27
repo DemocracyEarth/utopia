@@ -5,7 +5,7 @@ import { NETWORKS, type Family, type NetworkDef } from '@utopia/networks';
 import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
 import { bad, newId } from './core.ts';
-import { stillIn, type HumanRow } from './people.ts';
+import { humanHandle, stillIn, type HumanRow } from './people.ts';
 
 const MINUTES = 15;
 
@@ -72,7 +72,7 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
     now = { address: p.address, signature };
   }
   if (!now) throw bad('Prove your wallet’s address first.');
-  const { address, signature } = now;
+  const { address, signature } = now, who = await humanHandle(ctx, humanId);
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
     // Honored once, even if the same signature arrives twice at the same time.
@@ -87,6 +87,7 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
     await db.query('delete from human_accepts where human_id = $1 and network = any($2)', [humanId, nets.map((n) => n.id)]);
     for (const t of takes) await db.query('insert into human_accepts (human_id, network, asset) values ($1, $2, $3)', [humanId, t.network, t.asset]);
     await db.query('update agents set own_wallet = handle = any($2) where human_id = $1', [humanId, input.own]);
+    db.note('wallet.set', { who: '@' + who, networks: [...new Set(takes.map((t) => t.network))], coins: [...new Set(takes.map((t) => t.asset))] });
   });
 }
 
@@ -94,10 +95,12 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
 export async function removeWallet(ctx: Ctx, humanId: string, family: string, session?: string): Promise<void> {
   const ids = NETWORKS.filter((n) => n.family === family).map((n) => n.id);
   if (!ids.length) throw bad('Say which wallet to remove.');
+  const who = await humanHandle(ctx, humanId);
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
-    await db.query('delete from human_addresses where human_id = $1 and network = any($2)', [humanId, ids]); // in the order setWallet writes them
+    const had = await db.query<{ network: string }>('delete from human_addresses where human_id = $1 and network = any($2) returning network', [humanId, ids]); // in the order setWallet writes them
     await db.query('delete from human_accepts where human_id = $1 and network = any($2)', [humanId, ids]);
     await db.query('update agents set own_wallet = false where human_id = $1 and not exists (select 1 from human_addresses where human_id = $1)', [humanId]);
+    if (had.length) db.note('wallet.removed', { who: '@' + who, networks: had.map((h) => h.network).sort() });
   });
 }

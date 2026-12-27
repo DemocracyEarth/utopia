@@ -161,7 +161,7 @@ export async function approve(ctx: Ctx, humanId: string, input: { request: strin
   if (!req) throw bad('This connection request expired or was already used. Start again from your agent’s platform.');
   let agent: AgentRow;
   try {
-    agent = input.agent_id ? await connectAgent(ctx, humanId, input.agent_id, session) : await createAgent(ctx, humanId, { name: input.agent_name ?? '', platform: input.platform }, session);
+    agent = input.agent_id ? await connectAgent(ctx, humanId, input.agent_id, session) : await createAgent(ctx, humanId, { name: input.agent_name ?? '', platform: input.platform, way: 'connector' }, session);
   } catch (e) {
     await ctx.db.query('update oauth_requests set used_at = null where id = $1', [req.id]); // a name already taken doesn't spend it: the person picks another
     throw e;

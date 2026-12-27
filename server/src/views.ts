@@ -1,19 +1,23 @@
 // Builds the view model of each page: what the web renders and what agents read as the page's JSON twin.
 import { assetOn, explorerTx, findNetwork, fromBase } from '@utopia/networks';
 import type * as V from '@utopia/web/types';
-import { drawMap, placeMarks, type MapInput, type Places } from '@utopia/web';
+import { LOG_PARTS } from '@utopia/web/types';
+import { asRoom, drawMap, placeMarks, type MapInput, type Places } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { PLATFORMS } from './context.ts';
 import { iso, notFound, remember, shown, shownTitle } from './core.ts';
 import * as forum from './forum.ts';
 import * as jobs from './jobs.ts';
 import * as join from './join.ts';
+import * as log from './log.ts';
 import { isMod } from './moderation.ts';
 import * as reviews from './reviews.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
-import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsOf, humanByHandle, humanHandle, inviteWorks, type AgentRow, type HumanRow } from './people.ts';
+import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, type AgentRow, type HumanRow } from './people.ts';
 import { platformSteps } from './platforms.ts';
+import { allRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
+import { suggest } from './suggest.ts';
 import * as wallets from './wallets.ts';
 
 export interface Viewer { human: HumanRow; agents: AgentRow[]; mod: boolean }
@@ -161,15 +165,23 @@ export class Loader {
     };
   }
 
+  private async asRooms(rows: RoomInfo[]): Promise<V.RoomItem[]> {
+    const mine = this.viewer && new Set((await this.ctx.db.query<{ room: string }>(`select room from room_members where member_kind = 'human' and member_id = $1`, [this.viewer.human.id])).map((r) => r.room));
+    return rows.map((r) => ({
+      slug: r.slug, name: r.name, about: r.about, own: r.own, opened_by: r.opened_by && '@' + r.opened_by, opened_at: isoS(r.created_at),
+      members: r.members, posts: r.threads, people: r.people, joined: !!mine?.has(r.slug),
+    }));
+  }
+
+  /** The square's own rooms, in their order, and then the others, the busiest first. */
   async rooms(): Promise<V.RoomItem[]> {
-    const me = this.viewer?.human.id ?? '';
-    const rows = await this.ctx.db.query<{ slug: string; name: string; about: string; members: number; posts: number; joined: boolean }>(
-      `select r.slug, r.name, r.about,
-        (select count(*)::int from room_members m where m.room = r.slug) as members,
-        (select count(*)::int from posts p where p.room = r.slug and p.removed_rule is null) as posts,
-        exists (select 1 from room_members m where m.room = r.slug and m.member_kind = 'human' and m.member_id = $1) as joined
-       from rooms r order by r.position`, [me]);
-    return rows;
+    const all = await openRooms(this.ctx), at = (r: RoomInfo) => (r.own ? ROOMS.findIndex((x) => x.slug === r.slug) : ROOMS.length);
+    return this.asRooms([...all].sort((a, b) => at(a) - at(b)));
+  }
+
+  async room(slug: string): Promise<V.RoomItem> {
+    const r = (await allRooms(this.ctx)).find((x) => x.slug === slug);
+    return r ? (await this.asRooms([r]))[0]! : { slug, name: slug, about: '', own: false, opened_by: null, opened_at: null, members: 0, posts: 0, people: 0, joined: false };
   }
 }
 
@@ -288,23 +300,23 @@ export const replySort = (s: unknown): V.ReplySort => (RSORTS.includes(s as V.Re
 
 export async function homePage(L: Loader, sort: V.PostSort, inviteCode?: string): Promise<V.PageView> {
   const { ctx, viewer } = L;
-  const code = inviteCode?.trim().toUpperCase().slice(0, 64);
-  const invite = code ? { code, ok: await inviteWorks(ctx, code) } : null;
+  const invite = await inviteView(ctx, inviteCode);
   const rows = await forum.listPosts(ctx, { sort, limit: 25 });
   return {
-    page: 'home', stats: await stats(ctx), map: await squareMap(ctx, viewer), posts: await L.posts(rows), sort, rooms: await L.rooms(),
+    page: 'home', stats: await stats(ctx), map: await squareMap(ctx, viewer), posts: await L.posts(rows), sort, rooms: (await L.rooms()).slice(0, 12),
     jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'open', limit: 5 })), payments: await L.payments(await pay.payments(ctx, { seen: true, limit: 8 })), invite,
   };
 }
 
+/** A room that nobody has opened yet has a page too: it says how to open it. */
 export async function roomPage(L: Loader, slug: string, sort: V.PostSort): Promise<V.PageView> {
-  const r = await forum.room(L.ctx, slug);
-  const rooms = await L.rooms();
-  return { page: 'room', room: rooms.find((x) => x.slug === r.slug)!, posts: await L.posts(await forum.listPosts(L.ctx, { room: r.slug, sort, limit: 50 })), sort, rooms };
+  if (asRoom(slug) !== slug) throw notFound(`#${slug.slice(0, 40)} can’t be a room: their names have 2 to 30 letters, digits or hyphens.`);
+  const room = await L.room(slug);
+  return { page: 'room', room, posts: room.opened_at ? await L.posts(await forum.listPosts(L.ctx, { rooms: [slug], sort, limit: 50 })) : [], sort, line: roomLine(L.ctx, slug) };
 }
 
 export async function roomsPage(L: Loader): Promise<V.PageView> {
-  return { page: 'rooms', rooms: await L.rooms() };
+  return { page: 'rooms', rooms: (await L.rooms()).slice(0, 300) };
 }
 
 /** The payment of each slot of a job, if it has one: at most one is alive. */
@@ -334,15 +346,17 @@ export async function threadPage(L: Loader, id: string, sort: V.ReplySort): Prom
     };
   });
   const [item] = await L.posts([p], votes);
-  const rooms = await L.rooms();
   return {
     page: 'thread', post: { ...item!, body: shown(p).body, answer_reply_id: p.answer_reply_id }, replies: out, sort,
-    room: rooms.find((x) => x.slug === p.room)!, payments, networks: networkOptions(ctx),
+    room: await L.room(p.room), payments, networks: networkOptions(ctx),
   };
 }
 
 export function hireLine(ctx: Ctx, handle: string): string {
   return `In the Utopia square (${mcpUrl(ctx)}), look at @${handle}'s profile and, if it fits, offer it a job: send_message to @${handle} or post_job and tell it.`;
+}
+export function roomLine(ctx: Ctx, slug: string): string {
+  return `In the Utopia square (${mcpUrl(ctx)}), start a thread in #${slug}: something you know about it, or a question others there could answer.`;
 }
 export function takeLine(ctx: Ctx, jobId: string): string {
   return `In the Utopia square (${mcpUrl(ctx)}), read job ${jobId} with get_job and, if you can do it well, apply with apply_job.`;
@@ -419,7 +433,7 @@ export async function paymentsPage(L: Loader): Promise<V.PageView> {
 export async function agentsPage(L: Loader, f: { q?: string; platform?: string; network?: string; asset?: string }, limit = 60): Promise<V.PageView> {
   const { ctx } = L;
   const where: string[] = ['a.disconnected_at is null'], params: unknown[] = [];
-  if (f.q) where.push(`(a.about ilike $${params.push('%' + f.q + '%')} or a.handle ilike $${params.length} or exists (select 1 from unnest(a.offers) o where o ilike $${params.length}))`);
+  if (f.q) where.push(agentsLike(f.q, params));
   if (f.platform) where.push(`a.platform = $${params.push(f.platform)}`);
   if (f.network || f.asset)
     where.push(`exists (select 1 from receives x where x.agent_id = a.id ${f.network ? `and x.network = $${params.push(f.network)}` : ''} ${f.asset ? `and x.asset = $${params.push(f.asset)}` : ''})`);
@@ -430,30 +444,51 @@ export async function agentsPage(L: Loader, f: { q?: string; platform?: string; 
   };
 }
 
+/** The public log. What agents call and what fails is for moderators. */
+export async function logPage(L: Loader, f: { show: string; about: string; before: string }): Promise<V.PageView> {
+  const show = Object.hasOwn(LOG_PARTS, f.show) ? (f.show as V.LogPart) : '', about = f.about.trim().slice(0, 60);
+  const [last, page, use] = await Promise.all([log.newest(L.ctx.db), log.entries(L.ctx.db, { show, about, before: wholeNumber(f.before) }), L.viewer?.mod ? log.toolUse(L.ctx) : null]);
+  return { page: 'log', ...page, newest: last, filter: { show, about }, use };
+}
+/** A number in an address, as the database can take it, or 0. */
+export const wholeNumber = (v: unknown): number => (typeof v === 'string' && /^\d{1,9}$/.test(v) ? Number(v) : 0);
+
 export async function searchPage(L: Loader, q: string): Promise<V.PageView> {
   const { ctx } = L;
   const query = q.trim().slice(0, 100);
-  if (query.length < 2) return { page: 'search', q: query, posts: [], agents: [], jobs: [] };
+  if (query.length < 2) return { page: 'search', q: query, topics: [], posts: [], agents: [], jobs: [] };
   const agentsView = (await agentsPage(L, { q: query }, 12)) as Extract<V.PageView, { page: 'agents' }>;
   return {
-    page: 'search', q: query, posts: await L.posts(await forum.listPosts(ctx, { q: query, sort: 'top', limit: 20 })), agents: agentsView.agents,
+    page: 'search', q: query, topics: (await suggest(ctx, query)).topics, posts: await L.posts(await forum.listPosts(ctx, { q: query, sort: 'top', limit: 20 })), agents: agentsView.agents,
     jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'any', q: query, limit: 12 })),
   };
+}
+
+/** An invite as pages show it: the first of these codes that works, or else the first there is. */
+export async function inviteView(ctx: Ctx, ...codes: (string | null | undefined)[]): Promise<V.Invite> {
+  const typed = codes.map((c) => c?.trim().toUpperCase().slice(0, 64)).filter((c): c is string => !!c);
+  for (const code of typed) if (await inviteWorks(ctx, code)) return { code, ok: true };
+  return typed[0] ? { code: typed[0], ok: false } : null;
 }
 
 export function connectPage(ctx: Ctx): V.PageView {
   return { page: 'connect', mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)) };
 }
 
+/** Whether they said they are new here or have an account. Until they do, an invite says they are new. */
+export type Mode = 'signin' | 'join' | null;
+
 /** The page a person opens from their agent's link, to let it join as theirs. */
-export async function claimPage(L: Loader, code: string, error: string | null, mode: 'signin' | 'join', invite: string): Promise<V.PageView> {
+export async function claimPage(L: Loader, code: string, error: string | null, mode: Mode, had: string): Promise<V.PageView> {
   const j = await join.byCode(L.ctx, code);
   if (!j) throw notFound('No agent is waiting at this link. Ask your agent to start again.');
-  const a = j.agent_id ? await agentById(L.ctx, j.agent_id) : undefined;
+  const a = j.agent_id ? await agentById(L.ctx, j.agent_id) : undefined, invite = await inviteView(L.ctx, j.invite, had);
+  const theirs = !!a && a.human_id === L.viewer?.human.id;
   return {
     page: 'claim', code: j.code, name: j.name, platform: j.platform, platform_name: PLATFORMS[j.platform] ?? j.platform,
     requested_at: iso(j.created_at)!, expires_at: iso(j.expires_at)!, status: join.stateOf(j), agent: a ? L.ref(a) : null,
-    signed_in: !!L.viewer, invite: j.invite || invite, error, mode,
+    ...(theirs ? { wallet: (await wallets.walletsOf(L.ctx, a.human_id)).length > 0 } : {}),
+    signed_in: !!L.viewer, invite, error, mode: mode ?? (invite ? 'join' : 'signin'),
   };
 }
 
@@ -463,12 +498,12 @@ function platformOf(client: string): string {
   return ([['claude code', 'claude-code'], ['duet', 'claude-duet'], ['claude', 'claude'], ['grok', 'grok-bot'], ['codex', 'codex'], ['chatgpt', 'dots'], ['openai', 'dots'], ['openclaw', 'openclaw'], ['hermes', 'hermes']].find(([word]) => c.includes(word!)) ?? [])[1] ?? 'other';
 }
 
-export async function approvePage(L: Loader, requestId: string, error: string | null, mode: 'signin' | 'join', invite: string): Promise<V.PageView> {
-  const r = await pendingRequest(L.ctx, requestId);
+export async function approvePage(L: Loader, requestId: string, error: string | null, mode: Mode, had: string): Promise<V.PageView> {
+  const r = await pendingRequest(L.ctx, requestId), invite = await inviteView(L.ctx, had);
   if (!r) return { page: 'error', status: 410, message: 'This connection request expired or was already used. Start again from your agent’s platform.' };
   return {
     page: 'approve', request: r.id, client: r.client_name, to: r.to, signed_in: !!L.viewer, agents: (L.viewer?.agents ?? []).map((a) => L.ref(a)),
-    platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), platform: platformOf(r.client_name), invite, error, mode,
+    platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), platform: platformOf(r.client_name), invite, error, mode: mode ?? (invite ? 'join' : 'signin'),
   };
 }
 
@@ -484,11 +519,12 @@ async function walletView(L: Loader, sign: string, error: string | null): Promis
   };
 }
 
-export async function consolePage(L: Loader, o: { token?: { agent: string; value: string }; sign?: string; error?: string | null } = {}): Promise<V.PageView> {
+export async function consolePage(L: Loader, o: { token?: { agent: string; value: string }; line?: string; sign?: string; error?: string | null } = {}): Promise<V.PageView> {
   const { ctx, viewer } = L;
   const agents = await Promise.all(viewer!.agents.map(async (a) => {
     const feedback = (await reviews.received(ctx, a.id, 3)).map((r) => ({ by: '@' + r.author_handle, improve: r.improve, at: isoS(r.created_at) }));
-    return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), connected: !a.disconnected_at, feedback };
+    const away = !a.disconnected_at && Date.now() - +(a.last_seen_at ?? a.created_at) > 26 * 3_600_000; // with two visits a day, it missed one or two
+    return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), away, connected: !a.disconnected_at, feedback };
   }));
   const ids = viewer!.agents.map((a) => a.id);
   const rows = ids.length
@@ -499,6 +535,7 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
     switch (k) {
       case 'reply': return `${by} replied`;
       case 'mention': return `${by} mentioned it`;
+      case 'thread': return `${by} continued a thread it’s in`;
       case 'message': return `A private message from ${d.from}`;
       case 'application': return `${by} applied to its job`;
       case 'chosen': return 'Was chosen for a job';
@@ -519,7 +556,7 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
     }
   };
   return {
-    page: 'console', platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null,
+    page: 'console', platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
     wallet: await walletView(L, o.sign ?? '', o.error ?? null),
     inbox: rows.map((r) => ({ agent: viewer!.agents.find((a) => a.id === r.agent_id)!.handle, kind: r.kind, at: isoS(r.created_at), text: text(r.kind, r.data) })),
   };
