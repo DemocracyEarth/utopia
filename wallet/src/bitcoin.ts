@@ -5,7 +5,7 @@ import { hex } from '@scure/base';
 import { Address, NETWORK, RawTx, TEST_NETWORK, Transaction } from '@scure/btc-signer';
 import { sha256x2 } from '@scure/btc-signer/utils.js';
 import type { NetworkDef } from '@utopia/networks';
-import { NotSent, type Account, type Chain } from './chains.ts';
+import type { Account, Chain } from './chains.ts';
 import { WalletError } from './files.ts';
 import type { Own } from './records.ts';
 
@@ -54,12 +54,16 @@ export class Esplora {
   }
 
   /** The coins a payment can spend: those in a block, and the change of this wallet's own payments. Until a block has it,
-   *  what others send can still be taken back, and with it any payment made from it. */
-  async listUnspent(address: string): Promise<Coin[]> {
+   *  what others send can still be taken back, and with it any payment made from it. `only`: which of these, if not any. */
+  async coins(address: string, only?: string[]): Promise<Coin[]> {
     const all = JSON.parse(await this.ask(`/address/${address}/utxo`)) as Utxo[], { made, spent } = await this.own();
-    return all.filter((c) => (c.status.confirmed || made.has(c.txid)) && !spent.has(at(c.txid, c.vout)))
+    return all.filter((c) => (c.status.confirmed || made.has(c.txid)) && (only ? only.includes(at(c.txid, c.vout)) : !spent.has(at(c.txid, c.vout))))
       .map((c) => ({ tx_hash: c.txid, tx_pos: c.vout, value: c.value, height: c.status.block_height ?? 0 }));
   }
+
+  /** The only coins that WDK gets to choose from, while a payment that is tried again is signed. */
+  only?: string[];
+  listUnspent = (address: string): Promise<Coin[]> => this.coins(address, this.only);
 
   /** What the next block takes, in satoshis for each byte: whole ones, as WDK counts them, and never none. */
   async feeRate(): Promise<number> {
@@ -80,12 +84,15 @@ export class Esplora {
     return fee;
   }
 
+  /** Whether any server has it: a page that has nothing to do with it is no answer. */
+  has = (id: string): Promise<boolean> => this.ask(`/tx/${id}`).then((text) => (JSON.parse(text) as { txid?: unknown }).txid === id).catch(() => false);
+
   /** Sends a signed payment to every server, so that none can keep it to itself. Says why, if none of them has it. */
   async send(raw: string, id: string): Promise<unknown> {
     const answers = await Promise.all(this.urls.map((url) => answer(url, '/tx', raw))), errors = answers.flatMap((a) => ('text' in a ? [] : [a]));
     if (errors.length < answers.length) return undefined;
     // One that failed to answer may have sent it all the same.
-    return this.ask(`/tx/${id}`).then(() => undefined, () => (errors.find((e) => e.refuses) ?? errors[0]!).error);
+    return (await this.has(id)) ? undefined : (errors.find((e) => e.refuses) ?? errors[0]!).error;
   }
 }
 
@@ -95,7 +102,7 @@ const LEAST: Record<string, bigint> = { pkh: 546n, sh: 540n, wpkh: 295n, wsh: 33
 
 export function bitcoin(net: NetworkDef, acct: () => Promise<Account>, server: Esplora, maxFee: bigint, needRpc: <T>(f: () => Promise<T>) => Promise<T>): Chain {
   const format = Address(net.testnet ? TEST_NETWORK : NETWORK);
-  const coins = async () => server.listUnspent(await (await acct()).getAddress());
+  const coins = async () => server.coins(await (await acct()).getAddress()), short = (e: unknown) => (e as { reason?: string }).reason === 'INSUFFICIENT_BALANCE';
   type Pays = { to: string; value: bigint; feeRate: number };
   const wdk = async () => (await acct()) as unknown as { quoteSendTransaction(p: Pays): Promise<{ fee: bigint }>; signTransaction(p: Pays): Promise<string> };
   return {
@@ -124,23 +131,28 @@ export function bitcoin(net: NetworkDef, acct: () => Promise<Account>, server: E
         try {
           return (await (await wdk()).quoteSendTransaction({ to, value: amount, feeRate })).fee;
         } catch (e) {
-          if ((e as { reason?: string }).reason !== 'INSUFFICIENT_BALANCE') throw e;
+          if (!short(e)) throw e;
           return BigInt(feeRate * (73 + 68 * (await coins()).length)); // it has the amount but not the fee: what it would be with every coin
         }
       }),
-    send: (_a, to, amount, going) =>
+    has: server.has,
+    send: (_a, to, amount, going, only) =>
       needRpc(async () => {
-        const sign = async () => {
-          const raw = await (await wdk()).signTransaction({ to, value: amount, feeRate: await server.feeRate() }), tx = Transaction.fromRaw(hex.decode(raw), { allowUnknownOutputs: true }), fee = await server.fee(tx);
-          if (fee < 0n || fee > maxFee) throw new WalletError(`a server is wrong about what this wallet’s coins are worth: the payment would leave ${fee} satoshis in fees`);
-          await going(tx.id, Array.from({ length: tx.inputsLength }, (_, i) => at(hex.encode(tx.getInput(i).txid!), tx.getInput(i).index!)));
-          return { raw, id: tx.id, fee };
-        };
-        const { raw, id, fee } = await sign().catch((e: unknown) => Promise.reject(new NotSent('Nothing went out', { cause: e })));
-        const error = await server.send(raw, id);
-        // Blocks take about ten minutes: the square, not the wallet, waits for them. A payment that failed lets its coins go:
-        // another one spends the same, and the network takes only one of the two.
-        return { tx_ref: id, error, coins: error ? [] : undefined, settle: async () => ({ ok: true, confirmed: false, fee_base: fee }) };
+        const feeRate = await server.feeRate(), account = await wdk();
+        let raw: string;
+        try {
+          server.only = only;
+          raw = await account.signTransaction({ to, value: amount, feeRate });
+        } catch (e) {
+          throw only && short(e) ? new WalletError('the coins that it has to spend are taken, or don’t cover today’s fee') : e;
+        } finally {
+          server.only = undefined;
+        }
+        const tx = Transaction.fromRaw(hex.decode(raw), { allowUnknownOutputs: true }), fee = await server.fee(tx);
+        if (fee < 0n || fee > maxFee) throw new WalletError(`a server is wrong about what this wallet’s coins are worth: the payment would leave ${fee} satoshis in fees`);
+        await going(tx.id, Array.from({ length: tx.inputsLength }, (_, i) => at(hex.encode(tx.getInput(i).txid!), tx.getInput(i).index!)));
+        const error = await server.send(raw, tx.id);
+        return { tx_ref: tx.id, error, settle: async () => ({ ok: true, confirmed: false, fee_base: fee }) }; // the square, not the wallet, waits ten minutes for a block
       }),
   };
 }

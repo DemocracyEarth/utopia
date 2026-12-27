@@ -139,6 +139,7 @@ describe('the wallet on Tron', { skip: noTron, concurrency: true }, () => {
     down = false;
     const r = sent(await p.pay(to, '1'));
     assert.deepEqual([r.tx_ref, r.confirmed, (await tron.has(to)).USDT, await p.spent()], [lost.tx_ref, true, 1_000_000n, '1']);
+    assert.deepEqual((await p.w.payments(2)).map((x) => x.status), ['sent', 'sent'], 'what it pays is paid under both references');
   });
 
   test('no server can keep a payment for later by lying about the time', async (t) => {

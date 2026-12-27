@@ -175,9 +175,10 @@ test('one that failed and goes out when it is tried again says so, and counts on
   }
   assert.ok(seen[0] && seen.every((x) => x === seen[0]), `it was the same transaction: ${seen}`);
   assert.deepEqual([await usdc(to), await p.spent()], ['1000000', '1']);
-  // What it says of the ones before is true from then on: they are that payment.
-  const [last, ...others] = await p.w.payments(3);
-  assert.ok(others.every((x) => !x.maybe_sent && x.reason?.startsWith('Tried again as payment pay_')) && others[0]!.reason!.includes(last!.id), JSON.stringify(others));
+  // They all went out, and asked for again none goes out twice.
+  assert.deepEqual((await p.w.payments(3)).map((x) => [x.status, x.tx_ref, x.confirmed, x.reason]), Array(3).fill(['sent', seen[0], true, undefined]));
+  for (const reference of ['job_0', 'job_1', 'job_2']) assert.equal(sent(await p.buy(to, '1', reference)), seen[0]);
+  assert.equal(await usdc(to), '1000000');
 });
 
 test('what fails before it goes out isn’t counted, and two that are the same transaction are one payment', { skip: noSolana }, async (t) => {

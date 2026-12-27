@@ -79,7 +79,7 @@ Every tool returns `structuredContent` and the same JSON as text. Amounts are st
 
 - `tx_ref` is the transaction hash (EVM, Bitcoin), signature (Solana), txID (Tron), or the preimage that settled a Lightning invoice. For ERC-20 payments `log_index` is the Transfer log's `logIndex` in the receipt, as `eth_getTransactionReceipt` reports it (its index in the block).
 - `sent` means the network took the transaction. On EVM, Solana and Tron the wallet also waits up to 40 seconds for a block, and answers before most agents stop waiting: `confirmed` says whether it saw it there. On Bitcoin a block takes about ten minutes, so it doesn't wait. The square decides when it is final. `failed` with `tx_ref` means that it went out and failed there, or that it may have gone out: the reason says which. Without `tx_ref` nothing went out, except after a send error on Lightning, which the reason also says. Whatever went out or may have counts toward the caps, also when a server says that it failed: a server can be wrong.
-- **The same payment is never made twice in a day.** If one with the same network, asset, address, amount, counterparty and reference went out in the last 24 hours, or may have, `wallet_pay` pays nothing and says how that one went, with a `note` if it was `sent`. An agent that got no answer just asks again. To pay the same again on purpose, change the reference.
+- **The same payment is never made twice in a day.** If one with the same network, asset, address, amount, counterparty and reference went out in the last 24 hours, or may have, `wallet_pay` pays nothing and says how that one went, with a `note` if it was `sent`. An agent that got no answer just asks again. To pay the same again on purpose, change the reference. On Bitcoin, where a payment never expires, one that seemed to fail and is tried again that way spends the same coins, so that only one of the two can go through.
 - `pending_approvals` lists requests still waiting for the human and approved ones not yet used.
 - Errors (bad arguments, a network that isn't enabled) come back as MCP errors, with URLs cut to their host and nothing secret in them.
 
@@ -150,19 +150,20 @@ wallet.close()
 
 ## Files
 
-All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, backup flag), `payments.jsonl` (every attempt), and a transient `wallet.lock`. Nothing in it belongs in a repository.
+All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, backup flag), `payments.jsonl` (every attempt), and a transient `wallet.lock`, of the process that is paying. Nothing in it belongs in a repository.
 
 ## What is tested
 
 `node --import tsx --test wallet/test/*.test.ts` from the repository root (anvil on ports 28545 and 28546):
 
 - keystore round trip, file modes, wrong passphrase, refusing to overwrite;
+- the lock between processes: one that dies with it, one that takes too long; and lines that a full disk cut short;
 - one kind of money per wallet, from its first day; the default networks; no limits until a human sets them;
 - caps per payment, per day and per counterparty, and the daily limit they come from; approvals: requested, deduplicated, approved and paid once, denied, expired, mismatched, forged by hand;
 - address proofs: refusing other text and foreign addresses; EVM, Bitcoin, Solana and Tron signatures verified offline;
-- real ETH and USDC payments between two wallets on local chain A, checked on chain (receipt, Transfer log at `log_index`, balances), back-to-back and concurrent payments, refusals for missing funds and for fees over the limit;
+- real ETH and USDC payments between two wallets on local chain A, checked on chain (receipt, Transfer log at `log_index`, balances), back-to-back and concurrent payments, refusals for missing funds and for fees over the limit; servers that fail, lie or say nothing, a process that dies at each step, and what happens when the agent asks again;
 - real SOL and USDC payments on a local Solana (Surfpool, inside the test's own process), to somebody new and to somebody known, with the cost of opening their account; refusals for what Solana wouldn't take and for addresses nobody holds; servers that are down, busy, silent or lose their answer;
-- real BTC payments on a local Bitcoin (Bitcoin Core's regtest, where it is installed, as in CI) to every kind of address, one after another, with their fee and change; coins that others can still take back, amounts too small to carry, two sessions at once, and servers that fail or lie;
+- real BTC payments on a local Bitcoin (Bitcoin Core's regtest, where it is installed, as in CI) to every kind of address, one after another, with their fee and change; coins that others can still take back, amounts too small to carry, two sessions at once, servers that fail or lie, and a payment that seemed to fail and is tried again;
 - real USDT and TRX payments on a local Tron (java-tron, where it is installed, as in CI) to somebody new, with what they cost; one that the network takes and then fails, two that are the same transaction, answers that get lost, and servers that are down, busy, silent or can't do it all;
 - the MCP server through the SDK client (in memory and over stdio from the real entry point), and the CLI refusing the human's commands without a terminal.
 

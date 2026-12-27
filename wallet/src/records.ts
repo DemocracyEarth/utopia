@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import type { Caps, Spend } from './caps.ts';
-import { FILE, appendSecure, readJson, readText, writeSecure } from './files.ts';
+import { FILE, appendLine, readJson, readText, writeSecure } from './files.ts';
 import { isSealed, seal } from './keystore.ts';
 
 export interface PayRequest {
@@ -56,15 +56,16 @@ export interface PaymentRecord {
   log_index?: number;
   fee_base?: string;
   confirmed?: boolean;
-  maybe_sent?: boolean; // it failed, but it went out or may have: it counts toward the caps
+  maybe_sent?: boolean; // it went out or may have, so it counts toward the caps: false until it is about to
   coins?: string[]; // Bitcoin: those it spends, as txid:output
+  late?: boolean; // Bitcoin: it seemed to fail and did go out, and nobody who asked for one just like it was told yet
 }
 
 /** On Bitcoin, this wallet's own transactions on a network, and the coins that the last ones spend. */
 export interface Own { made: Set<string>; spent: Set<string> }
 
 /** Whether a payment went out, or may have. It counts toward the caps, and the same one isn't made again. */
-export const wentOut = (p: PaymentRecord): boolean => p.status === 'sent' || p.status === 'submitting' || p.maybe_sent === true;
+export const wentOut = (p: PaymentRecord): boolean => p.status === 'sent' || (p.maybe_sent ?? p.status === 'submitting');
 
 export interface Meta {
   version: 1;
@@ -77,6 +78,7 @@ export interface Meta {
 
 export const APPROVAL_TTL_MS = 24 * 3600_000;
 const KEEP_APPROVALS_MS = 30 * 24 * 3600_000;
+const SENDING_MS = 2 * 60_000; // whoever is sending a payment says sooner how it went
 const HOLD_COINS_MS = 10 * 60_000; // servers notice sooner that a coin is spent; if they still list it, the network dropped the payment
 
 const ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789'; // no 0/o, 1/l: ids are typed by humans
@@ -164,7 +166,7 @@ export class Records {
 
   /** Appends to the ledger; later lines for the same id complete earlier ones. */
   async logPayment(r: Partial<PaymentRecord> & { id: string }): Promise<void> {
-    await appendSecure(this.file(FILE.payments), JSON.stringify(r) + '\n');
+    await appendLine(this.file(FILE.payments), JSON.stringify(r));
   }
 
   async payments(): Promise<PaymentRecord[]> {
@@ -177,21 +179,30 @@ export class Records {
         if (typeof r.id !== 'string') continue;
         byId.set(r.id, { ...byId.get(r.id), ...r, at: byId.get(r.id)?.at ?? r.at });
       } catch {
-        // A torn last line (crash mid-write) is skipped, never fatal.
+        // A line that was cut short is skipped, never fatal.
       }
     }
-    return [...byId.values()];
+    const all = [...byId.values()], sent = new Map(all.flatMap((p) => (p.status === 'sent' && p.tx_ref ? [[p.tx_ref, p]] : [])));
+    return all.map((p) => {
+      // One that is tried again can be the same transaction: if one of the two went out, both did.
+      const went = p.status === 'sent' ? p : p.tx_ref && wentOut(p) && sent.get(p.tx_ref);
+      if (went) return { ...p, status: 'sent', confirmed: went.confirmed, log_index: went.log_index, fee_base: went.fee_base, reason: undefined, maybe_sent: undefined };
+      if (p.status !== 'submitting' || this.now().getTime() - Date.parse(p.at) <= SENDING_MS) return p;
+      return { ...p, status: 'failed', reason: 'The wallet closed while it was sending this payment.', maybe_sent: wentOut(p) };
+    });
   }
 
   async own(network: string): Promise<Own> {
-    const mine = (await this.payments()).filter((p) => p.network === network && p.tx_ref), last = mine.filter((p) => this.now().getTime() - Date.parse(p.at) < HOLD_COINS_MS);
+    const mine = (await this.payments()).filter((p) => p.network === network && p.tx_ref);
+    // One that failed holds nothing: another payment can spend the same coins, and the network takes only one of the two.
+    const last = mine.filter((p) => p.status !== 'failed' && this.now().getTime() - Date.parse(p.at) < HOLD_COINS_MS);
     return { made: new Set(mine.map((p) => p.tx_ref!)), spent: new Set(last.flatMap((p) => p.coins ?? [])) };
   }
 
-  /** Payments that count toward the caps. */
+  /** Payments that count toward the caps: each transaction, once. */
   async spends(): Promise<Spend[]> {
-    return (await this.payments())
-      .filter((p) => wentOut(p) && p.amount_base && p.to_key)
+    const went = (await this.payments()).filter((p) => wentOut(p) && p.amount_base && p.to_key);
+    return [...new Map(went.map((p) => [p.tx_ref ?? p.id, p])).values()]
       .map((p) => ({ at: p.at, network: p.network, asset: p.asset, amount_base: p.amount_base!, counterparty: p.counterparty, to_key: p.to_key! }));
   }
 }

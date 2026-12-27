@@ -34,6 +34,7 @@ async function wallet(servers: string[], now?: () => Date) {
   };
 }
 const sent = (r: PayResult) => (assert.equal(r.status, 'sent', JSON.stringify(r)), (r as Extract<PayResult, { status: 'sent' }>).tx_ref);
+const failed = (r: PayResult, why: RegExp) => (assert.equal(r.status, 'failed', JSON.stringify(r)), assert.match('reason' in r ? r.reason : '', why), 'tx_ref' in r ? r.tx_ref : undefined);
 const refused = (r: PayResult, why: RegExp) => (assert.equal(r.status, 'refused', JSON.stringify(r)), assert.match('reason' in r ? r.reason : '', why));
 const outs = (t: Tx) => t.vout.map((o) => [o.scriptpubkey_address, o.value]);
 
@@ -74,14 +75,14 @@ test('spends what others sent only once a block has it', { skip: noBitcoin }, as
   sent(await pay(TO.P2WPKH, '0.0001'));
 });
 
-/** A server with Esplora's API that answers as told: a status, a text, or what a function says of the request's body. */
+/** A server with Esplora's API that answers as told: a status, a text, or what a function says of the request's body and path. */
 async function server(answers: Record<string, unknown>): Promise<{ url: string; asked: string[]; close(): void }> {
   const asked: string[] = [];
   const s = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
     asked.push(`${req.method} ${req.url}`);
-    const a = answers[req.url!] ?? answers['*'] ?? 404, said = typeof a === 'function' ? await (a as (body: string) => unknown)(body) : a;
+    const a = answers[req.url!] ?? answers['*'] ?? 404, said = typeof a === 'function' ? await (a as (body: string, path: string) => unknown)(body, req.url!) : a;
     if (typeof said === 'number') return void res.writeHead(said).end('busy');
     res.end(typeof said === 'string' ? said : JSON.stringify(said));
   });
@@ -136,12 +137,12 @@ test('one server that fails is not the end, and a payment that went out is never
     // It takes the payment and then fails to say so.
     list(answers, at, coin(at, 50_000));
     answers['/tx'] = 504;
-    answers['*'] = { txid: 'it has it' };
+    answers['*'] = (_: string, path: string) => ({ txid: path.slice('/tx/'.length) });
     sent(await pay(TO.P2WPKH, '0.0001'));
     // Nobody says it has it: it failed, says what to look for and counts just in case. Tried again with the same coin, it is
     // the same transaction: once it goes out it says so, and it counts once.
     list(answers, at, coin(at, 50_000));
-    answers['*'] = 404;
+    answers['*'] = 'Welcome to the hotel’s network';
     const fails = async (amount: string, others = '') => {
       const r = await pay(TO.P2WPKH, amount);
       assert.ok(r.status === 'failed' && new RegExp(`^Sending failed: 127\\.0\\.0\\.1:\\d+ answered 504 busy\\. It may have gone out, so .*: look for ${r.tx_ref} on Bitcoin testnet4 in six minutes, .* only if it isn’t there\\.${others}$`).test(r.reason), JSON.stringify(r));
@@ -177,17 +178,66 @@ test('one server that fails is not the end, and a payment that went out is never
 });
 
 test('a payment and the coins it spends are on record before it goes out, for whoever opens the wallet if the process dies there', async (t) => {
-  let next: Wallet | undefined;
-  const answers: Record<string, unknown> = { '/fee-estimates': {} }, s = await server(answers);
+  let next: Wallet | undefined, clock = Date.now();
+  const answers: Record<string, unknown> = { '/fee-estimates': {} }, s = await server(answers), now = () => new Date(clock);
   t.after(s.close);
-  const { home, at, pay } = await wallet([s.url]);
+  const { home, at, pay } = await wallet([s.url], now);
   list(answers, at, coin(at, 50_000));
-  answers['/tx'] = async () => ((next = await reopened(t, home, { networks: [NET], rpc: { [NET]: [s.url] } })), 'ok');
+  answers['/tx'] = async () => ((next ??= await reopened(t, home, { networks: [NET], rpc: { [NET]: [s.url] }, now })), 'ok');
   const tx = sent(await pay(TO.P2WPKH, '0.0001', 'the last one')), [left] = await next!.payments(1);
   assert.deepEqual([left!.status, left!.tx_ref], ['submitting', tx]);
   const again = await next!.pay(order(TO.P2WPKH, '0.0001', 'the last one'));
   assert.ok(again.status === 'failed' && again.tx_ref === tx && /^Nothing more was paid: this is payment pay_\w+, of \S+Z\. It may have gone out/.test(again.reason), JSON.stringify(again));
   refused(await next!.pay(order(TO.P2WPKH, '0.0001')), /the wallet has 0 BTC/); // its coin is taken
+  // Two minutes later it isn't, and the payment tried again, as the wallet says, is the same transaction.
+  clock += 2 * 60_000 + 1;
+  for (const reference of ['the last one, again', 'the last one']) assert.equal(sent(await next!.pay(order(TO.P2WPKH, '0.0001', reference))), tx);
+  assert.equal((await next!.status()).spent_today.BTC, '0.0001');
+});
+
+test('a payment that seemed to fail and is tried again spends the same coins: only one of the two can go through', async (t) => {
+  const answers: Record<string, unknown> = { '/fee-estimates': {} }, s = await server(answers), went: string[][] = [];
+  t.after(s.close);
+  const { at, pay, spent } = await wallet([s.url]), coins = [50_000, 60_000, 70_000, 10_430, 90_000, 100].map((v) => coin(at, v)), [a, b, , d, e] = coins.map((x) => x.txid);
+  const has = (...i: number[]) => list(answers, at, ...i.map((x) => coins[x]!));
+  const takes = (raw: string) => (went.push(RawTx.decode(hex.decode(raw)).inputs.map((i) => hex.encode(i.txid))), 'ok');
+  has(0);
+  answers['/tx'] = 504;
+  const first = failed(await pay(TO.P2WPKH, '0.0001', 'job_a'), /^Sending failed: /);
+  // Now another coin is worth more, and the fee is another.
+  has(0, 1);
+  answers['/fee-estimates'] = { 1: 3 };
+  answers['/tx'] = takes;
+  assert.notEqual(sent(await pay(TO.P2WPKH, '0.0001', 'job_a, again')), first);
+  assert.deepEqual(went, [[a]]);
+  // That one can't go through any more, so another payment like it spends what it likes.
+  sent(await pay(TO.P2WPKH, '0.0001', 'job_b'));
+  assert.deepEqual(went.splice(0), [[a], [b]]);
+
+  // The coins are taken, and no server knows by whom: it may be the first one.
+  has(2);
+  answers['/tx'] = 504;
+  const lost = failed(await pay(TO.P2TR, '0.0002', 'job_c'), /^Sending failed: /);
+  failed(await pay(TO.P2SH, '0.0001', 'job_x'), /^Sending failed: /); // to somebody else, with the same coin
+  has(4);
+  answers['/tx'] = takes;
+  const total = await spent();
+  failed(await pay(TO.P2TR, '0.0002', 'job_c, again'), new RegExp(`^Nothing was sent: the coins that it has to spend are taken, or don’t cover today’s fee\\. An earlier try at this payment can still go through, and this one spends the same coins so that only one of them does: look for ${lost} on Bitcoin testnet4, and ask again later if it isn’t there\\.$`));
+  assert.deepEqual([went, await spent()], [[], total]);
+  // It was. So the one to somebody else can't go through any more, and is free to spend another coin, even one that is just
+  // enough: the last one had to choose among its own, and this one doesn't.
+  answers[`/tx/${lost}`] = { txid: lost };
+  has(3, 5);
+  sent(await pay(TO.P2SH, '0.0001', 'job_x, again'));
+  assert.deepEqual(went.splice(0), [[d]]);
+  // Whoever asks next for one like it hears of it once. After that, it is another payment.
+  has(4);
+  failed(await pay(TO.P2TR, '0.0002', 'job_d'), new RegExp(`^Nothing more was paid: payment pay_\\w+, just like this one, seemed to fail and did go out\\. It is ${lost}\\. If this one is for something else, ask for it again\\.$`));
+  assert.deepEqual(went, []);
+  const told = await pay(TO.P2TR, '0.0002', 'job_c');
+  assert.ok(sent(told) === lost && 'note' in told && /^Nothing more was paid: this is payment pay_/.test(told.note!), JSON.stringify(told));
+  sent(await pay(TO.P2TR, '0.0002', 'job_d'));
+  assert.deepEqual(went, [[e]]);
 });
 
 test('no server can make a payment leave more than the limit in fees, by lying about what a coin is worth', async () => {

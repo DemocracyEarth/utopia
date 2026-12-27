@@ -2,11 +2,14 @@
 // The only wallet test that starts chains: on ports 28545/28546, apart from the other packages' tests.
 import { after, before, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { appendFile, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import { LOCAL_TOKENS } from '@utopia/networks';
 import { createPublicClient, decodeEventLog, formatEther, http, parseEther, parseUnits, type Address, type Hex, type PublicClient } from 'viem';
 import { TOKEN_ABI, fund, mine, rpc, startLocalChains, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
+import { Chains, type Chain } from '../src/chains.ts';
 import type { PayResult, Wallet } from '../src/index.ts';
 import { hurry, reopened, tempWallet } from './helpers.ts';
 
@@ -232,6 +235,8 @@ test('a payment whose answer was lost is looked for, and says which it is if it 
   // Asked again it says the same, and nothing goes out.
   assert.equal(failed(await q.pay(), new RegExp(`^Nothing more was paid: this is payment pay_\\w+, of \\S+Z\\. It may have gone out, so .*: look for ${lost} on`)), lost);
   assert.deepEqual([bad.asked.filter((m) => m === 'eth_sendRawTransaction').length > 2, await q.got(), await q.spent()], [true, 2_000_000n, '3']);
+  down = false;
+  assert.equal(failed(await q.pay({ reference: 'job_1, again' }), new RegExp(`look for ${lost} on .* only if it isn’t there\\.$`)), lost, 'with the same price it is the same transaction');
 
   // Tried under another reference, once the price has changed, it is another transaction. Either may be the one that went out: both answers name both.
   down = false;
@@ -280,6 +285,95 @@ test('a server that is behind isn’t taken for a payment that the network dropp
   assert.deepEqual([r.confirmed, r.log_index, await p.got()], [true, 0, 1_000_000n]);
 });
 
+/** The wallet as whoever opens it next finds it, if its process dies when it says this to a server. */
+async function dying(t: TestContext, at: string, passes: boolean, now: () => Date) {
+  let next: Wallet | undefined, home = '';
+  const s = await between(t, async (m, pass) => {
+    if (m !== at || next) return;
+    const result = passes ? await pass() : undefined;
+    next = await reopened(t, home, { networks: ['local-a'], rpc: { 'local-a': [chain.rpc] }, now });
+    return passes ? { result } : 503;
+  });
+  const p = await rich(t, [s.url], now);
+  home = p.home;
+  await appendFile(join(home, 'payments.jsonl'), '{"id":"pay_cut'); // one from before was cut short: it takes no other with it
+  const first = await p.pay();
+  return { ...p, first, next: next!, again: (over?: Record<string, string>) => ask(next!, p.payee, over), spentNext: async () => (await next!.status()).spent_today.USDC ?? '0' };
+}
+
+test('tried again under another reference it can be the same transaction: it is paid once, counts once, and both say so', async (t) => {
+  hurry(t);
+  let down = true;
+  const s = await between(t, (m) => (m === 'eth_sendRawTransaction' && down ? 503 : undefined)), p = await rich(t, [s.url]);
+  const first = failed(await p.pay(), /^Sending failed: /)!;
+  assert.equal(failed(await p.pay({ reference: 'job_1, again' }), /only if it isn’t there\.$/), first, 'the same transaction, so there is no other to look for');
+  assert.equal(await p.spent(), '1');
+  down = false;
+  const last = sent(await p.pay({ reference: 'job_1, once more' }));
+  for (const reference of ['job_1', 'job_1, again', 'job_1, once more']) {
+    const r = sent(await p.pay({ reference }));
+    assert.deepEqual([r.tx_ref, r.confirmed, r.log_index], [first, true, last.log_index]);
+    assert.match(r.note ?? '', /^Nothing more was paid: this is payment pay_/);
+  }
+  assert.deepEqual([last.tx_ref, await p.got(), await p.spent()], [first, 1_000_000n, '1']);
+  assert.deepEqual((await p.w.payments(3)).map((x) => [x.status, x.reason]), [['sent', undefined], ['sent', undefined], ['sent', undefined]]);
+  // Another one on purpose is another transaction.
+  assert.notEqual(sent(await p.pay({ reference: 'job_2' })).tx_ref, first);
+  assert.deepEqual([await p.got(), await p.spent()], [2_000_000n, '2']);
+});
+
+test('what the process that died was sending can be tried again as the wallet says, and is paid once', async (t) => {
+  hurry(t);
+  let now = Date.now();
+  const p = await dying(t, 'eth_sendRawTransaction', false, () => new Date(now)), [left] = await p.next.payments(1), tx = left!.tx_ref!;
+  assert.deepEqual([left!.status, left!.amount, await p.spentNext()], ['submitting', '1', '1']);
+  failed(await p.again(), new RegExp(`^Nothing more was paid: .* look for ${tx} on Local chain A in six minutes, and pay again, with another reference, only if it isn’t there\\.$`));
+  // Until then it may still be on its way, and this would be the same transaction.
+  now += 2 * 60_000 - 5_000;
+  failed(await p.again({ reference: 'job_1, again' }), new RegExp(`that both are one transaction \\(${tx}\\)`));
+  now += 5_001;
+  const [dead] = await p.next.payments(5).then((all) => all.filter((x) => x.id === left!.id));
+  assert.deepEqual([dead!.status, dead!.maybe_sent, dead!.reason], ['failed', true, 'The wallet closed while it was sending this payment.']);
+  assert.equal(sent(await p.again({ reference: 'job_1, again' })).tx_ref, tx);
+  assert.equal(sent(await p.again()).tx_ref, tx);
+  assert.deepEqual([await p.got(), await p.spentNext()], [1_000_000n, '1']);
+});
+
+test('a payment whose process died before it was signed never went out: it doesn’t count, and can be asked for again', async (t) => {
+  hurry(t);
+  const p = await dying(t, 'eth_getTransactionCount', false, () => new Date()), [left] = await p.next.payments(1);
+  assert.deepEqual([left!.status, left!.tx_ref, await p.spentNext()], ['submitting', undefined, '0']);
+  assert.equal(sent(await p.again()).note, undefined);
+  assert.deepEqual([await p.got(), await p.spentNext()], [1_000_000n, '1']);
+});
+
+test('one that lost the wallet’s lock to another process sends nothing', async (t) => {
+  let home = '', theirs = '';
+  const s = await between(t, async (m) => void (m === 'eth_getTransactionCount' && theirs && (await writeFile(join(home, 'wallet.lock'), theirs)))), p = await rich(t, [s.url]);
+  home = p.home;
+  theirs = `${process.pid} another\n`;
+  assert.equal(failed(await p.pay(), /^Nothing was sent: another payment of this wallet went first, because this one took too long\. Ask for it again\.$/), undefined);
+  assert.deepEqual([s.asked.includes('eth_sendRawTransaction'), await p.spent(), await readFile(join(home, 'wallet.lock'), 'utf8')], [false, '0', theirs]);
+  // Another payment can be the transaction that this one didn't send. This one is still to be made.
+  theirs = '';
+  await rm(join(home, 'wallet.lock'));
+  const other = sent(await p.pay({ reference: 'job_2' })), [, left] = await p.w.payments(2);
+  assert.deepEqual([left!.status, left!.tx_ref], ['failed', other.tx_ref]);
+  assert.equal(sent(await p.pay()).note, undefined);
+  assert.deepEqual([await p.got(), await p.spent()], [2_000_000n, '2']);
+});
+
+test('where the wallet can’t say which transaction it is, what fails as it goes out counts, and says to check the balance', async (t) => {
+  const get = Chains.prototype.get, p = await rich(t);
+  t.mock.method(Chains.prototype, 'get', function (this: Chains, id: string) {
+    return { ...get.call(this, id)!, send: async (...[, , , going]: Parameters<Chain['send']>) => (await going(), Promise.reject(new Error('the line was cut'))) };
+  });
+  const why = 'It may have gone out, so it counts toward today\'s caps: check the balance, and pay again, with another reference, only if it didn’t\\.$';
+  assert.equal(failed(await p.pay(), new RegExp(`^Sending failed: the line was cut\\. ${why}`)), undefined);
+  assert.equal(failed(await p.pay(), new RegExp(`^Nothing more was paid: this is payment pay_\\w+, of \\S+Z\\. ${why}`)), undefined);
+  assert.equal(await p.spent(), '1');
+});
+
 test('two that are the same transaction go out once', async (t) => {
   // A server that repeats what it said a moment ago: the account's next number, the prices and the last block.
   const kept = new Map<string, unknown>(), old = /TransactionCount|Block|Fee|gasPrice|estimateGas/;
@@ -296,17 +390,8 @@ test('the payment is the one the wallet signed, whatever the server calls it', a
 
 test('its reference is on record before it goes out, for whoever opens the wallet if the process dies there', async (t) => {
   hurry(t);
-  let next: Wallet | undefined, home = '';
-  const s = await between(t, async (m, pass) => {
-    if (m !== 'eth_sendRawTransaction') return;
-    const result = await pass();
-    next = await reopened(t, home, { networks: ['local-a'], rpc: { 'local-a': [chain.rpc] } });
-    return { result };
-  });
-  const p = await rich(t, [s.url]);
-  home = p.home;
-  const { tx_ref } = sent(await p.pay()), [left] = await next!.payments(1);
+  const p = await dying(t, 'eth_sendRawTransaction', true, () => new Date()), { tx_ref } = sent(p.first), [left] = await p.next.payments(1);
   assert.deepEqual([left!.status, left!.tx_ref], ['submitting', tx_ref]);
-  assert.equal(failed(await ask(next!, p.payee), new RegExp(`^Nothing more was paid: this is payment pay_\\w+, of \\S+Z\\. It may have gone out, so it counts toward today's caps: look for ${tx_ref} on`)), tx_ref);
+  assert.equal(failed(await p.again(), new RegExp(`^Nothing more was paid: this is payment pay_\\w+, of \\S+Z\\. It may have gone out, so it counts toward today's caps: look for ${tx_ref} on`)), tx_ref);
   assert.equal(await p.got(), 1_000_000n);
 });
