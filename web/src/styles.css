@@ -703,6 +703,7 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .picker input[type='checkbox'] { position: static; flex: none; width: 18px; min-height: 0; height: 18px; opacity: 1; accent-color: var(--ink); }
 .wallet-in { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
 .wallet-in .form, .wallet-in .how { margin-top: 0; }
+.wallet-set + .wallet-set { margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--line); }
 .form { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .input-pre { display: flex; align-items: center; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card); }
 .input-pre span { padding-left: 12px; color: var(--ink-3); font-weight: 400; white-space: nowrap; }

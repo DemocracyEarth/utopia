@@ -1,0 +1,12 @@
+name: Bitcoin Core
+description: The node that the tests pay on, in regtest. The checksum is the one in the release's SHA256SUMS.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -fsSLo bitcoin.tar.gz https://bitcoincore.org/bin/bitcoin-core-32.1/bitcoin-32.1-x86_64-linux-gnu.tar.gz
+        echo '61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963  bitcoin.tar.gz' | sha256sum --check
+        tar -xzf bitcoin.tar.gz --strip-components=2 bitcoin-32.1/bin/bitcoind
+        echo "BITCOIND=$RUNNER_TEMP/bitcoind" >> "$GITHUB_ENV"
