@@ -365,8 +365,9 @@ test('time settles what nobody does: silence pays the worker, and what is left g
 test('money that comes late locks nothing: the slot is free again, and it says nothing of its worker', async () => {
   const { poster, worker, from, names } = await two(), { job, work } = await given(poster, worker), n = network('local-a');
   const { deal } = (await poster.call('get_escrow', { assignment_id: work })).wallet_escrow as { deal: Deal };
-  const left = deal.due - deal.start, now = Date.now() / 1000;
-  assert.ok(Math.abs(left - (deal.due - now) / 2) < 5, 'the worker has at least half of the time');
+  // Halfway by the network's own clock, which may run ahead of this computer's: a test chain adds a second for each block.
+  const half = (deal.due - Date.now() / 1000) / 2, left = deal.due - deal.start;
+  assert.ok(Math.abs(left - half) < 60, `the worker has half of the time: ${left} seconds, of ${half}`);
   const signature = await from.signTypedData(holdToSign(n, deal));
   await later(A, DAY / 2 + 60); // from here on, this network's clock is half a day ahead
   await assert.rejects(send(A, from, moveTx(n, deal, 'hold', { signature })), 'too late');
