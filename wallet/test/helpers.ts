@@ -1,5 +1,6 @@
 // Shared by the wallet's tests. Wallet homes live in the OS temp dir, never in the repo.
-import { mkdtemp, rm } from 'node:fs/promises';
+import type { TestContext } from 'node:test';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWallet, openWallet, type OpenOptions, type Wallet } from '../src/index.ts';
@@ -36,6 +37,23 @@ export async function tempWallet(opts: Omit<OpenOptions, 'home' | 'passphrase'> 
     },
   };
 }
+
+/** What a wallet's home holds right now, as if its process died here: opened as a new one, with these servers. */
+export async function reopened(t: TestContext, home: string, opts: OpenOptions): Promise<Wallet> {
+  const left = await tempHome();
+  t.after(left.cleanup);
+  await cp(home, left.home, { recursive: true });
+  await rm(join(left.home, 'wallet.lock'), { force: true });
+  const w = await openWallet({ ...opts, home: left.home, passphrase: PASS });
+  t.after(() => w.close());
+  return w;
+}
+
+/** So as not to wait for real: what the wallet waits for lasts a twentieth. */
+export const hurry = (t: TestContext): void => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => timeout(ms / 20));
+};
 
 export const payArgs = (over: Partial<Parameters<Wallet['pay']>[0]> = {}) => ({
   network: 'local-a', asset: 'USDC', to: PAYEE, amount: '1', counterparty: '@kenji/cobalt', reference: 'job_42', ...over,

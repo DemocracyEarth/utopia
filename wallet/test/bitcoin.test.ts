@@ -8,8 +8,8 @@ import { hex } from '@scure/base';
 import { Address, NETWORK, OutScript, RawTx, TEST_NETWORK } from '@scure/btc-signer';
 import { sha256x2 } from '@scure/btc-signer/utils.js';
 import { noBitcoin, startLocalBitcoin, type LocalBitcoin, type Tx } from '../../scripts/localchain/bitcoin.ts';
-import { openWallet, type PayResult } from '../src/index.ts';
-import { PASS, tempWallet } from './helpers.ts';
+import { openWallet, type PayResult, type Wallet } from '../src/index.ts';
+import { PASS, reopened, tempWallet } from './helpers.ts';
 
 const NET = 'bitcoin-testnet4', format = Address(TEST_NETWORK), hash = (n: number, size = 20) => new Uint8Array(size).fill(n);
 /** An address of each kind that a payee can have. The taproot key is the first of BIP-340's test vectors. */
@@ -20,14 +20,15 @@ const TO = {
 
 type Payer = Awaited<ReturnType<typeof tempWallet>>;
 const opened: Payer[] = [];
-const order = (to: string, amount: string) => ({ network: NET, asset: 'BTC', to, amount, counterparty: '@kenji/cobalt', reference: 'job_1' });
+let jobs = 0;
+const order = (to: string, amount: string, reference = `job_${++jobs}`) => ({ network: NET, asset: 'BTC', to, amount, counterparty: '@kenji/cobalt', reference });
 async function wallet(servers: string[], now?: () => Date) {
   const t = await tempWallet({ networks: [NET], rpc: { [NET]: servers }, now });
   opened.push(t);
   await t.w.setCaps('BTC', { per_payment: '1', per_day: '9', per_counterparty: '9' });
   return {
     w: t.w, home: t.home, at: await t.w.address(NET),
-    pay: (to: string, amount: string) => t.w.pay(order(to, amount)),
+    pay: (to: string, amount: string, reference?: string) => t.w.pay(order(to, amount, reference)),
     status: async () => (await t.w.status()).networks[0]!.balances[0]?.balance,
     spent: async () => (await t.w.status()).spent_today.BTC,
   };
@@ -80,7 +81,7 @@ async function server(answers: Record<string, unknown>): Promise<{ url: string; 
     let body = '';
     for await (const chunk of req) body += chunk;
     asked.push(`${req.method} ${req.url}`);
-    const a = answers[req.url!] ?? answers['*'] ?? 404, said = typeof a === 'function' ? (a as (body: string) => unknown)(body) : a;
+    const a = answers[req.url!] ?? answers['*'] ?? 404, said = typeof a === 'function' ? await (a as (body: string) => unknown)(body) : a;
     if (typeof said === 'number') return void res.writeHead(said).end('busy');
     res.end(typeof said === 'string' ? said : JSON.stringify(said));
   });
@@ -141,14 +142,22 @@ test('one server that fails is not the end, and a payment that went out is never
     // the same transaction: once it goes out it says so, and it counts once.
     list(answers, at, coin(at, 50_000));
     answers['*'] = 404;
-    const lost = [await pay(TO.P2WPKH, '0.0001'), await pay(TO.P2WPKH, '0.0001')].map((r) => {
-      assert.ok(r.status === 'failed' && /^Sending failed: 127\.0\.0\.1:\d+ answered 504 busy\. It may have gone out after all/.test(r.reason) && r.reason.includes(r.tx_ref!), JSON.stringify(r));
+    const fails = async (amount: string, others = '') => {
+      const r = await pay(TO.P2WPKH, amount);
+      assert.ok(r.status === 'failed' && new RegExp(`^Sending failed: 127\\.0\\.0\\.1:\\d+ answered 504 busy\\. It may have gone out, so .*: look for ${r.tx_ref} on Bitcoin testnet4 in two minutes, .* only if it isn’t there\\.${others}$`).test(r.reason), JSON.stringify(r));
       return r.tx_ref;
-    });
+    };
+    const lost = [await fails('0.0001'), await fails('0.0001')];
     assert.deepEqual([(await w.payments(1))[0]!.maybe_sent, await spent()], [true, '0.0004']);
+    // For another fee it is another transaction, and any of the two may be the one that went out. It names both, but neither the
+    // ones like it that did go out nor one for another amount.
+    answers['/fee-estimates'] = { 1: 3 };
+    await fails('0.0002');
+    assert.notEqual(await fails('0.0001', ` Look too for any of these that was another try at the same payment: ${lost[0]} \\(pay_\\w+\\)\\.`), lost[0]);
+    answers['/fee-estimates'] = {};
     answers['/tx'] = takes;
     const late = sent(await pay(TO.P2WPKH, '0.0001'));
-    assert.deepEqual([lost, await spent()], [[late, late], '0.0004']);
+    assert.deepEqual([lost, await spent()], [[late, late], '0.0007']);
     // What fails before that never went out.
     let rates = 0;
     list(answers, at, coin(at, 50_000));
@@ -165,6 +174,20 @@ test('one server that fails is not the end, and a payment that went out is never
   assert.match(alone.at, /^tb1q/);
   const r = await alone.pay(TO.P2WPKH, '0.0001');
   assert.ok(r.status === 'failed' && /No RPC is configured for Bitcoin testnet4: set UTOPIA_RPC_BITCOIN_TESTNET4/.test(r.reason), JSON.stringify(r));
+});
+
+test('a payment and the coins it spends are on record before it goes out, for whoever opens the wallet if the process dies there', async (t) => {
+  let next: Wallet | undefined;
+  const answers: Record<string, unknown> = { '/fee-estimates': {} }, s = await server(answers);
+  t.after(s.close);
+  const { home, at, pay } = await wallet([s.url]);
+  list(answers, at, coin(at, 50_000));
+  answers['/tx'] = async () => ((next = await reopened(t, home, { networks: [NET], rpc: { [NET]: [s.url] } })), 'ok');
+  const tx = sent(await pay(TO.P2WPKH, '0.0001', 'the last one')), [left] = await next!.payments(1);
+  assert.deepEqual([left!.status, left!.tx_ref], ['submitting', tx]);
+  const again = await next!.pay(order(TO.P2WPKH, '0.0001', 'the last one'));
+  assert.ok(again.status === 'failed' && again.tx_ref === tx && /^Nothing more was paid: this is payment pay_\w+, of \S+Z\. It may have gone out/.test(again.reason), JSON.stringify(again));
+  refused(await next!.pay(order(TO.P2WPKH, '0.0001')), /the wallet has 0 BTC/); // its coin is taken
 });
 
 test('no server can make a payment leave more than the limit in fees, by lying about what a coin is worth', async () => {

@@ -175,7 +175,7 @@ async function readSolana(n: NetworkDef): Promise<void> {
       });
     }
     await check(n, `a payment in ${a.asset} that strangers made`, async () => {
-      const claim = await strangersOnSolana(n, a);
+      const claim = (await strangersOnSolana(n, a)) ?? (await strangersOnSolana(n, a)); // the last transactions may have none
       if (!claim) throw new Error('found none');
       for (const url of n.rpc) await verdict({ ...n, rpc: [url] }, claim, 'final');
       await verdict(n, claim, 'final');

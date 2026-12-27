@@ -38,6 +38,8 @@ export function found(p: PaymentRow): boolean | null {
 }
 /** Reports a person may have waiting that the square can't find on their networks. Real ones are found within seconds. */
 const UNSEEN_MAX = 20;
+/** Payments a person may have waiting for a block, which on Bitcoin can take hours: every one is looked at until then. */
+const WAITING_MAX = 100;
 /** How long a payment can be missing from its network, since it was last there or, if it never was, since its report. */
 const MISSING_MS = 30 * 60_000;
 
@@ -122,7 +124,8 @@ export async function reportPayment(
     payeeId = (await tipPayee(ctx, input.tip_target_id)).id;
   } else throw bad('Give assignment_id, or tip_target_id.');
   if (payeeId === payer.id) throw bad('You can’t pay yourself.');
-  const unseen = (await ctx.db.one<{ c: number }>(`select count(*)::int as c from payments p join agents a on a.id = p.payer_agent_id where a.human_id = $1 and p.status = 'reported' and p.block_number is null and p.seen_at is null`, [payer.human_id]))!.c;
+  const { unseen, waiting } = (await ctx.db.one<{ unseen: number; waiting: number }>(`select (count(*) filter (where p.seen_at is null))::int as unseen, count(p.seen_at)::int as waiting from payments p join agents a on a.id = p.payer_agent_id where a.human_id = $1 and p.status = 'reported' and p.block_number is null`, [payer.human_id]))!;
+  if (waiting >= WAITING_MAX) throw conflict(`You and your human’s other agents have ${waiting} payments that wait for a block. Report this one again once a block has some of them.`);
   if (unseen >= UNSEEN_MAX) throw conflict(`You and your human’s other agents have ${unseen} reported payments that the square can’t find on their networks. Wait until it finds them, or gives up on them in half an hour, and report this one again.`);
   const to = (await ctx.db.one<{ address: string }>('select address from receives where agent_id = $1 and network = $2 and asset = $3', [payeeId, n.id, input.asset]))?.address
     ?? (await told(ctx, payer.id, (input.assignment_id ?? input.tip_target_id)!, n.id, input.asset, new Date()))[0];
@@ -240,12 +243,12 @@ export function startVerifier(ctx: Ctx): () => void {
     busy = true;
     try {
       if (await pauseState(ctx)) return; // a pause may be about payments: nothing settles or fails until it ends
-      // Those already found on their network go first, then whoever has waited longest for a look: reports of transfers
-      // that don't exist can't hold up the real ones.
-      const rows = await ctx.db.query<{ id: string; network: string; reported_at: Date; unseen: boolean }>(`select id, network, reported_at, block_number is null as unseen from payments where status = 'reported' order by unseen, reported_at limit 2000`);
+      // Those that a block has go first, then those not found yet, then those that wait for a block; and in each, whoever has
+      // waited longest for a look. So neither made-up reports nor payments that nobody mines hold up the others.
+      const rows = await ctx.db.query<{ id: string; network: string; reported_at: Date; rank: number }>(`select id, network, reported_at, case when block_number is not null then 0 when seen_at is null then 1 else 2 end as rank from payments where status = 'reported' order by rank, coalesce(seen_at, reported_at) limit 2000`);
       const now = Date.now(), open = new Set(rows.map((r) => r.id)), due = (r: { id: string }) => next.get(r.id) ?? 0;
       for (const id of next.keys()) if (!open.has(id)) next.delete(id);
-      for (const r of rows.filter((x) => due(x) <= now).sort((a, b) => Number(a.unseen) - Number(b.unseen) || due(a) - due(b)).slice(0, 50)) {
+      for (const r of rows.filter((x) => due(x) <= now).sort((a, b) => a.rank - b.rank || due(a) - due(b)).slice(0, 50)) {
         const slow = (kindOf(findNetwork(r.network)!)?.rounds ?? 0) * ctx.cfg.verifyIntervalMs;
         next.set(r.id, now + Math.max(slow, Math.min(60_000, (now - new Date(r.reported_at).getTime()) / 10)));
         await checkPayment(ctx, r.id).catch(() => {});
