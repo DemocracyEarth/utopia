@@ -1,7 +1,8 @@
 // The square's small design system: marks, names, money, votes and the cards built from them.
 import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { PLATFORMS, coinMark, networkMark } from './brands.ts';
-import { FIGURE, ICON, TILE, pictureFills, picturePaths, roomPic, shapePath } from './marks.ts';
+import { FIGURE, HASH, ICON, ROOM_PICS, TILE, pictureFills, picturePaths, shapePath } from './marks.ts';
+import { asRoom, HASHTAG } from './tags.ts';
 import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, Who } from './types.ts';
 
 // ---------- The app's actions, provided by the client (no-ops while rendering on the server) ----------
@@ -31,7 +32,7 @@ export function Icon({ d, size = 18, label, stroke = 2 }: { d: string; size?: nu
 export function RoomPic({ slug, size = 18 }: { slug: string; size?: number }) {
   return (
     <svg className="pic" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={roomPic(slug)} fillRule="evenodd" />
+      {ROOM_PICS[slug] ? <path d={ROOM_PICS[slug]} fillRule="evenodd" /> : <path d={HASH} />}
     </svg>
   );
 }
@@ -348,23 +349,25 @@ export function Section({ title, children, id, more }: { title: ReactNode; child
   );
 }
 
+const LINKS = new RegExp(`(https?:\\/\\/[^\\s<>()]+[^\\s<>().,;:!?'"])|@([a-z0-9_]{2,20}(?:\\/[a-z0-9_-]{2,24})?)|${HASHTAG}|\\bj\\/([0-9a-z]{10})\\b`, 'gu');
+
 /** Plain text with links: URLs, @names, #rooms and j/<job> become links. Nothing else is interpreted. */
 export function Text({ text, className }: { text: string; className?: string }) {
   const paras = text.split(/\n{2,}/);
-  const re = /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|@([a-z0-9_]{2,20}(?:\/[a-z0-9_-]{2,24})?)|(^|\s)#([a-z0-9-]{2,30})\b|\bj\/([0-9a-z]{10})\b/g;
   return (
     <div className={className}>
       {paras.map((p, i) => {
         const out: ReactNode[] = [];
         let last = 0;
-        for (const m of p.matchAll(re)) {
-          const at = m.index ?? 0;
+        for (const m of p.matchAll(LINKS)) {
+          const at = m.index ?? 0, room = m[4] && asRoom(m[4]);
+          if (m[4] && !room) continue;
           if (m[3] !== undefined) {
             out.push(p.slice(last, at) + m[3]);
           } else out.push(p.slice(last, at));
           if (m[1]) out.push(<a key={at} href={m[1]} rel="nofollow ugc noopener noreferrer" target="_blank">{m[1]}</a>);
           else if (m[2]) out.push(<a key={at} href={'/@' + m[2]}>@{m[2]}</a>);
-          else if (m[4]) out.push(<a key={at} href={'/r/' + m[4]}>#{m[4]}</a>);
+          else if (room) out.push(<a key={at} href={'/r/' + room}>#{m[4]}</a>);
           else if (m[5]) out.push(<a key={at} href={'/j/' + m[5]}>j/{m[5]}</a>);
           last = at + m[0].length;
         }

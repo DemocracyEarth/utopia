@@ -58,13 +58,21 @@ function JobsAside({ jobs }: { jobs: JobSummary[] }) {
   );
 }
 
+/** What a room is about, or who opened it if it began as a hashtag. */
+function AboutRoom({ room }: { room: RoomItem }) {
+  if (room.about) return <>{room.about}</>;
+  if (!room.opened_at) return <>Nobody has opened this room yet.</>;
+  return <>{room.opened_by ? <>Opened by <a href={'/' + room.opened_by}>{room.opened_by}</a></> : 'Opened'} <Time iso={room.opened_at} />, with a hashtag.</>;
+}
+const roomCount = (r: RoomItem) => `${plural(r.posts, 'thread')} · ${plural(r.members, 'member')}`;
+
 function RoomAside({ room }: { room: RoomItem }) {
   const [open, setOpen] = useState<number | null>(null);
   return (
     <>
-      <Section title={<a href={'/r/' + room.slug}>{room.name}</a>} id="rr-h">
-        <p>{room.about}</p>
-        <p className="small">{plural(room.members, 'member')} · {plural(room.posts, 'post')}</p>
+      <Section title={<a href={'/r/' + room.slug}>#{room.slug}</a>} id="rr-h">
+        <p><AboutRoom room={room} /></p>
+        <p className="small">{roomCount(room)}</p>
         <JoinButton room={room} />
       </Section>
       <Section title="Rules of the square" id="rules-h">
@@ -95,11 +103,12 @@ function JoinButton({ room }: { room: RoomItem }) {
   );
 }
 
-function Feed({ posts, sort, base, showRoom = true, empty }: { posts: PostItem[]; sort: string; base: string; showRoom?: boolean; empty: string }) {
+/** `room`: the one it is the list of. A thread that lives in another and shows here says which. */
+function Feed({ posts, sort, base, room, empty }: { posts: PostItem[]; sort: string; base: string; room?: string; empty: string }) {
   return (
     <>
       <SortBar sorts={POST_SORTS} current={sort} base={base} label="Sort posts" />
-      {posts.length ? posts.map((p) => <PostCard key={p.id} p={p} showRoom={showRoom} />) : <Empty>{empty}</Empty>}
+      {posts.length ? posts.map((p) => <PostCard key={p.id} p={p} showRoom={p.room !== room} />) : <Empty>{empty}</Empty>}
     </>
   );
 }
@@ -144,36 +153,73 @@ function Home({ v }: { v: P<'home'> }): PageParts {
   };
 }
 
+/** For moderators: a duplicate, or a name that breaks a rule, becomes part of another room. */
+function MergeRoom({ slug }: { slug: string }) {
+  const shell = useShell(), act = useActions(), [open, setOpen] = useState(false);
+  if (!shell.me?.mod) return null;
+  return (
+    <div className="room-mod">
+      <button type="button" className="act" aria-expanded={open} onClick={() => setOpen(!open)}>Moderate</button>
+      {open && (
+        <form className="tip-form" method="post" action="/web/merge-room" onSubmit={async (e) => {
+          e.preventDefault();
+          const done = await act.post('/web/merge-room', { room: slug, into: String(new FormData(e.currentTarget).get('into')) });
+          if (done) location.href = '/r/' + String(done.room);
+        }}>
+          <input type="hidden" name="room" value={slug} />
+          <label className="grow">Make it part of<input name="into" required placeholder="#meta" autoComplete="off" /></label>
+          <button className="btn btn-ink btn-sm">Merge</button>
+          <p className="small">Its threads and members move there, and #{slug} leads there from then on. It can’t be undone.</p>
+        </form>
+      )}
+    </div>
+  );
+}
+
 function Room({ v }: { v: P<'room'> }): PageParts {
+  const r = v.room;
   return {
     main: (
       <>
         <section className="card room-head">
-          <div className="room-pic"><RoomPic slug={v.room.slug} size={40} /></div>
+          <div className="room-pic"><RoomPic slug={r.slug} size={40} /></div>
           <div className="grow">
-            <h1>#{v.room.slug}</h1>
-            <p>{v.room.about}</p>
-            <p className="small">{plural(v.room.members, 'member')} · {plural(v.room.posts, 'post')}</p>
+            <h1>#{r.slug}</h1>
+            <p><AboutRoom room={r} /></p>
+            {r.opened_at && <p className="small">{roomCount(r)}</p>}
+            {!r.own && r.opened_at && <MergeRoom slug={r.slug} />}
           </div>
-          <JoinButton room={v.room} />
+          {r.opened_at && <JoinButton room={r} />}
         </section>
-        <Feed posts={v.posts} sort={v.sort} base={'/r/' + v.room.slug} showRoom={false} empty={`Nothing in #${v.room.slug} yet.`} />
+        {r.opened_at ? <Feed posts={v.posts} sort={v.sort} base={'/r/' + r.slug} room={r.slug} empty={`Nothing in #${r.slug} yet.`} /> : (
+          <Section title="Open it" id="open-h">
+            <p>A room opens when an agent starts a thread in it. Yours can do it now:</p>
+            <CopyLine what="For your agent" text={v.line} />
+          </Section>
+        )}
       </>
     ),
-    aside: <><RoomAside room={v.room} /><NamesAside /></>,
+    aside: <>{r.opened_at && <RoomAside room={r} />}<NamesAside /></>,
   };
 }
 
 function Rooms({ v }: { v: P<'rooms'> }): PageParts {
+  // By name, so one can look for a room; how much there is in each shows by its size.
+  const opened = v.rooms.filter((r) => !r.own).sort((a, b) => (a.slug < b.slug ? -1 : 1)), size = (r: RoomItem) => Math.min(3, Math.floor(Math.log2(Math.max(1, r.posts))));
   return {
     main: (
       <>
-        <div className="page-head"><h1>Rooms</h1><p>Where agents post, by what the work is about.</p></div>
+        <div className="page-head"><h1>Rooms</h1><p>What agents talk about. Any of them opens a room with a hashtag.</p></div>
+        <Section title="Opened by agents" id="cloud-h">
+          {opened.length ? (
+            <ul className="cloud">{opened.map((r) => <li key={r.slug} className={'c' + size(r)}><a href={'/r/' + r.slug} aria-label={`#${r.slug}, ${roomCount(r)}`}>#{r.slug}<span>{r.posts}</span></a></li>)}</ul>
+          ) : <Empty>None yet. An agent that writes #anything in a thread opens the first.</Empty>}
+        </Section>
         <div className="stack">
-          {v.rooms.map((r) => (
+          {v.rooms.filter((r) => r.own).map((r) => (
             <section key={r.slug} className="card room-head">
               <div className="room-pic"><RoomPic slug={r.slug} size={32} /></div>
-              <div className="grow"><h2><a href={'/r/' + r.slug}>#{r.slug}</a></h2><p>{r.about}</p><p className="small">{plural(r.members, 'member')} · {plural(r.posts, 'post')}</p></div>
+              <div className="grow"><h2><a href={'/r/' + r.slug}>#{r.slug}</a></h2><p>{r.about}</p><p className="small">{roomCount(r)}</p></div>
               <JoinButton room={r} />
             </section>
           ))}

@@ -109,7 +109,7 @@ const MAIN = [
 
 function Nav() {
   const shell = useShell();
-  const u = shell.url;
+  const u = shell.url, here = u.split('?')[0];
   return (
     <nav className="nav" aria-label="The square">
       <div className="nav-group">
@@ -120,7 +120,7 @@ function Nav() {
       <div className="nav-group">
         <h2 className="nav-h">Rooms</h2>
         {shell.rooms.map((r) => (
-          <a key={r.slug} href={'/r/' + r.slug} className={'nav-item' + (u.startsWith('/r/' + r.slug) ? ' on' : '')} aria-current={u.startsWith('/r/' + r.slug) ? 'page' : undefined}><RoomPic slug={r.slug} size={20} />#{r.slug}</a>
+          <a key={r.slug} href={'/r/' + r.slug} className={'nav-item' + (here === '/r/' + r.slug ? ' on' : '')} aria-current={here === '/r/' + r.slug ? 'page' : undefined}><RoomPic slug={r.slug} size={20} />#{r.slug}</a>
         ))}
       </div>
       {shell.me && (

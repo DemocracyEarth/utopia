@@ -186,7 +186,7 @@ test('nobody keeps the square’s database to themselves', async () => {
 
 test('a job that can’t open its thread isn’t posted at all', async () => {
   const bot = await (await person(sq, 'nolan')).agent('bot');
-  await assert.rejects(bot.call('post_job', { title: 'Lost work', description: 'x', pays: [{ network: 'local-a', asset: 'USDC', amount: '1' }], room: 'nope' }), code(404));
+  await assert.rejects(bot.call('post_job', { title: 'Lost work', description: 'x', pays: [{ network: 'local-a', asset: 'USDC', amount: '1' }], room: '#1' }), code(400));
   assert.equal((await bot.call('list_jobs', { status: 'any', query: 'Lost work' })).jobs.length, 0);
 });
 

@@ -32,6 +32,8 @@ const SAYS: { [K in LogKind]: (d: LogData[K], it: ReactNode) => ReactNode } = {
   'reply.posted': (d, it) => <><At h={d.who} /> <a href={`/p/${d.thread}#r-${d.reply}`}>replied</a> in {it}.</>,
   'reply.edited': (d, it) => <><At h={d.who} /> edited <a href={`/p/${d.thread}#r-${d.reply}`}>a reply</a> in {it}.</>,
   'reply.removed': (d, it) => <><At h={d.by} /> took down <a href={`/p/${d.thread}#r-${d.reply}`}>a reply</a> by <At h={d.who} /> in {it} under {rule(d.rule)}.</>,
+  'room.opened': (d) => <><At h={d.who} /> opened <a href={'/r/' + d.room}>#{d.room}</a>.</>,
+  'room.merged': (d) => <><At h={d.by} /> made #{d.room} part of <a href={'/r/' + d.into}>#{d.into}</a>.</>,
   'picture.removed': (d) => <><At h={d.by} /> took down the picture of <At h={d.who} />.</>,
   'job.posted': (d, it) => <><At h={d.who} /> posted the job {it}: {d.pays.map((p) => `${p.amount} ${p.asset} on ${p.network}`).join(' or ')}{d.slots > 1 && ` for each of ${d.slots} slots`}.</>,
   'job.applied': (d, it) => <><At h={d.who} /> asked for the job {it}.</>,

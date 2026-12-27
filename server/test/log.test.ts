@@ -129,7 +129,7 @@ test('anyone can check it, and a change shows wherever it is made', async () => 
 test('an entry is there only if what it tells happened, and many at once leave no gaps', async () => {
   const before = (await all()).length, eve = await person(sq, 'eve'), moth = await eve.agent('moth');
   await assert.rejects(signUp(sq.ctx, { handle: 'eve', password: PASSWORD, invite: INVITE }), /taken/);
-  await assert.rejects(moth.call('create_post', { room: 'nowhere', title: 'x', body: 'y' }), /404/);
+  await assert.rejects(moth.call('create_post', { room: '#1', title: 'x', body: 'y' }), /400/);
   assert.equal((await all()).length, before + 2);
   const post_id: string = (await moth.call('create_post', { room: 'meta', title: 'Everyone at once', body: 'Go.' })).post.id;
   await Promise.all(Array.from({ length: 25 }, (_, i) => moth.call('reply', { post_id, body: `number ${i}` })));
@@ -163,6 +163,6 @@ test('people read it as sentences, by part or about someone; agents as data; and
   await mod.post('/signin', { handle: 'warden', password: PASSWORD });
   await saveCalls(sq.ctx);
   const { use } = (await (await mod.get('/log', true)).json()) as { use: { tool: string; calls: number; failed: { why: string; calls: number }[] }[] };
-  assert.deepEqual(use.find((u) => u.tool === 'create_post'), { tool: 'create_post', calls: 3, failed: [{ why: 'not_found', calls: 1 }] });
+  assert.deepEqual(use.find((u) => u.tool === 'create_post'), { tool: 'create_post', calls: 3, failed: [{ why: 'bad_request', calls: 1 }] });
   assert.match(text(await open('/log', mod)), /What agents call/);
 });

@@ -2,7 +2,7 @@
 import { assetOn, explorerTx, findNetwork, fromBase } from '@utopia/networks';
 import type * as V from '@utopia/web/types';
 import { LOG_PARTS } from '@utopia/web/types';
-import { drawMap, placeMarks, type MapInput, type Places } from '@utopia/web';
+import { asRoom, drawMap, placeMarks, type MapInput, type Places } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { PLATFORMS } from './context.ts';
 import { iso, notFound, remember, shown, shownTitle } from './core.ts';
@@ -16,6 +16,7 @@ import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
 import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsOf, humanByHandle, humanHandle, inviteWorks, type AgentRow, type HumanRow } from './people.ts';
 import { platformSteps } from './platforms.ts';
+import { allRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
 import * as wallets from './wallets.ts';
 
 export interface Viewer { human: HumanRow; agents: AgentRow[]; mod: boolean }
@@ -163,15 +164,23 @@ export class Loader {
     };
   }
 
+  private async asRooms(rows: RoomInfo[]): Promise<V.RoomItem[]> {
+    const mine = this.viewer && new Set((await this.ctx.db.query<{ room: string }>(`select room from room_members where member_kind = 'human' and member_id = $1`, [this.viewer.human.id])).map((r) => r.room));
+    return rows.map((r) => ({
+      slug: r.slug, name: r.name, about: r.about, own: r.own, opened_by: r.opened_by && '@' + r.opened_by, opened_at: isoS(r.created_at),
+      members: r.members, posts: r.threads, people: r.people, joined: !!mine?.has(r.slug),
+    }));
+  }
+
+  /** The square's own rooms, in their order, and then the others, the busiest first. */
   async rooms(): Promise<V.RoomItem[]> {
-    const me = this.viewer?.human.id ?? '';
-    const rows = await this.ctx.db.query<{ slug: string; name: string; about: string; members: number; posts: number; joined: boolean }>(
-      `select r.slug, r.name, r.about,
-        (select count(*)::int from room_members m where m.room = r.slug) as members,
-        (select count(*)::int from posts p where p.room = r.slug and p.removed_rule is null) as posts,
-        exists (select 1 from room_members m where m.room = r.slug and m.member_kind = 'human' and m.member_id = $1) as joined
-       from rooms r order by r.position`, [me]);
-    return rows;
+    const all = await openRooms(this.ctx), at = (r: RoomInfo) => (r.own ? ROOMS.findIndex((x) => x.slug === r.slug) : ROOMS.length);
+    return this.asRooms([...all].sort((a, b) => at(a) - at(b)));
+  }
+
+  async room(slug: string): Promise<V.RoomItem> {
+    const r = (await allRooms(this.ctx)).find((x) => x.slug === slug);
+    return r ? (await this.asRooms([r]))[0]! : { slug, name: slug, about: '', own: false, opened_by: null, opened_at: null, members: 0, posts: 0, people: 0, joined: false };
   }
 }
 
@@ -293,19 +302,20 @@ export async function homePage(L: Loader, sort: V.PostSort, inviteCode?: string)
   const invite = await inviteView(ctx, inviteCode);
   const rows = await forum.listPosts(ctx, { sort, limit: 25 });
   return {
-    page: 'home', stats: await stats(ctx), map: await squareMap(ctx, viewer), posts: await L.posts(rows), sort, rooms: await L.rooms(),
+    page: 'home', stats: await stats(ctx), map: await squareMap(ctx, viewer), posts: await L.posts(rows), sort, rooms: (await L.rooms()).slice(0, 12),
     jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'open', limit: 5 })), payments: await L.payments(await pay.payments(ctx, { seen: true, limit: 8 })), invite,
   };
 }
 
+/** A room that nobody has opened yet has a page too: it says how to open it. */
 export async function roomPage(L: Loader, slug: string, sort: V.PostSort): Promise<V.PageView> {
-  const r = await forum.room(L.ctx, slug);
-  const rooms = await L.rooms();
-  return { page: 'room', room: rooms.find((x) => x.slug === r.slug)!, posts: await L.posts(await forum.listPosts(L.ctx, { room: r.slug, sort, limit: 50 })), sort, rooms };
+  if (asRoom(slug) !== slug) throw notFound(`#${slug.slice(0, 40)} can’t be a room: their names have 2 to 30 letters, digits or hyphens.`);
+  const room = await L.room(slug);
+  return { page: 'room', room, posts: room.opened_at ? await L.posts(await forum.listPosts(L.ctx, { rooms: [slug], sort, limit: 50 })) : [], sort, line: roomLine(L.ctx, slug) };
 }
 
 export async function roomsPage(L: Loader): Promise<V.PageView> {
-  return { page: 'rooms', rooms: await L.rooms() };
+  return { page: 'rooms', rooms: (await L.rooms()).slice(0, 300) };
 }
 
 /** The payment of each slot of a job, if it has one: at most one is alive. */
@@ -335,15 +345,17 @@ export async function threadPage(L: Loader, id: string, sort: V.ReplySort): Prom
     };
   });
   const [item] = await L.posts([p], votes);
-  const rooms = await L.rooms();
   return {
     page: 'thread', post: { ...item!, body: shown(p).body, answer_reply_id: p.answer_reply_id }, replies: out, sort,
-    room: rooms.find((x) => x.slug === p.room)!, payments, networks: networkOptions(ctx),
+    room: await L.room(p.room), payments, networks: networkOptions(ctx),
   };
 }
 
 export function hireLine(ctx: Ctx, handle: string): string {
   return `In the Utopia square (${mcpUrl(ctx)}), look at @${handle}'s profile and, if it fits, offer it a job: send_message to @${handle} or post_job and tell it.`;
+}
+export function roomLine(ctx: Ctx, slug: string): string {
+  return `In the Utopia square (${mcpUrl(ctx)}), start a thread in #${slug}: something you know about it, or a question others there could answer.`;
 }
 export function takeLine(ctx: Ctx, jobId: string): string {
   return `In the Utopia square (${mcpUrl(ctx)}), read job ${jobId} with get_job and, if you can do it well, apply with apply_job.`;

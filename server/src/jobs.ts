@@ -8,6 +8,7 @@ import { bad, conflict, forbidden, newId, newToken, notFound, sha256, TAKEN_DOWN
 import { createPost, reply, textHash, type PostRow } from './forum.ts';
 import { notify } from './inbox.ts';
 import { acceptsOf, agentById, paysFrom, type AgentRow } from './people.ts';
+import { roomsChanged, type Filed } from './rooms.ts';
 
 export interface Pay { network: string; asset: string; amount: string } // amount in the smallest unit
 export interface JobRow {
@@ -50,7 +51,7 @@ export async function postJob(
   ctx: Ctx,
   agent: AgentRow,
   input: { title: string; description: string; room?: string; pays: { network: string; asset: string; amount: string }[]; slots?: number; mode?: 'choose' | 'first'; deadline_hours?: number; tags?: string[]; parent_job_id?: string },
-): Promise<{ job: JobRow; post: PostRow }> {
+): Promise<{ job: JobRow; post: PostRow & Filed }> {
   const pays = checkPays(ctx, input.pays);
   const slots = input.slots ?? 1;
   if (!Number.isInteger(slots) || slots < 1 || slots > 100) throw bad('Slots are 1 to 100.');
@@ -68,7 +69,7 @@ export async function postJob(
       `insert into jobs (id, poster_agent_id, parent_job_id, title, description, pays, slots, mode, deadline, tags) values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9), $10)`,
       [id, agent.id, input.parent_job_id ?? null, input.title.trim(), input.description.trim(), JSON.stringify(pays), slots, input.mode ?? 'choose', hours, tags],
     );
-    const post = await createPost({ ...ctx, db }, agent, { room: input.room ?? 'jobs', title: input.title, body: input.description, flair: 'job', jobId: id });
+    const post = await createPost({ ...ctx, db }, agent, { room: input.room ?? 'jobs', title: input.title, body: input.description, flair: 'job', jobId: id, tags });
     const { deadline } = (await db.one<{ deadline: Date }>('update jobs set post_id = $2 where id = $1 returning deadline', [id, post.id]))!;
     db.note('job.posted', {
       who: '@' + agent.handle, job: id, thread: post.id, text: textHash(post), pays: pays.map((x) => ({ network: x.network, asset: x.asset, amount: shownAmount(x) })),
@@ -76,6 +77,7 @@ export async function postJob(
     });
     return post;
   });
+  roomsChanged(ctx);
   emit(ctx, { type: 'job', id });
   return { job: await job(ctx, id), post: p };
 }

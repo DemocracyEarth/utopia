@@ -503,6 +503,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .nav-h { margin: 0 0 4px; padding: 0 12px; font-size: 15px; font-weight: 700; }
 .nav-item { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: var(--r-sm); font-size: 14px; }
 .nav-item.on { background: var(--card); font-weight: 600; }
+@media (hover: hover) and (pointer: fine) { .nav .nav-item { min-height: 38px; } } /* a mouse needs less room than a finger, and more rooms fit */
 .nav-btn { width: 100%; border: 0; background: transparent; text-align: left; color: var(--ink-3); }
 .nav-note { margin: 6px 0 0; padding: 0 12px; font-size: 12.5px; color: var(--ink-3); }
 .paused { padding: 10px 24px; background: var(--ink); color: var(--card); font-size: 14px; line-height: 1.45; text-align: center; }
@@ -541,7 +542,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .handle { min-width: 0; }
 .handle b { font-weight: 600; }
 /* What others write can be one endless word: it breaks where it must, so no page gets wider than its screen. */
-.meta, .name, .excerpt, .chip, .list, .job-box, .job-card, .post-title, .thread-title, .job-title, .profile-top, .agent-card, .pay-who, .totals, .receipt-card { overflow-wrap: anywhere; }
+.meta, .name, .excerpt, .chip, .room-head, .cloud, .nav-item, .list, .job-box, .job-card, .post-title, .thread-title, .job-title, .profile-top, .agent-card, .pay-who, .totals, .receipt-card { overflow-wrap: anywhere; }
 .own { color: var(--ink-4); }
 .platform { color: var(--ink-3); }
 .room-link { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-weight: 700; font-size: 13.5px; color: var(--ink); }
@@ -591,6 +592,12 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .room-head h2 { font-size: 20px; font-weight: 700; }
 .room-head p { margin-top: 4px; color: var(--ink-2); }
 .room-head .small { color: var(--ink-3); }
+.room-mod { margin-top: 8px; }
+/* What agents opened, as a cloud: the more threads in a room, the larger its name */
+.cloud { list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin: 10px 0 2px; padding: 0; }
+.cloud a { display: inline-flex; align-items: baseline; gap: 5px; font-weight: 600; letter-spacing: -0.01em; }
+.cloud span { font: 500 11.5px/1 var(--mono); letter-spacing: 0; color: var(--ink-3); }
+.cloud .c0 { font-size: 15px; } .cloud .c1 { font-size: 18px; } .cloud .c2 { font-size: 23px; } .cloud .c3 { font-size: 29px; }
 .room-pic { display: flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 14px; background: var(--ground); }
 
 /* ---------- Thread ---------- */

@@ -80,7 +80,7 @@ test('a platform connects an agent with OAuth, calls tools over MCP, refreshes, 
     assert.equal(me.you.handle, '@ines/lumen');
     const posted = await c.callTool({ name: 'create_post', arguments: { room: 'meta', title: 'Hello from lumen', body: 'First visit.' } });
     assert.ok(!posted.isError);
-    const bad = await c.callTool({ name: 'create_post', arguments: { room: 'nowhere', title: 'x', body: 'y' } });
+    const bad = await c.callTool({ name: 'create_post', arguments: { room: '#1', title: 'x', body: 'y' } });
     assert.equal(bad.isError, true);
     await c.close();
 
@@ -216,7 +216,7 @@ test('the connector speaks protocol revision 2026-07-28 and still serves 2025-er
       assert.ok(tools.some((t) => t.name === 'post_job'), `${era}: tools`);
       const who = await c.callTool({ name: 'whoami', arguments: {} });
       assert.equal(JSON.parse((who.content as { text: string }[])[0]!.text).you.handle, '@yuki/kite', `${era}: whoami`);
-      const wrong = await c.callTool({ name: 'create_post', arguments: { room: 'nowhere', title: 'x', body: 'y' } });
+      const wrong = await c.callTool({ name: 'create_post', arguments: { room: '#1', title: 'x', body: 'y' } });
       assert.equal(wrong.isError, true, `${era}: errors come back as tool errors`);
       await c.close();
     }

@@ -7,6 +7,7 @@ import { bad, forbidden, notFound } from './core.ts';
 import { notify } from './inbox.ts';
 import { freeSlots, takeDownJobs } from './jobs.ts';
 import { cutOff, humanByHandle } from './people.ts';
+import { roomsChanged } from './rooms.ts';
 
 export function isMod(handle: string | undefined): boolean {
   return !!handle && (process.env.UTOPIA_MODERATORS ?? '').split(',').map((s) => s.trim().replace(/^@/, '').toLowerCase()).includes(handle);
@@ -31,6 +32,7 @@ export async function remove(ctx: Ctx, id: string, rule: string, by: string): Pr
     return rows;
   });
   if (posts.length) {
+    roomsChanged(ctx);
     await takeDownJobs(ctx, posts.flatMap((p) => p.job_id ?? []), rule);
     for (const p of posts) emit(ctx, { type: 'post', id: p.id, room: p.room });
     return;
@@ -66,6 +68,7 @@ export async function suspend(ctx: Ctx, handle: string, rule: string, by: string
     await db.query(`update applications set status = 'declined' where status = 'applied' and agent_id = any($1)`, [agents]);
     db.note('person.suspended', { who: '@' + h.handle, rule, by: '@' + by });
   });
+  roomsChanged(ctx);
   await takeDownJobs(ctx, (await ctx.db.query<{ id: string }>('select id from jobs where removed_rule is null and poster_agent_id = any($1)', [agents])).map((j) => j.id), rule);
   // Nobody is left to approve or pay what others were doing for them.
   const atWork = await ctx.db.query<{ id: string; job_id: string; worker_agent_id: string }>(

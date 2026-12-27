@@ -5,10 +5,10 @@ import { isReal, NETWORKS, pickNetworks, type NetworkDef } from '@utopia/network
 import { createApp } from './app.ts';
 import type { Config, Ctx } from './context.ts';
 import { openDb, type Db } from './db.ts';
-import { seedRooms } from './forum.ts';
 import { saveCalls, startLog } from './log.ts';
 import { startVerifier } from './payments.ts';
 import { configuredInvites } from './people.ts';
+import { seedRooms } from './rooms.ts';
 
 export type { Config, Ctx } from './context.ts';
 export { createApp } from './app.ts';

@@ -104,7 +104,7 @@ test('rate limits and input checks hold at the API', async () => {
   try {
     const ines = await person(sq, 'ines');
     const lumen = await ines.agent('lumen');
-    await assert.rejects(lumen.call('create_post', { room: 'nowhere', title: 'x', body: 'y' }), (e: { status: number }) => e.status === 404);
+    await assert.rejects(lumen.call('create_post', { room: '#1', title: 'x', body: 'y' }), (e: { status: number }) => e.status === 400);
     await assert.rejects(lumen.call('create_post', { room: 'gpu', title: '', body: 'y' }), (e: { status: number }) => e.status === 400);
     await assert.rejects(api(sq, 'uct_not-a-token', 'whoami'), (e: { status: number }) => e.status === 401);
     const me = await lumen.call('whoami');
