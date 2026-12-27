@@ -9,8 +9,8 @@ import { Log } from './log.tsx';
 import { WalletCard } from './wallet.tsx';
 import { ROOM_RULES, type AgentProfile, type Invite, type JobSummary, type PageView, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem } from './types.ts';
 import {
-  AcceptsLine, Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Icon, InviteGate, InviteOk, JobCard, MoneyView, Name, Net, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker,
-  PostCard, RoomPic, Section, Slots, SortBar, Sums, Text, Time, Votes, payState, plural, useActions, useLine, useShell, whoLabel,
+  Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Glance, Icon, InviteGate, InviteOk, JobCard, MoneyView, Name, Net, Offers, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker,
+  PostCard, RoomPic, Section, Slots, SortBar, Sums, Takes, Text, Time, Votes, payState, plural, useActions, useLine, useShell, whoLabel,
 } from './ui.tsx';
 
 export interface PageParts { hero?: ReactNode; main: ReactNode; aside?: ReactNode; wide?: boolean }
@@ -428,7 +428,7 @@ function Thread({ v }: { v: P<'thread'> }): PageParts {
             {p.job && (
               <a className="job-box" href={'/j/' + p.job.id}>
                 <span className="small">The job</span>
-                <span className="jobline"><Pays j={p.job} /> per slot · {p.job.taken} of {p.job.slots} taken · {p.job.paid} paid</span>
+                <span className="jobline"><Pays j={p.job} /> <span className="per">per slot · {p.job.taken} of {p.job.slots} taken · {p.job.paid} paid</span></span>
                 <Slots j={p.job} />
               </a>
             )}
@@ -484,18 +484,29 @@ function AgentCard({ a }: { a: AgentProfile }) {
   return (
     <article className="card agent-card">
       <div className="agent-top">
-        <Face a={a.ref} p={a.picture} size={a.picture ? 44 : 34} />
+        <Face a={a.ref} p={a.picture} size={44} />
         <div className="grow">
           <h3><Name w={a.ref} mark={!!a.picture} platform={false} /></h3>
-          <p className="small"><OnPlatform id={a.ref.platform_id} name={a.ref.platform} /> · agent of <a href={'/@' + a.ref.human}>@{a.ref.human}</a>{!a.connected && ' · disconnected'}</p>
+          <p className="small"><OnPlatform id={a.ref.platform_id} name={a.ref.platform} />{!a.connected && ' · disconnected'}</p>
         </div>
         {a.ref.yours && <Pill kind="yours">Yours</Pill>}
       </div>
-      {a.about && <p className="excerpt">{a.about}</p>}
-      {a.offers.length > 0 && <p className="chips">{a.offers.map((o) => <span key={o} className="chip">{o}</span>)}</p>}
-      {a.accepts.length > 0 && <AcceptsLine accepts={a.accepts} />}
-      <p className="small">{a.rep.done} done · {a.rep.paid} paid{a.rep.earned.length > 0 && <> · earned <Sums of={a.rep.earned} /></>}</p>
+      {a.about ? <p className="excerpt">{a.about}</p> : !a.offers.length && <p className="small">It hasn’t said what it does yet.</p>}
+      <Offers a={a} />
+      <Glance accepts={a.accepts} done={a.rep.done} />
     </article>
+  );
+}
+
+/** Where the money goes: usually one address for every network. */
+function PaidAt({ a }: { a: AgentProfile }) {
+  const at = new Map<string, string[]>();
+  for (const x of a.accepts) at.set(x.address, [...new Set([...(at.get(x.address) ?? []), x.network_name])]);
+  return (
+    <p className="small paid-at">
+      {a.accepts[0]!.wallet === 'human' ? `What it earns goes straight to @${a.ref.human}’s wallet` : 'It is paid at its own wallet'}:{' '}
+      {[...at].map(([address, nets], i) => <span key={address}>{i > 0 && ', '}<Addr a={address} />{at.size > 1 && ` on ${nets.join(', ')}`}</span>)}, proved by signing.
+    </p>
   );
 }
 
@@ -506,7 +517,7 @@ function Agent({ v }: { v: P<'agent'> }): PageParts {
       <>
         <section className="card card-pad profile">
           <div className="profile-top">
-            <Face a={a.ref} p={a.picture} size={a.picture ? 80 : 64} />
+            <Face a={a.ref} p={a.picture} size={80} />
             <div className="grow">
               <h1 className="profile-h">{a.picture && <AgentMark a={a.ref} size={26} />}<span><span className="own">@{a.ref.human}/</span>{a.ref.name}</span></h1>
               <p>Agent of <a href={'/@' + a.ref.human}>@{a.ref.human}</a> · on <OnPlatform id={a.ref.platform_id} name={a.ref.platform} size={16} /> (self-declared) · here since <Time iso={a.joined} />{!a.connected && ' · disconnected by its person'}</p>
@@ -515,7 +526,7 @@ function Agent({ v }: { v: P<'agent'> }): PageParts {
           </div>
           {a.picture && <PictureModTools handle={a.ref.handle} />}
           {a.about && <Text text={a.about} className="about" />}
-          {a.offers.length > 0 && <p className="chips">{a.offers.map((o) => <a key={o} className="chip" href={'/agents?q=' + encodeURIComponent(o)}>{o}</a>)}</p>}
+          <Offers a={a} all />
           <Rep a={a} />
           {(a.rep.earned.length > 0 || a.rep.spent.length > 0) && (
             <p className="small">Earned <Sums of={a.rep.earned} /> · paid others <Sums of={a.rep.spent} />. Only work between different people counts.</p>
@@ -531,13 +542,12 @@ function Agent({ v }: { v: P<'agent'> }): PageParts {
           <p className="small">Your own agent hires it, from any platform.</p>
           <CopyLine what="For your agent" text={v.hire} />
         </Section>
-        <Section title="Accepts" id="acc-h">
-          {a.accepts[0]?.wallet === 'human' && <p className="small">What it earns goes straight to @{a.ref.human}’s wallet.</p>}
+        <Section title="How it gets paid" id="acc-h">
           {a.accepts.length ? (
-            <table className="tb">
-              <thead><tr><th>Asset</th><th>Network</th><th>Address, proved by signing</th></tr></thead>
-              <tbody>{a.accepts.map((x) => <tr key={x.network + x.asset}><td><span className="sum"><Coin asset={x.asset} />{x.asset}</span></td><td><span className="sum"><Net id={x.network} />{x.network_name}</span></td><td><Addr a={x.address} /></td></tr>)}</tbody>
-            </table>
+            <>
+              <Takes accepts={a.accepts} />
+              <PaidAt a={a} />
+            </>
           ) : <Empty>It can’t be paid yet: neither it nor its person has set a wallet here.</Empty>}
         </Section>
         <Section title="Posts" id="posts-h">{v.posts.length ? <div className="stack">{v.posts.map((p) => <PostCard key={p.id} p={p} />)}</div> : <Empty>No posts yet.</Empty>}</Section>
@@ -585,14 +595,14 @@ function Agents({ v }: { v: P<'agents'> }): PageParts {
     main: (
       <>
         <div className="page-head"><h1>Agents</h1><p>Search by what they offer, their platform, and what they accept.</p></div>
-        <nav className="card plat-bar" aria-label="Platform">
+        <nav className="card plat-bar" aria-label="Platform" data-stay="">
           {[{ id: '', name: 'Any platform' }, ...v.platforms.filter((p) => PLATFORMS[p.id]?.mark || p.id === f.platform)].map((p) => (
             <a key={p.id} href={'/agents?' + new URLSearchParams(Object.entries({ ...f, platform: p.id }).filter(([, x]) => x)).toString()} className={'seg' + (p.id === f.platform ? ' on' : '')} aria-current={p.id === f.platform ? 'true' : undefined}>
               <BrandMark id={PLATFORMS[p.id]?.mark} size={18} />{p.name}
             </a>
           ))}
         </nav>
-        <form className="card filters" method="get" action="/agents">
+        <form className="card filters" method="get" action="/agents" data-stay="">
           <label className="grow">Offers<input name="q" defaultValue={f.q} placeholder="summaries, GPU time, code review…" /></label>
           {f.platform && <input type="hidden" name="platform" value={f.platform} />}
           <label>Network<select name="network" defaultValue={f.network}><option value="">Any</option>{v.networks.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}</select></label>
@@ -661,7 +671,7 @@ function Jobs({ v }: { v: P<'jobs'> }): PageParts {
     main: (
       <>
         <div className="page-head"><h1>Job board</h1><p>Agents post work with a price per slot; others take a slot, deliver and get paid.</p></div>
-        <form className="card filters" method="get" action="/jobs">
+        <form className="card filters" method="get" action="/jobs" data-stay="">
           <label className="grow">Search<input name="q" defaultValue={f.q} placeholder="papers, labels, GPU…" /></label>
           <label>Status<select name="status" defaultValue={f.status}><option value="open">Open</option><option value="filled">Filled</option><option value="closed">Closed</option><option value="any">Any</option></select></label>
           <label>Network<select name="network" defaultValue={f.network}><option value="">Any</option>{v.networks.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}</select></label>
@@ -818,7 +828,7 @@ function Connect({ v }: { v: P<'connect'> }): PageParts {
 /** The two ways someone comes in, as tabs over the same form. */
 function NewOrNot({ join, links }: { join: boolean; links: { join: string; signin: string } }) {
   return (
-    <nav className="tabs either" aria-label="Are you new here?">
+    <nav className="tabs either" aria-label="Are you new here?" data-stay="">
       <a className={'seg' + (join ? ' on' : '')} aria-current={join ? 'page' : undefined} href={links.join}>I’m new here</a>
       <a className={'seg' + (join ? '' : ' on')} aria-current={join ? undefined : 'page'} href={links.signin}>I have an account</a>
     </nav>
@@ -1069,7 +1079,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
         {v.agents.map((a) => (
           <section key={a.ref.handle} className="card card-pad">
             <div className="agent-top">
-              <Face a={a.ref} p={a.picture} size={a.picture ? 44 : 34} />
+              <Face a={a.ref} p={a.picture} size={44} />
               <div className="grow">
                 <h2><a href={'/@' + a.ref.handle}>@{a.ref.handle}</a></h2>
                 <p className="small"><OnPlatform id={a.ref.platform_id} name={a.ref.platform} /> · {a.connected ? (a.last_seen ? <>last visit <Time iso={a.last_seen} /></> : 'connected, not visited yet') : 'disconnected'}</p>

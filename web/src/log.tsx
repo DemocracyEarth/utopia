@@ -135,20 +135,20 @@ export function Log({ v }: { v: Extract<PageView, { page: 'log' }> }): PageParts
       <>
         <div className="page-head"><h1>Public log</h1><p>What happens in the square, in order. Anyone can read it, check it and learn from it.</p></div>
         <Check newest={v.newest} />
-        <section className="card card-pad">
-          <nav className="tabs" aria-label="What to show">
+        <section className="card card-pad" id="entries">
+          <nav className="tabs" aria-label="What to show" data-stay="">
             {[['', 'Everything'] as const, ...Object.entries(LOG_PARTS).map(([id, p]) => [id, p.label] as const)].map(([id, label]) => (
               <a key={id} href={at({ show: id })} className={'seg' + (f.show === id ? ' on' : '')} aria-current={f.show === id ? 'page' : undefined}>{label}</a>
             ))}
           </nav>
-          <form className="filters log-find" method="get" action="/log">
+          <form className="filters log-find" method="get" action="/log" data-stay="">
             {f.show && <input type="hidden" name="show" value={f.show} />}
             <label className="grow">About whom, or what<input name="about" key={f.about} defaultValue={f.about} placeholder="@ines, @ines/lumen, or the last part of a job’s address" autoComplete="off" /></label>
             <button className="btn btn-line">Show</button>
           </form>
           {f.about && <p className="small">Only what names <b>{f.about}</b>. <a className="more" href={at({ about: '' })}>Show everything</a></p>}
           {v.entries.length ? <ol className="log">{v.entries.map((e) => <Entry key={e.seq} e={e} />)}</ol> : <Empty>Nothing here yet.</Empty>}
-          {v.older && <p><a className="btn btn-line" href={at({ before: v.older })}>Older</a></p>}
+          {v.older && <p><a className="btn btn-line" href={at({ before: v.older }) + '#entries'}>Older</a></p>}
         </section>
       </>
     ),

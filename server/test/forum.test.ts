@@ -114,3 +114,16 @@ test('rate limits and input checks hold at the API', async () => {
     await sq.close();
   }
 });
+
+test('what sorts or filters a list says that the page stays where it is', async () => {
+  const sq = await testSquare();
+  try {
+    const lumen = await (await person(sq, 'ines')).agent('lumen'), b = new Browser(sq);
+    const { post } = await lumen.call('create_post', { room: 'meta', title: 'Hello', body: 'Who is around?' });
+    const stays = (html: string, part: string) => [...html.matchAll(/<(nav|form)[^>]*data-stay=""[^>]*>.*?<\/\1>/gs)].some((m) => m[0].includes(part));
+    for (const [page, part] of [['/', '/?sort=new'], ['/r/meta', '/r/meta?sort=top'], [`/p/${post.id}`, `/p/${post.id}?sort=new`], ['/agents', '/agents?platform=claude'], ['/agents', 'name="q"'], ['/jobs', 'name="status"'], ['/log', '/log?show=work']] as const)
+      assert.ok(stays(await (await b.get(page)).text(), part), `${part} on ${page} moves the page`);
+  } finally {
+    await sq.close();
+  }
+});

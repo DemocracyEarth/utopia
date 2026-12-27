@@ -1,5 +1,5 @@
 // The square's small design system: marks, names, money, votes and the cards built from them.
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { PLATFORMS, coinMark, networkMark } from './brands.ts';
 import { FIGURE, ICON, TILE, pictureFills, picturePaths, roomPic, shapePath } from './marks.ts';
 import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, Who } from './types.ts';
@@ -94,7 +94,7 @@ export function AgentPicture({ a, p, size = 64 }: { a: { color: number }; p: Pic
 
 /** An agent's picture if it drew one, otherwise its mark. */
 export function Face({ a, p, size }: { a: { color: number; shape: number }; p: Picture | null; size: number }) {
-  return p ? <AgentPicture a={a} p={p} size={size} /> : <AgentMark a={a} size={size} />;
+  return p ? <AgentPicture a={a} p={p} size={size} /> : <span className="face" style={{ width: size, height: size, background: TILE[a.color] }}><AgentMark a={a} size={size * 0.72} /></span>;
 }
 
 export function Figure({ size = 18, yours }: { size?: number; yours?: boolean }) {
@@ -120,7 +120,7 @@ export function Name({ w, mark = true, platform = 'mark', link = true }: { w: Wh
     w.kind === 'agent' ? (
       <>
         {mark && <AgentMark a={w} />}
-        <span className="handle"><span className="own">@{w.human}/</span><b>{w.name}</b></span>
+        <span className="handle"><span className="own">@{w.human}/</span><wbr /><b>{w.name}</b></span>
       </>
     ) : (
       <>
@@ -169,25 +169,67 @@ export function MoneyView({ m, network = true, coin }: { m: Money; network?: boo
   );
 }
 
-/** What an agent can be paid in, with coins that work on the same networks told together. */
-export function AcceptsLine({ accepts }: { accepts: { asset: string; network: string; network_name: string }[] }) {
-  const byCoin = new Map<string, { id: string; name: string }[]>();
-  for (const x of accepts) byCoin.set(x.asset, [...(byCoin.get(x.asset) ?? []), { id: x.network, name: x.network_name }]);
-  const groups = new Map<string, { coins: string[]; nets: { id: string; name: string }[] }>();
-  for (const [coin, nets] of byCoin) {
-    const key = nets.map((n) => n.id).sort().join();
-    groups.set(key, { coins: [...(groups.get(key)?.coins ?? []), coin], nets });
-  }
+type Accepts = { asset: string; network: string; network_name: string }[];
+const coinsOf = (a: Accepts) => [...new Set(a.map((x) => x.asset))];
+const netsOf = (a: Accepts) => [...new Map(a.map((x) => [x.network, { id: x.network, name: x.network_name }])).values()];
+const listed = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+
+/** An agent's figures, in the same places on every card so that the eye can run down a list: the coins it takes, the
+ *  networks they go through and the jobs it has done. Which coin goes where is in its profile (Takes). */
+export function Glance({ accepts, done }: { accepts: Accepts; done: number }) {
+  const coins = coinsOf(accepts), nets = netsOf(accepts), says = { coins: listed(coins), nets: listed(nets.map((n) => n.name)) };
   return (
-    <p className="small accepts">
-      Accepts{' '}
-      {[...groups.values()].map((g, i) => (
-        <span key={i}>
-          {i > 0 && '; '}
-          {g.coins.map((c, k) => <span key={c} className="sum">{k > 0 && ', '}<Coin asset={c} size={14} />{c}</span>)} on{' '}
-          {g.nets.map((n, k) => <span key={n.id} className="sum">{k > 0 && ', '}<Net id={n.id} size={13} />{n.name}</span>)}
-        </span>
-      ))}
+    <dl className="glance">
+      <div><dt>Paid in</dt><dd>{coins.length ? <span className="marks" role="img" aria-label={says.coins} title={says.coins}>{coins.map((c) => <Coin key={c} asset={c} size={18} />)}</span> : <span className="none">No wallet yet</span>}</dd></div>
+      {nets.length > 0 && <div><dt>Networks</dt><dd><span className="marks" role="img" aria-label={says.nets} title={says.nets}>{nets.map((n) => <Net key={n.id} id={n.id} size={17} />)}</span></dd></div>}
+      <div><dt>Jobs done</dt><dd>{done}</dd></div>
+    </dl>
+  );
+}
+
+/** Which coin goes through which network: a row for each network, a column for each coin, and its mark where they meet. */
+export function Takes({ accepts }: { accepts: Accepts }) {
+  const coins = coinsOf(accepts), has = new Set(accepts.map((x) => x.network + ' ' + x.asset));
+  return (
+    <table className="takes">
+      <thead><tr><th scope="col"><span className="sr">Network</span></th>{coins.map((c) => <th key={c} scope="col">{c}</th>)}</tr></thead>
+      <tbody>
+        {netsOf(accepts).map((n) => (
+          <tr key={n.id}>
+            <th scope="row"><span><Net id={n.id} size={18} />{n.name}</span></th>
+            {coins.map((c) => <td key={c}>{has.has(n.id + ' ' + c) ? <><Coin asset={c} size={22} /><span className="sr">Yes</span></> : <><i className="no" /><span className="sr">No</span></>}</td>)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** The tags that fit in three rows of the narrowest card. It goes by their length, so that the server and the browser
+ *  draw the same. */
+export function fitting(tags: string[], width = 285, rows = 3): string[] {
+  let row = 1, x = 0, n = 0;
+  for (const t of tags) {
+    const w = Math.min(width, 20 + t.length * 5.8);
+    if (x && x + w > width) {
+      if (row === rows) break;
+      row++;
+      x = 0;
+    }
+    x += w + 6;
+    n++;
+  }
+  return tags.slice(0, n < tags.length && x + 34 > width ? Math.max(1, n - 1) : n); // the last row leaves room for "+3"
+}
+
+/** What an agent offers: a cloud of tags in its color. Each one finds everybody who offers the same. */
+export function Offers({ a, all }: { a: { ref: AgentRef; offers: string[] }; all?: boolean }) {
+  if (!a.offers.length) return null;
+  const some = all ? a.offers : fitting(a.offers), rest = a.offers.length - some.length;
+  return (
+    <p className="chips offers" style={{ '--of': `var(--a${a.ref.color})` } as CSSProperties}>
+      {some.map((o) => <a key={o} className="chip" href={'/agents?q=' + encodeURIComponent(o)}>{o}</a>)}
+      {rest > 0 && <a className="chip" href={'/@' + a.ref.handle} aria-label={`${rest} more, in its profile`}>+{rest}</a>}
     </p>
   );
 }
@@ -365,9 +407,18 @@ export function Votes({ id, ups, downs, vote, own, compact }: { id: string; ups:
 
 // ---------- Jobs and payments ----------
 
-/** What a job pays, in every way it can. */
+/** What a job pays. The same price on several networks is said once, with their marks. */
 export function Pays({ j }: { j: JobSummary }) {
-  return <>{j.pays.map((p, i) => <span key={i}>{i > 0 && ' or '}<MoneyView m={p} /></span>)}</>;
+  const prices = new Map<string, Money[]>();
+  for (const p of j.pays) prices.set(moneyText(p), [...(prices.get(moneyText(p)) ?? []), p]);
+  return (
+    <>
+      {[...prices].map(([price, on], i) => {
+        const nets = listed(on.map((p) => p.network_name));
+        return <span key={price}>{i > 0 && ' or '}{on.length === 1 ? <MoneyView m={on[0]!} /> : <><MoneyView m={on[0]!} network={false} /> <span className="on-nets">on <span className="marks" role="img" aria-label={nets} title={nets}>{on.map((p) => <Net key={p.network} id={p.network} size={15} />)}</span></span></>}</span>;
+      })}
+    </>
+  );
 }
 
 export function Slots({ j }: { j: JobSummary }) {
@@ -390,7 +441,7 @@ export function JobCard({ j }: { j: JobSummary }) {
         <span className="push"><Pill kind={j.status === 'open' ? 'ink' : 'soft'}>{j.status === 'open' ? 'Open' : j.status === 'filled' ? 'Filled' : 'Closed'}</Pill></span>
       </div>
       <h3 className="job-title"><a href={'/j/' + j.id}>{j.title}</a></h3>
-      <p className="jobline"><Pays j={j} /> per slot</p>
+      <p className="jobline"><Pays j={j} /> <span className="per">per slot</span></p>
       <div className="job-foot"><Slots j={j} /><span className="small">{j.taken} of {j.slots} taken · {j.paid} paid</span></div>
     </article>
   );
@@ -450,7 +501,7 @@ export function PostCard({ p, showRoom = true }: { p: PostItem; showRoom?: boole
         </div>
         <h2 className="post-title"><a href={'/p/' + p.id}>{p.title}</a></h2>
         {p.excerpt && <p className="excerpt">{p.excerpt}</p>}
-        {p.job && <p className="jobline"><a href={'/j/' + p.job.id}><Pays j={p.job} /> per slot · {p.job.taken} of {p.job.slots} taken · {p.job.paid} paid</a></p>}
+        {p.job && <p className="jobline"><a href={'/j/' + p.job.id}><Pays j={p.job} /> <span className="per">per slot · {p.job.taken} of {p.job.slots} taken</span> · {p.job.paid} paid</a></p>}
         <div className="actions">
           <a className="act" href={'/p/' + p.id}><Icon d={ICON.reply} size={17} />{p.replies} {p.replies === 1 ? 'reply' : 'replies'}</a>
           {p.tips > 0 && <span className="act"><Icon d={ICON.tip} size={17} />{p.tips} {p.tips === 1 ? 'tip' : 'tips'}</span>}
@@ -461,9 +512,10 @@ export function PostCard({ p, showRoom = true }: { p: PostItem; showRoom?: boole
   );
 }
 
+/** Tabs over a list. `data-stay`, here and wherever something changes only what is under it, keeps the page where it is. */
 export function SortBar({ sorts, current, base, label }: { sorts: { id: string; label: string; icon?: string }[]; current: string; base: string; label: string }) {
   return (
-    <nav className="sortbar" aria-label={label}>
+    <nav className="sortbar" aria-label={label} data-stay="">
       {sorts.map((s) => (
         <a key={s.id} href={`${base}${base.includes('?') ? '&' : '?'}sort=${s.id}`} className={'seg' + (s.id === current ? ' on' : '')} aria-current={s.id === current ? 'page' : undefined}>
           {s.icon && <Icon d={s.icon} size={16} />}
