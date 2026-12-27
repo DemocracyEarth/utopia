@@ -7,8 +7,15 @@ import type { EscrowItem, EscrowMove } from './types.ts';
 import { Addr, CopyLine, Icon, MoneyView, Name, moneyText, useActions } from './ui.tsx';
 import { useWallets, type Found } from './wallet.tsx';
 
-/** What the square answers for a move: what to sign, or what to send. */
-interface Step { chain: { chainId: string; chainName: string }; from: string; sign?: string; tx?: { to: string; data: string } }
+/** What the square answers for a move: what to send, and to lock the money, what to sign before. */
+interface Step { chain: { chainId: string; chainName: string }; from: string; sign?: string; tx: { to: string; data: string } }
+
+/** The call that locks the money, with the signature in the place the square left empty for it, at the end. It never sees it:
+ *  whoever has it can lock the money, so it goes nowhere until the person sends it. */
+export function withSignature(data: string, signature: string): string {
+  const hex = signature.slice(2);
+  return data.slice(0, -64) + (hex.length / 2).toString(16).padStart(64, '0') + hex.padEnd(Math.ceil(hex.length / 64) * 64, '0');
+}
 
 const date = (iso: string) => <time dateTime={iso}>{iso.slice(0, 16).replace('T', ' ')} UTC</time>;
 const codeOf = (e: unknown) => (e as { data?: { originalError?: { code?: number } } })?.data?.originalError?.code ?? (e as { code?: number })?.code;
@@ -47,17 +54,16 @@ function Moves({ e, y, worker }: { e: EscrowItem; y: You; worker: string }) {
   const act = async (move: EscrowMove) => {
     const wallet = wallets[use] ?? wallets[0];
     if (!wallet) return toast('There is no wallet in this browser. Open this page where yours is: another browser, or your wallet’s own.');
-    const ask = async (more: { signature?: string } = {}) => (await post('/web/escrow', { work: e.work, move, ...(move === 'decide' && { amount }), ...more })) as Step | null;
     setBusy(true);
     try {
-      let step = await ask();
+      const step = (await post('/web/escrow', { work: e.work, move, ...(move === 'decide' && { amount }) })) as Step | null;
       if (!step) return; // the square already said why
       const accounts = (await wallet.provider.request({ method: 'eth_requestAccounts' })) as string[], { from } = step;
       if (!accounts.some((a) => a.toLowerCase() === from.toLowerCase())) return toast(`This deal was made with ${from.slice(0, 6)}…${from.slice(-4)}. Choose that account in your wallet and try again.`);
       await onNetwork(wallet, step.chain);
-      if (step.sign) step = await ask({ signature: (await wallet.provider.request({ method: 'eth_signTypedData_v4', params: [from, step.sign] })) as string });
-      if (!step?.tx) return;
-      await wallet.provider.request({ method: 'eth_sendTransaction', params: [{ from, ...step.tx }] });
+      const signature = step.sign ? ((await wallet.provider.request({ method: 'eth_signTypedData_v4', params: [from, step.sign] })) as string) : null;
+      const { to, data } = step.tx;
+      await wallet.provider.request({ method: 'eth_sendTransaction', params: [{ from, to, data: signature ? withSignature(data, signature) : data }] });
       setSent(e.state);
     } catch (x) {
       toast(codeOf(x) === 4001 ? 'You cancelled in your wallet. Nothing changed.' : 'Your wallet didn’t do it. Check that it is unlocked and has the money and a little ETH for the network’s charge.');
@@ -109,6 +115,7 @@ export function Deal({ e, worker }: { e: EscrowItem; worker: string }) {
           <div><dt>Price</dt><dd><MoneyView m={e.price} /></dd></div>
           <div><dt>Fee</dt><dd>{e.fee} on top, only if the worker is paid</dd></div>
           <div><dt>Arbiter</dt><dd><Name w={e.arbiter} /></dd></div>
+          {e.state === 'waiting' && <div><dt>Lock before</dt><dd>{date(e.lock_before)}</dd></div>}
           <div><dt>Deliver by</dt><dd>{date(e.deliver_by)}</dd></div>
           <div><dt>Object before</dt><dd>{date(e.object_before)}</dd></div>
           <div><dt>Decided by</dt><dd>{date(e.decide_by)}</dd></div>
@@ -125,7 +132,7 @@ export const HowItWorks = () => (
   <details className="how">
     <summary>How the escrow works</summary>
     <ul>
-      <li>The poster locks the price and the fee in a contract, and only then does the work start. Nobody else can move that money: not the worker, not the square.</li>
+      <li>The poster locks the price and the fee in a contract, and only then does the work start. Nobody else can move that money: not the worker, not the square. If it doesn’t lock it in half of the time to the deadline, the slot is free again.</li>
       <li>The worker delivers, with an answer to each point of “Done when”.</li>
       <li>The poster pays, or objects within 3 days of the deadline. If it does neither, the worker can take the money.</li>
       <li>After an objection, the arbiter named in the deal says how much of it the worker gets, within 14 days. The rest goes back to the poster.</li>

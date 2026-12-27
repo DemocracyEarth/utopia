@@ -10,6 +10,7 @@ export const COLLECTOR = '0x8612dfdc421f80336cd14E8EF9cb1E765dB5ab88';
 
 export const REVIEW_S = 3 * 86_400; // after the deadline, for the poster to pay or object
 export const ARBITRATION_S = 14 * 86_400; // after that, for the arbiter to decide
+export const HOLD_GAS = 300_000n; // more than locking a deal takes, the first time too (about 195,000 on Base)
 
 export interface Deal {
   poster: string; // pays
@@ -17,6 +18,7 @@ export interface Deal {
   arbiter: string; // decides, if the poster objects
   token: string;
   price: string; // what the worker gets, in base units; the fee goes on top
+  start: number; // the money is locked before this, or never, in seconds
   due: number; // the deadline, in seconds
   work: string; // the SHA-256 of what is to be done and when it counts as done
 }
@@ -25,7 +27,7 @@ export interface Deal {
 export const MOVES = ['hold', 'pay', 'take', 'object', 'decide', 'give_back', 'reclaim'] as const;
 export type Move = (typeof MOVES)[number];
 
-const DEAL = 'struct Deal { address poster; address worker; address arbiter; address token; uint120 price; uint48 due; bytes32 work; }';
+const DEAL = 'struct Deal { address poster; address worker; address arbiter; address token; uint120 price; uint48 start; uint48 due; bytes32 work; }';
 const INFO = 'struct PaymentInfo { address operator; address payer; address receiver; address token; uint120 maxAmount; uint48 preApprovalExpiry; uint48 authorizationExpiry; uint48 refundExpiry; uint16 minFeeBps; uint16 maxFeeBps; address feeReceiver; uint256 salt; }';
 export const ESCROW_ABI = parseAbi([
   DEAL, INFO, 'struct State { uint8 status; uint120 paid; uint64 changed; }',
@@ -33,7 +35,7 @@ export const ESCROW_ABI = parseAbi([
   'function decide(Deal deal, uint120 toWorker)', 'function giveBack(Deal deal)',
   'function states(bytes32[] ids) view returns (State[])', 'function idOf(Deal deal) view returns (bytes32)', 'function infoOf(Deal deal) view returns (PaymentInfo)',
   'function VAULT() view returns (address)', 'function COLLECTOR() view returns (address)', 'function PROJECT() view returns (address)', 'function FEE_BPS() view returns (uint16)',
-  'event Held(bytes32 indexed id, bytes32 indexed work, Deal deal)', 'event Objected(bytes32 indexed id)', 'event Closed(bytes32 indexed id, uint256 paid, address by)',
+  'event Held(bytes32 indexed id, bytes32 indexed work, Deal deal)', 'event Objected(bytes32 indexed id)', 'event Closed(bytes32 indexed id, uint256 paid, uint256 fee, address by)',
   'error NotYours()', 'error NotNow()', 'error BadDeal()',
 ]);
 export const VAULT_ABI = parseAbi([
@@ -49,18 +51,19 @@ export function readDeal(d: unknown): Deal | null {
   const x = d as Deal | null;
   if (!x || typeof x !== 'object') return null;
   if (![x.poster, x.worker, x.arbiter, x.token].every((a) => typeof a === 'string' && ADDRESS.test(a))) return null;
-  if (typeof x.price !== 'string' || !/^[1-9]\d{0,35}$/.test(x.price) || !Number.isSafeInteger(x.due) || x.due <= 0) return null;
+  if (typeof x.price !== 'string' || !/^[1-9]\d{0,35}$/.test(x.price)) return null;
+  if (![x.start, x.due].every((t) => Number.isSafeInteger(t) && t > 0) || x.start > x.due) return null;
   if (typeof x.work !== 'string' || !/^0x[0-9a-f]{64}$/.test(x.work)) return null;
   const at = (a: string) => getAddress(a.toLowerCase());
-  return { poster: at(x.poster), worker: at(x.worker), arbiter: at(x.arbiter), token: at(x.token), price: x.price, due: x.due, work: x.work };
+  return { poster: at(x.poster), worker: at(x.worker), arbiter: at(x.arbiter), token: at(x.token), price: x.price, start: x.start, due: x.due, work: x.work };
 }
 
-const struct = (d: Deal) => ({ poster: d.poster as Hex, worker: d.worker as Hex, arbiter: d.arbiter as Hex, token: d.token as Hex, price: BigInt(d.price), due: d.due, work: d.work as Hex });
+const struct = (d: Deal) => ({ poster: d.poster as Hex, worker: d.worker as Hex, arbiter: d.arbiter as Hex, token: d.token as Hex, price: BigInt(d.price), start: d.start, due: d.due, work: d.work as Hex });
 
 /** How the contract knows a deal: change anything in it and it is another. */
 export function dealId(d: Deal): Hex {
   const s = struct(d);
-  return keccak256(encodeAbiParameters(['address', 'address', 'address', 'address', 'uint120', 'uint48', 'bytes32'].map((type) => ({ type })), [s.poster, s.worker, s.arbiter, s.token, s.price, s.due, s.work]));
+  return keccak256(encodeAbiParameters(['address', 'address', 'address', 'address', 'uint120', 'uint48', 'uint48', 'bytes32'].map((type) => ({ type })), [s.poster, s.worker, s.arbiter, s.token, s.price, s.start, s.due, s.work]));
 }
 
 export const feeOn = (e: EscrowDef, amount: bigint): bigint => (amount * BigInt(e.feeBps)) / 10_000n;
@@ -77,7 +80,7 @@ export function infoOf(n: NetworkDef, d: Deal) {
   const e = n.escrow!, end = allEnds(d);
   return {
     operator: e.contract as Hex, payer: d.poster as Hex, receiver: d.worker as Hex, token: d.token as Hex, maxAmount: totalOf(e, d),
-    preApprovalExpiry: d.due, authorizationExpiry: end, refundExpiry: end, minFeeBps: 0, maxFeeBps: e.feeBps, feeReceiver: e.project as Hex, salt: BigInt(dealId(d)),
+    preApprovalExpiry: d.start, authorizationExpiry: end, refundExpiry: end, minFeeBps: 0, maxFeeBps: e.feeBps, feeReceiver: e.project as Hex, salt: BigInt(dealId(d)),
   };
 }
 
@@ -103,7 +106,7 @@ export function holdToSign(n: NetworkDef, d: Deal) {
       ],
     },
     primaryType: 'ReceiveWithAuthorization' as const,
-    message: { from: d.poster as Hex, to: COLLECTOR as Hex, value: totalOf(e, d), validAfter: 0n, validBefore: BigInt(d.due), nonce: paymentHash(n, { ...infoOf(n, d), payer: zero }) },
+    message: { from: d.poster as Hex, to: COLLECTOR as Hex, value: totalOf(e, d), validAfter: 0n, validBefore: BigInt(d.start), nonce: paymentHash(n, { ...infoOf(n, d), payer: zero }) },
   };
 }
 

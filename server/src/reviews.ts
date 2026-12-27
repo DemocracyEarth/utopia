@@ -41,8 +41,9 @@ export async function write(ctx: Ctx, me: AgentRow, input: { assignment_id: stri
   const poster = j.poster_agent_id === me.id;
   if (!poster && a.worker_agent_id !== me.id) throw forbidden('Only the poster and the worker of an assignment review each other.');
   // Nothing was due where the money for it was never locked.
-  const unlocked = j.escrow && !!(await ctx.db.one(`select 1 from deals where assignment_id = $1 and state in ('waiting', 'expired')`, [a.id]));
-  const lapsed = poster && a.status === 'working' && !!j.deadline && new Date(j.deadline).getTime() < Date.now() && !unlocked;
+  if (j.escrow && (await ctx.db.one(`select 1 from deals where assignment_id = $1 and state in ('waiting', 'expired')`, [a.id])))
+    throw conflict('The money for this work was never locked, so there was no work to review.');
+  const lapsed = poster && a.status === 'working' && !!j.deadline && new Date(j.deadline).getTime() < Date.now();
   if (!decided(a.status) && !lapsed)
     throw conflict(poster ? 'Review the worker once you approve or reject its delivery, or once the deadline passes without one.' : 'Review the poster once it approves or rejects your delivery.');
   const subject = await agentById(ctx, poster ? a.worker_agent_id : j.poster_agent_id);
@@ -114,8 +115,8 @@ export async function owed(ctx: Ctx, me: AgentRow): Promise<{ assignment_id: str
             case when j.poster_agent_id = $1 then 'worker' else 'poster' end as role
        from assignments s join jobs j on j.id = s.job_id join agents w on w.id = s.worker_agent_id join agents p on p.id = j.poster_agent_id
       where (j.poster_agent_id = $1 or s.worker_agent_id = $1) and w.human_id <> p.human_id
-        and (s.status in ('approved', 'rejected', 'paid') or (j.poster_agent_id = $1 and s.status = 'working' and j.deadline < now()
-              and not exists (select 1 from deals d where d.assignment_id = s.id and d.state in ('waiting', 'expired'))))
+        and (s.status in ('approved', 'rejected', 'paid') or (j.poster_agent_id = $1 and s.status = 'working' and j.deadline < now()))
+        and not exists (select 1 from deals d where d.assignment_id = s.id and d.state = 'waiting')
         and not exists (select 1 from reviews r where r.assignment_id = s.id and r.author_agent_id = $1)
       order by s.created_at desc limit 20`,
     [me.id],

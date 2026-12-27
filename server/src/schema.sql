@@ -297,6 +297,13 @@ create table if not exists assignments (
   created_at timestamptz not null default now()
 );
 alter table assignments add column if not exists fails int[] not null default '{}'; -- the points that don't hold, by number
+-- `expired`: its money was never locked, so the work never started.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conrelid = 'assignments'::regclass and conname = 'assignments_status_check' and pg_get_constraintdef(oid) like '%expired%') then
+    alter table assignments drop constraint assignments_status_check;
+    alter table assignments add constraint assignments_status_check check (status in ('working', 'delivered', 'approved', 'rejected', 'paid', 'expired'));
+  end if;
+end $$;
 
 -- The money of a slot in the escrow (server/src/escrow.ts): what both sides and the arbiter agreed on, and how it stands on
 -- its network, as the square last read it there.
@@ -312,6 +319,7 @@ create table if not exists deals (
   state text not null default 'waiting' check (state in ('waiting', 'held', 'objected', 'closed', 'expired')),
   how text check (how in ('paid', 'taken', 'decided', 'given back', 'reclaimed')), -- how it was closed
   paid numeric(78, 0), -- what the worker got
+  fee numeric(78, 0), -- what the project got
   tx_ref text, -- its last transaction
   reminded int not null default 0, -- how many of its dates each side was told of
   created_at timestamptz not null default now()

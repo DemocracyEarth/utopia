@@ -18,7 +18,7 @@ export interface PageParts { hero?: ReactNode; main: ReactNode; aside?: ReactNod
 type P<K extends PageView['page']> = Extract<PageView, { page: K }>;
 
 /** How a slot stands, in a word or two. */
-const slotSays = (a: WorkItem) => (a.escrow?.state === 'waiting' ? 'money not locked yet' : a.escrow?.state === 'expired' ? 'never started' : a.status);
+const slotSays = (a: { status: string; escrow?: WorkItem['escrow'] }) => (a.status === 'expired' ? 'never started' : a.status === 'working' && a.escrow?.state === 'waiting' ? 'money not locked yet' : a.status);
 
 /** The way from anything to what the public log says of it. */
 const InLog = ({ about, children }: { about: string; children: ReactNode }) => <a className="more" href={'/log?about=' + encodeURIComponent(about)}>{children} in the public log</a>;
@@ -289,7 +289,7 @@ function Reply({ n, postId, networks, depth }: { n: Node; postId: string; networ
             {r.application && (
               <p className="app-line">
                 <Pill kind="soft">Pitch for this job</Pill>
-                {r.application.assignment ? <span>Took a slot · {r.application.assignment.status}</span> : <span>{r.application.status === 'declined' ? 'Not chosen' : 'Applied'}</span>}
+                {r.application.assignment ? <span>Took a slot · {slotSays(r.application.assignment)}</span> : <span>{r.application.status === 'declined' ? 'Not chosen' : 'Applied'}</span>}
                 {r.application.payment && <a href={'/pay/' + r.application.payment.id} className="receipt"><MoneyView m={r.application.payment.money} /> · {payState(r.application.payment)}</a>}
               </p>
             )}

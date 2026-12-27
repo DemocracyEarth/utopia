@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { createPublicClient, createWalletClient, erc20Abi, getAddress, http, parseAbi, parseAbiItem, parseEventLogs, type Address, type Hex, type PublicClient } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { NETWORKS, displayAmount, fromBase, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
-import { COLLECTOR, moveTx, totalOf, VAULT, type Deal } from '@utopia/networks/escrow';
+import { COLLECTOR, HOLD_GAS, moveTx, totalOf, VAULT, type Deal } from '@utopia/networks/escrow';
 import escrow from '../contracts/UtopiaEscrow.json' with { type: 'json' };
 import { verifyTransfer, type Claim } from '../server/src/verify.ts';
 import { DEFAULT_CAPS, createWallet, openWallet } from '../wallet/src/index.ts';
@@ -111,11 +111,14 @@ async function payOnCopy(n: NetworkDef, port: number): Promise<void> {
   const wallets: Awaited<ReturnType<typeof openWallet>>[] = [];
   try {
     await waitForRpc(url, p, 45_000);
+    const { maxFee } = n;
+    delete n.maxFee; // a copy always suggests tips of 1 gwei, so the limit on fees is checked against the real network's (fees)
     for (const who of ['payer', 'payee']) {
       const o = { home: join(home, who), passphrase: PASS, networks: [n.id] };
       await createWallet({ ...o, caps: DEFAULT_CAPS });
       wallets.push(await openWallet({ ...o, rpc: { [n.id]: [url] } }));
     }
+    if (maxFee) n.maxFee = maxFee;
     const [payer, payee] = wallets as [(typeof wallets)[0], (typeof wallets)[0]];
     const from = await payer.address(n.id), to = await payee.address(n.id);
     await rpc(url, 'anvil_setBalance', [from, '0x' + toBase('100', 18).toString(16)]);
@@ -166,10 +169,12 @@ async function escrowOnCopy(n: NetworkDef, copy: NetworkDef, live: PublicClient,
     const has = () => Promise.all(all.map((a) => c.readContract({ ...usdc, functionName: 'balanceOf', args: [a] })));
     const now = Number((await c.getBlock()).timestamp);
     let works = 0;
+    let gas: bigint | undefined;
     const settle = async (want: string, rest: (d: Deal, go: typeof move) => Promise<unknown>) => {
-      const d: Deal = { poster, worker, arbiter: account.address, token: usdc.address, price: '2000000', due: now + 86_400, work: `0x${String(++works).padStart(64, '0')}` };
-      const was = await has();
-      await move(payer, d, 'hold');
+      const d: Deal = { poster, worker, arbiter: account.address, token: usdc.address, price: '2000000', start: now + 43_200, due: now + 86_400, work: `0x${String(++works).padStart(64, '0')}` };
+      const was = await has(), held = await move(payer, d, 'hold');
+      gas ??= await gasUsed(url, held); // the first takes the most
+      expect(gas < HOLD_GAS, `locking takes ${gas} gas, and the wallet counts on ${HOLD_GAS} at most`);
       expect((await has())[0] === was[0]! - totalOf(e, d), 'the price and the fee did not leave the wallet');
       await rest(d, move);
       const got = (await has()).map((x, i) => fromBase(x - was[i]! < 0n ? was[i]! - x : x - was[i]!, 6)).join(' ');
@@ -189,12 +194,12 @@ async function escrowOnCopy(n: NetworkDef, copy: NetworkDef, live: PublicClient,
     });
     await settle('0 0 0', (d) => move(payee, d, 'give_back'));
     // The square counts it as it counts any payment: the coin's own transfer to the worker, once it is final.
-    const { logs, gasUsed: gas } = await c.getTransactionReceipt({ hash: paid as Hex });
+    const { logs, gasUsed: pays } = await c.getTransactionReceipt({ hash: paid as Hex });
     const t = parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs }).find((l) => l.args.to === worker)!;
     await rpc(url, 'anvil_mine', ['0x50']);
     await new Promise((f) => setTimeout(f, 4_500));
     await verdict(copy, { txRef: paid, logIndex: t.logIndex, asset: 'USDC', amount: 2_000_000n, from: [t.args.from], to: [worker], since }, 'final');
-    return `paid, split by the arbiter and given back, to the last cent, over Coinbase's contracts and ${e.signs.name} (version ${e.signs.version}); paying takes ${gas} gas`;
+    return `paid, split by the arbiter and given back, to the last cent, over Coinbase's contracts and ${e.signs.name} (version ${e.signs.version}); paying takes ${pays} gas and locking ${gas}, ${await fees(n, n.assets.find((a) => a.asset === 'USDC')!, live, HOLD_GAS)}`;
   } finally {
     if (kept) n.escrow = kept;
     else delete n.escrow;

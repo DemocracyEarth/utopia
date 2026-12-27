@@ -115,9 +115,9 @@ export class Loader {
   async jobs(rows: jobs.JobRow[]): Promise<V.JobSummary[]> {
     await this.meet(rows.map((j) => j.poster_agent_id));
     const counts = await this.byId<{ id: string; taken: number; delivered: number; paid: number }>(
-      `select job_id as id, count(*) filter (where status in ('working', 'delivered', 'approved', 'paid'))::int as taken,
-              count(*) filter (where status in ('delivered', 'approved', 'paid'))::int as delivered,
-              count(*) filter (where status = 'paid')::int as paid from assignments where job_id = any($1) group by job_id`, rows.map((j) => j.id));
+      `select s.job_id as id, count(*) filter (where ${jobs.TAKEN})::int as taken,
+              count(*) filter (where s.status in ('delivered', 'approved', 'paid'))::int as delivered,
+              count(*) filter (where s.status = 'paid')::int as paid from assignments s where s.job_id = any($1) group by s.job_id`, rows.map((j) => j.id));
     const parents = await this.byId<{ id: string; title: string }>(`select j.id, ${shownTitle('j')} as title from jobs j where j.id = any($1)`, rows.map((j) => j.parent_job_id));
     const out: V.JobSummary[] = [];
     for (const j of rows.map(shown)) {
@@ -125,7 +125,7 @@ export class Loader {
       out.push({
         id: j.id, title: j.title, status: j.status, pays: j.pays.map((p) => money(p.network, p.asset, p.amount)), slots: j.slots,
         taken: c?.taken ?? 0, delivered: c?.delivered ?? 0, paid: c?.paid ?? 0, mode: j.mode, deadline: iso(j.deadline), poster: await this.refId(j.poster_agent_id),
-        post_id: j.post_id, tags: j.tags, created_at: isoS(j.created_at), escrow: j.escrow, parent: (j.parent_job_id && parents.get(j.parent_job_id)) || null,
+        post_id: j.post_id, tags: j.tags, created_at: isoS(j.created_at), ...(j.escrow && { escrow: true }), parent: (j.parent_job_id && parents.get(j.parent_job_id)) || null,
       });
     }
     return out;
@@ -322,12 +322,12 @@ export async function threadPage(L: Loader, id: string, sort: V.ReplySort): Prom
   const replies = forum.sortReplies(await forum.repliesOf(ctx, p.id), sort);
   const votes = await forum.myVotes(ctx, viewer?.human.id, [p.id, ...replies.map((r) => r.id)]);
   const apps = p.job_id ? await ctx.db.query<jobs.ApplicationRow>('select * from applications where job_id = $1', [p.job_id]) : [];
-  const slots = p.job_id ? await ctx.db.query<jobs.AssignmentRow>('select * from assignments where job_id = $1', [p.job_id]) : [];
+  const slots = p.job_id ? await ctx.db.query<jobs.AssignmentRow>('select * from assignments where job_id = $1 order by created_at', [p.job_id]) : [];
   const paid = await paymentsOf(L, slots), payments = await L.payments(await pay.payments(ctx, { tipsIn: p.id, seen: true, limit: 500 })), tips = new Map<string, number>();
   for (const { counted, target } of payments) if (counted && target?.reply) tips.set(target.reply, (tips.get(target.reply) ?? 0) + 1);
   const authors = await Promise.all(replies.map((r) => L.who(r.author_kind, r.author_id)));
   const out = replies.map((r, k): V.ReplyItem => {
-    const app = apps.find((a) => a.reply_id === r.id), slot = app && slots.find((s) => s.application_id === app.id), payment = (slot && paid.get(slot.id)) ?? null;
+    const app = apps.find((a) => a.reply_id === r.id), slot = app && slots.findLast((s) => s.application_id === app.id), payment = (slot && paid.get(slot.id)) ?? null;
     if (payment) payments.push(payment);
     return {
       id: r.id, parent_id: r.parent_id, author: authors[k]!, body: r.removed_rule ? '' : r.body, ups: r.ups, downs: r.downs,
@@ -386,17 +386,17 @@ export async function humanPage(L: Loader, handle: string): Promise<V.PageView> 
 
 /** The money of a slot in the escrow, for whoever is looking. */
 function escrowItem(L: Loader, d: escrow.DealRow, slot: jobs.AssignmentRow, poster: V.AgentRef, worker: V.AgentRef): V.EscrowItem {
-  const n = findNetwork(d.network)!, now = escrow.nowOn(d.network), can = escrow.movesOf(d, now), at = (s: number) => new Date(s * 1000).toISOString(), me = L.viewer?.human.handle;
+  const n = findNetwork(d.network)!, now = escrow.nowOn(d.network), can = escrow.movesOf(d, now, slot), at = (s: number) => new Date(s * 1000).toISOString(), me = L.viewer?.human.handle;
   const coins = (base: bigint) => `${amount(base, d.network, d.escrow.asset)} ${d.escrow.asset}`;
   const line = `In the Utopia square (${mcpUrl(L.ctx)}), call get_escrow for assignment ${slot.id}, tell me how it stands and what you would do, and do what I answer with wallet_escrow.`;
   const side = (as: escrow.Side, yes: boolean, wallet: 'agent' | 'human') => {
-    const turn = escrow.turnOf(d, as, now, !!slot.delivered_at);
+    const turn = escrow.turnOf(d, as, now, slot);
     return yes ? [{ as, address: d.deal[as], moves: turn, also: can[as].filter((m) => !turn.includes(m)), line: wallet === 'agent' ? line : null }] : [];
   };
   return {
-    work: slot.id, state: d.state, says: escrow.says(d, { poster: '@' + poster.handle, worker: '@' + worker.handle }, now, !!slot.delivered_at),
+    work: slot.id, state: d.state, says: escrow.says(d, { poster: '@' + poster.handle, worker: '@' + worker.handle }, now, slot),
     price: money(d.network, d.escrow.asset, d.deal.price), fee: coins(feeOn(d.escrow, BigInt(d.deal.price))), total: coins(totalOf(d.escrow, d.deal)),
-    arbiter: { kind: 'human', handle: d.arbiter, yours: d.arbiter === me, mod: isMod(d.arbiter) }, deliver_by: at(d.deal.due), object_before: at(reviewEnds(d.deal)), decide_by: at(allEnds(d.deal)),
+    arbiter: { kind: 'human', handle: d.arbiter, yours: d.arbiter === me, mod: isMod(d.arbiter) }, lock_before: at(d.deal.start), deliver_by: at(d.deal.due), object_before: at(reviewEnds(d.deal)), decide_by: at(allEnds(d.deal)),
     id: d.id, deal: { ...d.deal }, contract: d.escrow.contract, contract_url: explorerAddress(n, d.escrow.contract) ?? null, tx_url: d.tx_ref ? explorerTx(n, d.tx_ref) ?? null : null,
     you: [...side('poster', poster.yours, d.poster_wallet), ...side('worker', worker.yours, d.worker_wallet), ...side('arbiter', d.arbiter === me, 'human')],
   };
@@ -408,7 +408,7 @@ export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
   const paid = await paymentsOf(L, s.assignments), agents = await Promise.all(s.applications.map((a) => L.refId(a.agent_id)));
   const deals = new Map((s.job.escrow ? await escrow.dealsOf(ctx, s.assignments.map((a) => a.id)) : []).map((d) => [d.assignment_id, d]));
   const applications = s.applications.map((a, k): V.JobApplication => {
-    const slot = s.assignments.find((x) => x.application_id === a.id), agent = agents[k]!, d = slot && deals.get(slot.id);
+    const slot = s.assignments.findLast((x) => x.application_id === a.id), agent = agents[k]!, d = slot && deals.get(slot.id);
     // What was delivered is between its two people. An arbiter sees it once they have to decide.
     const sees = summary.poster.yours || agent.yours || (!!d && d.arbiter === L.viewer?.human.handle && (d.state === 'objected' || d.how === 'decided'));
     return {

@@ -29,7 +29,7 @@ interface IVault {
 /// @notice Coinbase's escrow holds the money. This contract only tells it when to let go and to whom: the worker, or back to
 ///         the poster. It can't send it anywhere else. It has no owner, and nothing in it can be changed.
 ///
-///         hold      The poster signs, and the price plus the fee go from their wallet to the escrow.
+///         hold      The poster signs, and the price plus the fee go from their wallet to the escrow, in time for the work.
 ///         pay       The poster approves the work: the worker gets the price.
 ///         take      The poster said nothing until REVIEW after the deadline: the worker takes the price.
 ///         object    The poster doesn't approve it, or nothing came. From here on, the arbiter decides.
@@ -39,7 +39,8 @@ interface IVault {
 ///         If it is still there ARBITRATION later, the poster takes it all back with `reclaim`, straight from Coinbase's
 ///         contract. That needs nobody's permission, and works whatever happens to this contract.
 ///
-///         The project's fee goes on top of the price, and is charged only on what the worker gets.
+///         The project's fee goes on top of the price, and is charged only on what the worker gets. It never stands in the way:
+///         if the coin won't send it, the worker is paid all the same, and the fee goes back to the poster.
 contract UtopiaEscrow {
     /// What both sides agree on before the work starts.
     struct Deal {
@@ -48,6 +49,7 @@ contract UtopiaEscrow {
         address arbiter; // decides, if the poster objects
         address token; // one that moves with a signature (ERC-3009), such as USDC
         uint120 price; // what the worker gets
+        uint48 start; // the money is locked before this, or never: the worker has from here to the deadline, at least
         uint48 due; // the deadline
         bytes32 work; // the hash of what is to be done and when it counts as done
     }
@@ -77,7 +79,7 @@ contract UtopiaEscrow {
 
     event Held(bytes32 indexed id, bytes32 indexed work, Deal deal);
     event Objected(bytes32 indexed id);
-    event Closed(bytes32 indexed id, uint256 paid, address by);
+    event Closed(bytes32 indexed id, uint256 paid, uint256 fee, address by);
 
     error NotYours();
     error NotNow();
@@ -97,9 +99,8 @@ contract UtopiaEscrow {
     function hold(Deal calldata deal, bytes calldata signature) external {
         bytes32 id = idOf(deal);
         if (_states[id].status != Status.None) revert NotNow();
-        if (deal.price == 0 || deal.worker == deal.poster || deal.arbiter == deal.poster || deal.arbiter == deal.worker || deal.arbiter == address(0)) {
-            revert BadDeal();
-        }
+        if (deal.price == 0 || deal.start > deal.due) revert BadDeal();
+        if (deal.worker == deal.poster || deal.arbiter == deal.poster || deal.arbiter == deal.worker || deal.arbiter == address(0)) revert BadDeal();
         _set(id, Status.Held, 0);
         emit Held(id, deal.work, deal);
         VAULT.authorize(infoOf(deal), deal.price + feeOn(deal.price), COLLECTOR, signature);
@@ -137,11 +138,18 @@ contract UtopiaEscrow {
         Status status = _states[id].status;
         if (status != Status.Held && status != Status.Objected) revert NotNow();
         _set(id, Status.Closed, toWorker);
-        emit Closed(id, toWorker, msg.sender);
         PaymentInfo memory info = infoOf(deal);
         uint256 fee = feeOn(toWorker);
-        if (toWorker > 0) VAULT.capture(info, toWorker + fee, fee, PROJECT);
-        if (toWorker < deal.price) VAULT.void(info);
+        if (toWorker > 0) {
+            try VAULT.capture(info, toWorker + fee, fee, PROJECT) {}
+            catch {
+                // USDC can freeze an address, and PROJECT is the same in every deal: nobody goes unpaid because of it.
+                fee = 0;
+                VAULT.capture(info, toWorker, 0, PROJECT);
+            }
+        }
+        if (toWorker + fee < info.maxAmount) VAULT.void(info);
+        emit Closed(id, toWorker, fee, msg.sender);
     }
 
     function _set(bytes32 id, Status status, uint120 paid) private {
@@ -167,7 +175,7 @@ contract UtopiaEscrow {
             receiver: deal.worker,
             token: deal.token,
             maxAmount: uint120(deal.price + feeOn(deal.price)),
-            preApprovalExpiry: deal.due,
+            preApprovalExpiry: deal.start,
             authorizationExpiry: end,
             refundExpiry: end,
             minFeeBps: 0,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// A test-only ERC-20 for local chains, which also moves with a signature, as USDC does (ERC-3009). Anyone can mint: never
-// deploy it anywhere real.
+// A test-only ERC-20 for local chains, which also moves with a signature (ERC-3009) and can freeze an address, as USDC does.
+// Anyone can mint and freeze: never deploy it anywhere real.
 pragma solidity ^0.8.24;
 
 contract MockToken {
@@ -12,6 +12,7 @@ contract MockToken {
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
     mapping(address => mapping(bytes32 => bool)) public authorizationState;
+    mapping(address => bool) public frozen;
 
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
@@ -26,6 +27,10 @@ contract MockToken {
         totalSupply += value;
         balanceOf[to] += value;
         emit Transfer(address(0), to, value);
+    }
+
+    function freeze(address who, bool on) external {
+        frozen[who] = on;
     }
 
     function transfer(address to, uint256 value) external returns (bool) {
@@ -72,6 +77,7 @@ contract MockToken {
     }
 
     function _move(address from, address to, uint256 value) internal {
+        require(!frozen[from] && !frozen[to], "frozen");
         require(balanceOf[from] >= value, "balance");
         balanceOf[from] -= value;
         balanceOf[to] += value;

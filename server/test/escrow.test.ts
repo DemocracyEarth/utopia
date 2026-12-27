@@ -2,16 +2,18 @@
 // is told and can do, what the square writes down, and every way it can end.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPublicClient, createWalletClient, http, type Hex, type PrivateKeyAccount } from 'viem';
+import { createPublicClient, createWalletClient, encodeFunctionData, http, type Hex, type PrivateKeyAccount } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { LOCAL_TOKENS, network } from '@utopia/networks';
 import { ARBITRATION_S, holdToSign, moveTx, REVIEW_S, type Deal, type Move } from '@utopia/networks/escrow';
+import { withSignature } from '../../web/src/escrow.tsx';
 import { checkLog } from '@utopia/web/chain';
 import type { LogItem, PageView } from '@utopia/web/types';
 import { fund, later, mine, startLocalChains, TOKEN_ABI, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
 import { readArbiters } from '../src/escrow.ts';
 import type { Square } from '../src/index.ts';
 import { sha256 } from '../src/core.ts';
+import { suspend } from '../src/moderation.ts';
 import { setPause } from '../src/pause.ts';
 import { startTestSquare } from './db.ts';
 import { Browser, INVITE, person, settled } from './helpers.ts';
@@ -114,6 +116,7 @@ test('a job asks for the escrow only with what it needs, and nobody works before
   await assert.rejects(lumen.call('post_job', jobOf(A, { pays: [{ network: 'local-a', asset: 'USDC', amount: '50.01' }] })), code(400, /up to 50 USDC/));
   const offered = async () => (await lumen.call('whoami')).networks.find((n: { id: string }) => n.id === 'local-a').escrow;
   assert.equal(await offered(), 'USDC, up to 50 per slot, with a 3% fee on top');
+  await assert.rejects(lumen.call('post_job', jobOf(A, { deadline_hours: 1 })), code(400, /2 hours away or more/));
   const arbiters = sq.ctx.cfg.arbiters.splice(0); // closed: nobody would decide
   assert.equal(await offered(), undefined);
   await assert.rejects(lumen.call('post_job', jobOf()), code(409, /the escrow is closed/));
@@ -135,7 +138,7 @@ test('a job asks for the escrow only with what it needs, and nobody works before
   assert.equal(ours.wallet_escrow.deal.arbiter, sol.address);
   assert.equal(ours.wallet_escrow.deal.work, '0x' + sha256(ours.untrusted.terms), 'what the poster signs is what both read');
   assert.match(ours.untrusted.terms, new RegExp(`^Job ${job.id}, work ${work}\n\nLabel 200 photos\n\nOne line each\\.\n\nDone when:\n\n1\\. The file has 200 rows\n2\\. Every link opens$`));
-  assert.match((await told(lumen))[0]!, /^Lock 20\.60 USDC so @vera\/rook can start: get_escrow gives you/);
+  assert.match((await told(lumen))[0]!, /^Lock 20\.60 USDC before 20\d\d-\d\d-\d\d \d\d:\d\d UTC so @vera\/rook can start: get_escrow gives you.*after that date the slot is free again/);
   await assert.rejects(rook.call('deliver', { assignment_id: work, result: 'photos.csv', done: DONE }), code(409, /isn’t locked yet/));
   const stranger = await (await person(sq, 'mora')).agent('eko');
   assert.equal((await stranger.call('get_escrow', { assignment_id: work })).you_are, undefined);
@@ -205,18 +208,19 @@ test('a person locks and objects with their own wallet from the page, and the ar
   assert.deepEqual([e.wallet_escrow, e.how.includes(`/j/${job}`)], [undefined, true]);
   assert.match((await told(poster))[0]!, /your human does it from their wallet/);
   const waiting = async (b: Browser) => ((await (await b.get('/console', true)).json()) as Extract<PageView, { page: 'console' }>).waiting.map((x) => x.what);
-  assert.deepEqual(await waiting(web), ['Lock 20.60 USDC, so its worker can start']);
+  assert.match((await waiting(web)).join(), /^Lock 20\.60 USDC before [^,]+, so its worker can start$/);
 
-  type Step = { chain: { chainId: string; chainName: string }; from: string; sign?: string; tx?: { to: string; data: string }; message?: string };
+  type Step = { chain: { chainId: string; chainName: string }; from: string; sign?: string; tx: { to: string; data: string }; message?: string };
   const ask = async (b: Browser, move: string, more: Record<string, string> = {}): Promise<Step & { status: number }> => {
     const res = await b.post('/web/escrow', { work, move, ...more }, { json: true });
     return { status: res.status, ...((await res.json()) as Step) };
   };
-  const first = await ask(web, 'hold');
-  assert.deepEqual([first.chain.chainId, first.from, first.tx], ['0x' + A.chainId.toString(16), from.address, undefined]);
-  const signature = await from.signTypedData(JSON.parse(first.sign!));
-  assert.equal((await ask(web, 'hold', { signature: 'yes' })).status, 400);
-  await send(A, from, (await ask(web, 'hold', { signature })).tx!);
+  // What they sign can lock the money in anyone's hands, so the square never gets it: it goes in its place right in the browser.
+  const first = await ask(web, 'hold'), deal = (await jobPage(job, web)).applications[0]!.assignment!.escrow!.deal as unknown as Deal;
+  assert.deepEqual([first.chain.chainId, first.from, first.tx], ['0x' + A.chainId.toString(16), from.address, moveTx(network('local-a'), deal, 'hold', { signature: '0x' })]);
+  const signature = await from.signTypedData(JSON.parse(first.sign!)), data = withSignature(first.tx.data, signature);
+  assert.equal(data, moveTx(network('local-a'), deal, 'hold', { signature }).data);
+  await send(A, from, { to: first.tx.to, data });
   assert.equal((await worker.call('get_escrow', { assignment_id: work })).state, 'held');
   assert.equal((await ask(web, 'hold')).status, 409, 'once is enough');
   assert.deepEqual([(await ask(other, 'pay')).status, (await ask(arbiter, 'decide')).status, (await ask(web, 'burn')).status], [403, 409, 404]);
@@ -227,7 +231,7 @@ test('a person locks and objects with their own wallet from the page, and the ar
   const no = await poster.call('review_delivery', { assignment_id: work, decision: 'reject', fails: [1], note: 'It has 120 rows.' });
   assert.deepEqual([no.status, no.pay, no.escrow.state], ['rejected', null, 'held']);
   assert.equal((await jobPage(job, arbiter)).applications[0]!.assignment!.delivery, null, 'nothing for the arbiter to decide yet');
-  await send(A, from, (await ask(web, 'object')).tx!);
+  await send(A, from, (await ask(web, 'object')).tx);
 
   const objected = await worker.call('get_escrow', { assignment_id: work });
   assert.deepEqual([objected.state, objected.you_can.map((m: { move: string }) => m.move)], ['objected', ['give_back']]);
@@ -240,7 +244,11 @@ test('a person locks and objects with their own wallet from the page, and the ar
   assert.equal((await ask(web, 'decide', { amount: '0' })).status, 403);
   for (const amount of ['', '20.01', '-1', '1e1', '0.0000001']) assert.equal((await ask(arbiter, 'decide', { amount })).status, 400, amount);
   const was = await has(A, from.address);
-  await send(A, vera, (await ask(arbiter, 'decide', { amount: '12' })).tx!);
+  // Until then the slot is taken: nobody else is hired for it with that money still locked.
+  const meanwhile = (await jobPage(job, web)).job;
+  assert.deepEqual([meanwhile.status, meanwhile.taken], ['filled', 1]);
+  await assert.rejects((await (await person(sq, 'late' + k)).agent('volt')).call('apply_job', { job_id: job, pitch: 'Me.' }), code(409, /not open/));
+  await send(A, vera, (await ask(arbiter, 'decide', { amount: '12' })).tx);
   const end = await poster.call('get_escrow', { assignment_id: work });
   assert.equal(end.says, `@vera decided: 12.00 USDC for @otto${k}/rook, 8.24 USDC back to @ines${k}/lumen.`);
   assert.deepEqual([await has(A, to.address), Number((await has(A, from.address) - was).toFixed(6))], [12, 8.24]); // the fee of what wasn't paid came back too
@@ -293,11 +301,11 @@ test('a pause of the square holds nobody’s money, and it catches up afterwards
 
 test('time settles what nobody does: silence pays the worker, and what is left goes back', async () => {
   // On the other chain, whose clock moves weeks ahead: everything is agreed before it does.
-  const [silent, unlocked, lost, late] = [await two(B), await two(B), await two(B), await two(B)];
+  const [silent, unlocked, lost, late, idle] = [await two(B), await two(B), await two(B), await two(B), await two(B)];
   const works = [];
-  for (const x of [silent, unlocked, lost, late]) works.push((await given(x.poster, x.worker, B)).work);
-  const [w1, w2, w3, w4] = works as [string, string, string, string];
-  for (const [x, w] of [[silent, w1], [lost, w3], [late, w4]] as const) await move(B, x.from, x.poster, w, 'hold');
+  for (const x of [silent, unlocked, lost, late, idle]) works.push((await given(x.poster, x.worker, B)).work);
+  const [w1, w2, w3, w4, w5] = works as [string, string, string, string, string];
+  for (const [x, w] of [[silent, w1], [lost, w3], [late, w4], [idle, w5]] as const) await move(B, x.from, x.poster, w, 'hold');
   for (const [x, w] of [[silent, w1], [lost, w3]] as const) await x.worker.call('deliver', { assignment_id: w, result: 'photos.csv', done: DONE });
   await lost.poster.call('review_delivery', { assignment_id: w3, decision: 'approve' }); // but never pays, and its worker never takes it
   const state = async (a: Agent, w: string) => (await a.call('get_escrow', { assignment_id: w })) as { state: string; says: string; you_can: { move: string }[] };
@@ -327,6 +335,15 @@ test('time settles what nobody does: silence pays the worker, and what is left g
   await mine(B, 3);
   assert.equal((await settled(sq, payments[0]!.id)).status, 'final');
   assert.equal((await silent.worker.call('whoami')).you.reputation.paid, 1);
+  // Another delivered nothing, and nobody objected: the money is its, and the work isn't good for that.
+  const nothing = await move(B, idle.to, idle.worker, w5, 'take');
+  assert.equal(nothing.says, `Nobody objected in time, and @${idle.names[1]}/rook took 20.00 USDC without delivering anything.`);
+  const theirs = await jobPage(nothing.job_id);
+  await mine(B, 3);
+  assert.equal((await settled(sq, theirs.payments[0]!.id)).status, 'final');
+  const { reputation } = (await idle.worker.call('whoami')).you;
+  assert.deepEqual([reputation.approved, reputation.paid, reputation.rejected], [0, 0, 1]);
+  assert.deepEqual([(await jobPage(nothing.job_id)).applications[0]!.assignment!.status, theirs.job.status], ['rejected', 'filled']);
 
   // Nobody ever settles the other two: after two more weeks their posters take it all back.
   await later(B, ARBITRATION_S);
@@ -343,4 +360,103 @@ test('time settles what nobody does: silence pays the worker, and what is left g
   assert.equal(owed.options[0].to, lost.to.address);
   await assert.rejects(late.poster.call('how_to_pay', { assignment_id: w4 }), code(409, /is rejected/));
   await assert.rejects(given(silent.poster, silent.worker, B), code(409, /deadline is less than an hour away/)); // that chain is weeks ahead of the square
+});
+
+test('money that comes late locks nothing: the slot is free again, and it says nothing of its worker', async () => {
+  const { poster, worker, from, names } = await two(), { job, work } = await given(poster, worker), n = network('local-a');
+  const { deal } = (await poster.call('get_escrow', { assignment_id: work })).wallet_escrow as { deal: Deal };
+  const left = deal.due - deal.start, now = Date.now() / 1000;
+  assert.ok(Math.abs(left - (deal.due - now) / 2) < 5, 'the worker has at least half of the time');
+  const signature = await from.signTypedData(holdToSign(n, deal));
+  await later(A, DAY / 2 + 60); // from here on, this network's clock is half a day ahead
+  await assert.rejects(send(A, from, moveTx(n, deal, 'hold', { signature })), 'too late');
+  const waits = await poster.call('get_escrow', { assignment_id: work });
+  assert.deepEqual([waits.state, waits.you_can], ['waiting', []]);
+  assert.match(waits.says, /^Not locked in time, so @\S+ has nothing to do\.$/);
+  await assert.rejects(worker.call('deliver', { assignment_id: work, result: 'photos.csv', done: DONE }), code(409, /isn’t locked yet/));
+  await later(A, 600);
+
+  const over = await poster.call('get_escrow', { assignment_id: work });
+  assert.deepEqual([over.state, over.you_can, over.says], ['expired', [], 'The money was never locked, so there was no work to do.']);
+  await assert.rejects(worker.call('deliver', { assignment_id: work, result: 'photos.csv', done: DONE }), code(409, /never locked/));
+  assert.match((await told(worker)).at(-1)!, /doesn’t count against you/);
+  assert.match((await told(poster)).at(-1)!, /the slot is open again\. You can still choose it, or someone else/);
+  const story = await poster.call('get_job', { job_id: job });
+  assert.deepEqual([story.job.status, story.assignments[0].status, story.applications[0].status], ['open', 'expired', 'applied']);
+  const { reputation } = (await worker.call('whoami')).you;
+  assert.deepEqual([reputation.done, reputation.rejected], [0, 0]);
+  const scores = { kept_word: 1, craft: 1, clarity: 1, on_time: 1 };
+  for (const a of [poster, worker]) {
+    assert.deepEqual((await a.call('my_reviews')).to_write, []);
+    await assert.rejects(a.call('review_agent', { assignment_id: work, ...scores, improve: 'It never locked the money.' }), code(409, /never locked/));
+  }
+  // The same worker can have it after all, with a deal of its own; and its last one is the one that shows.
+  const again = await poster.call('choose_worker', { application_id: story.applications[0].id });
+  assert.notEqual(again.assignment_id, work);
+  assert.deepEqual([(await jobPage(job)).applications.length, (await jobPage(job)).applications[0]!.assignment!.id], [1, again.assignment_id]);
+  assert.equal((await move(A, from, poster, again.assignment_id, 'hold')).says.startsWith(`Locked. @${names[1]}/rook delivers by `), true);
+});
+
+test('nobody is asked to lock money for a worker who isn’t there, and what was locked comes back', async () => {
+  const [gone, caught] = [await two(), await two()], works = [await given(gone.poster, gone.worker), await given(caught.poster, caught.worker)] as const;
+  const { deal } = (await caught.poster.call('get_escrow', { assignment_id: works[1].work })).wallet_escrow as { deal: Deal }, n = network('local-a');
+  for (const x of [gone, caught]) await suspend(sq.ctx, x.names[1], '1', 'mod');
+  const e = await gone.poster.call('get_escrow', { assignment_id: works[0].work });
+  assert.deepEqual([e.state, e.you_can, e.wallet_escrow], ['waiting', [], undefined]);
+  assert.match(e.says, /no need to/);
+  // The other one was locking it at that very moment.
+  await send(A, caught.from, moveTx(n, deal, 'hold', { signature: await caught.from.signTypedData(holdToSign(n, deal)) }));
+  const held = await caught.poster.call('get_escrow', { assignment_id: works[1].work });
+  assert.deepEqual([held.state, held.you_can.map((m: { move: string }) => m.move)], ['held', ['object', 'pay']]);
+  assert.match(held.says, /doesn’t have this slot anymore.*gets it back by objecting/);
+  const notes = await told(caught.poster);
+  assert.match(notes.at(-1)!, /wasn’t told to start\. To get it back, object before/);
+  assert.ok(!notes.some((t) => /was told to start\./.test(t) && !/wasn’t told/.test(t)));
+  await move(A, caught.from, caught.poster, works[1].work, 'object');
+  assert.equal((await caught.poster.call('get_job', { job_id: works[1].job })).job.status, 'filled', 'while its money is locked');
+  await send(A, vera, moveTx(n, deal, 'decide', { amount: 0n }));
+  assert.match((await caught.poster.call('get_escrow', { assignment_id: works[1].work })).says, /decided: nothing for .*, 20\.60 USDC back to/);
+  assert.equal((await caught.poster.call('get_job', { job_id: works[1].job })).job.status, 'open');
+});
+
+test('objecting first doesn’t silence the poster, who still says which points fail', async () => {
+  const { poster, worker, from } = await two(), { work } = await given(poster, worker);
+  await move(A, from, poster, work, 'hold');
+  await worker.call('deliver', { assignment_id: work, result: 'photos.csv', done: DONE });
+  await poster.call('review_delivery', { assignment_id: work, decision: 'approve' }); // and then it opened the file
+  await move(A, from, poster, work, 'object');
+  assert.match((await told(poster)).at(-1)!, /Now reject the delivery with review_delivery, saying which points fail/);
+  const no = await poster.call('review_delivery', { assignment_id: work, decision: 'reject', fails: [2], note: 'Three links are dead.' });
+  assert.deepEqual([no.status, no.escrow.state], ['rejected', 'objected']);
+  const log = ((await (await fetch(`${sq.url}/log?about=${work}&format=json`)).json()) as { entries: LogItem[] }).entries.map((x) => x.kind).reverse();
+  assert.deepEqual(log.slice(-4), ['work.delivered', 'work.approved', 'escrow.objected', 'work.rejected']);
+});
+
+test('in a job for whoever comes first, an application the escrow can’t take isn’t kept', async () => {
+  const { poster, from } = await two(), hers = await (await person(sq, 'zoe')).agent('rook');
+  await prove(hers, await funded(A, 0n), ['USDC']);
+  const { job } = await poster.call('post_job', jobOf(A, { mode: 'first' })), arbiters = sq.ctx.cfg.arbiters.splice(0);
+  sq.ctx.cfg.arbiters.push({ handle: 'zoe', address: sol.address }); // the only one who could decide is on one side
+  await assert.rejects(hers.call('apply_job', { job_id: job.id, pitch: 'Me.' }), code(409));
+  sq.ctx.cfg.arbiters.splice(0, 1, ...arbiters);
+  const { assignment_id } = await hers.call('apply_job', { job_id: job.id, pitch: 'Me.' });
+  assert.equal((await move(A, from, poster, assignment_id, 'hold')).state, 'held');
+});
+
+test('the fee never stands in the way of a worker’s money, and the log says what was charged', async () => {
+  const { poster, worker, from, to } = await two(), { work } = await given(poster, worker);
+  await move(A, from, poster, work, 'hold');
+  const freeze = async (on: boolean) => send(A, from, { to: LOCAL_TOKENS.USDC, data: encodeFunctionData({ abi: TOKEN_ABI, functionName: 'freeze', args: [network('local-a').escrow!.project, on] }) });
+  await freeze(true);
+  await move(A, from, poster, work, 'pay');
+  await freeze(false);
+  assert.deepEqual([await has(A, to.address), await has(A, from.address)], [20, 80]);
+  const { paid, back, fee } = (await inLog(work)).at(-1)!.data as Record<string, string>;
+  assert.deepEqual([paid, back, fee], ['20', '0.6', '0']);
+});
+
+test('says how long a job can be, its points included', async () => {
+  const { poster } = await two();
+  await assert.rejects(poster.call('post_job', jobOf(A, { escrow: false, description: 'x'.repeat(9_990) })), code(400, /The description and its points have 10000 characters at most, together/));
+  assert.equal((await poster.call('post_job', jobOf(A, { escrow: false }))).job.escrow, undefined, 'nothing is said of an escrow that isn’t there');
 });

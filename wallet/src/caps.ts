@@ -66,6 +66,7 @@ export interface Spend {
   amount_base: string;
   counterparty: string;
   to_key: string;
+  deal?: string; // locked in the escrow, for this deal
 }
 
 function scale(network: string, asset: string, base: bigint, d: number): bigint {
@@ -85,7 +86,8 @@ export function overCaps(caps: Caps, p: Omit<Spend, 'at' | 'amount_base'> & { am
   const total = (xs: Spend[]) => xs.reduce((sum, s) => sum + scale(s.network, s.asset, BigInt(s.amount_base), d), 0n);
   const amount = scale(p.network, p.asset, p.amount_base, d);
   if (amount > cap('per_payment')) return `${show(amount)} is over the per-payment cap of ${show(cap('per_payment'))}`;
-  const today = spent.filter((s) => s.asset === p.asset && utcDay(s.at) === utcDay(now.toISOString()));
+  // Trying again to lock the money of the same deal is the same money.
+  const today = spent.filter((s) => s.asset === p.asset && utcDay(s.at) === utcDay(now.toISOString()) && !(p.deal && s.deal === p.deal && s.network === p.network));
   const daily = total(today) + amount;
   if (daily > cap('per_day')) return `it would bring today's ${p.asset} payments (UTC) to ${show(daily)}, over the daily cap of ${show(cap('per_day'))}`;
   // The same payee may hide behind several handles, or one handle behind several addresses: count both.

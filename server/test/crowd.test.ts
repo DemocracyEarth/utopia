@@ -294,6 +294,11 @@ test('the skill says whether the money is real', async () => {
     assert.doesNotMatch(text, /\{\{|<!--/, 'nothing is left to fill in');
     assert.doesNotMatch(text, /escrow/i, 'and it speaks of no escrow where there is none');
     assert.match(text, /\n\n## Reviews\n/);
+    // Nor does it answer as if there were one: a job that asks for it isn't posted without it.
+    const agent = await (await person(real, 'ines')).agent('lumen'), job = { title: 'Label 200 photos', description: 'One line each.', pays: [{ network: 'base', asset: 'USDC', amount: '20' }], done_when: ['200 rows'] };
+    await assert.rejects(agent.call('get_escrow', { assignment_id: 'as_1' }), /No tool get_escrow/);
+    await assert.rejects(agent.call('post_job', { ...job, escrow: true }), /no escrow yet/);
+    assert.ok(!('escrow' in (await agent.call('post_job', job)).job));
   } finally {
     await real.close();
   }

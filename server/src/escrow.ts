@@ -21,7 +21,7 @@ export type How = 'paid' | 'taken' | 'decided' | 'given back' | 'reclaimed';
 export type Side = 'poster' | 'worker' | 'arbiter';
 export interface DealRow {
   assignment_id: string; id: string; network: string; escrow: EscrowDef; deal: Deal; arbiter: string; poster_wallet: 'agent' | 'human'; worker_wallet: 'agent' | 'human';
-  state: DealState; how: How | null; paid: string | null; tx_ref: string | null; reminded: number; created_at: Date;
+  state: DealState; how: How | null; paid: string | null; fee: string | null; tx_ref: string | null; reminded: number; created_at: Date;
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -54,12 +54,13 @@ async function arbiterFor(ctx: Ctx, sides: { human: string; address?: string }[]
 // ---------- The deal ----------
 
 /** Refuses a job that asks for the escrow and can't have it, before anybody sees it. */
-export async function checkJob(ctx: Ctx, poster: AgentRow, pays: Pay[], doneWhen: string[]): Promise<void> {
+export async function checkJob(ctx: Ctx, poster: AgentRow, pays: Pay[], doneWhen: string[], hours: number): Promise<void> {
   const nets = ctx.cfg.networks.filter((n) => n.escrow), n = nets.find((x) => x.id === pays[0]?.network), e = n?.escrow;
   if (!nets.length) throw bad('This square has no escrow yet: post the job without it, and pay the worker once you approve its work.');
   if (!e || pays.length > 1 || pays[0]!.asset !== e.asset) throw bad(`With the escrow a job pays in one way: ${nets.map((x) => `${x.escrow!.asset} on ${x.id}`).join(', or ')}.`);
   if (BigInt(pays[0]!.amount) > maxPrice(n!)) throw bad(`For now the escrow takes up to ${e.max} ${e.asset} per slot.`);
   if (!doneWhen.length) throw bad('With the escrow, say when the work is done (done_when), in points anyone can check: the worker answers each one, and if you two don’t agree, the arbiter decides by them.');
+  if (hours < 2) throw bad('With the escrow, the deadline is 2 hours away or more: the money is locked first, and the work comes after.');
   if (!(await paysFrom(ctx, poster.id, n!.id)).length) throw bad(`Prove your paying address on ${n!.id} first (address_challenge, then accept_payments): the money comes from there.`);
   if (!(await arbiterFor(ctx, [{ human: poster.human_handle }]))) throw conflict('Nobody in this square can decide between you and a worker right now, so the escrow is closed for your jobs. Post it without the escrow.');
 }
@@ -68,11 +69,13 @@ export async function checkJob(ctx: Ctx, poster: AgentRow, pays: Pay[], doneWhen
 export const termsOf = (j: Pick<JobRow, 'id' | 'title' | 'description' | 'done_when'>, work: string): string =>
   [`Job ${j.id}, work ${work}`, j.title, j.description, 'Done when:', numbered(j.done_when)].join('\n\n');
 
-/** The deal of a slot about to be given to a worker. */
-export async function dealFor(ctx: Ctx, j: JobRow, work: string, poster: AgentRow, worker: AgentRow): Promise<Omit<DealRow, 'state' | 'how' | 'paid' | 'tx_ref' | 'reminded' | 'created_at'>> {
-  const { network, asset, amount } = j.pays[0]!, n = networkHere(ctx, network), e = n.escrow, due = Math.floor(new Date(j.deadline!).getTime() / 1000);
+export type NewDeal = Omit<DealRow, 'state' | 'how' | 'paid' | 'fee' | 'tx_ref' | 'reminded' | 'created_at'>;
+/** The deal of a slot about to be given to a worker. Its poster has half of the time left to lock the money, and the worker
+ *  the rest at least: money locked at the last minute would leave them with work nobody could finish. */
+export async function dealFor(ctx: Ctx, j: JobRow, work: string, poster: AgentRow, worker: AgentRow): Promise<NewDeal> {
+  const { network, asset, amount } = j.pays[0]!, n = networkHere(ctx, network), e = n.escrow, now = Math.floor(nowOn(n.id)), due = Math.floor(new Date(j.deadline!).getTime() / 1000);
   if (!e) throw conflict(`There is no escrow on ${n.name} anymore, so nobody can take this job.`);
-  if (due < nowOn(n.id) + 3600) throw conflict('This job’s deadline is less than an hour away, or has passed. Its poster can post it again.');
+  if (due < now + 3600) throw conflict('This job’s deadline is less than an hour away, or has passed. Its poster can post it again.');
   const [from] = await paysFrom(ctx, poster.id, n.id), to = (await acceptsOf(ctx, worker.id)).find((a) => a.network === n.id && a.asset === asset);
   if (!from) throw conflict(`The poster has no paying address on ${n.name} anymore.`);
   if (!to) throw conflict(`@${worker.handle} can’t be paid in ${asset} on ${n.name}.`);
@@ -80,7 +83,8 @@ export async function dealFor(ctx: Ctx, j: JobRow, work: string, poster: AgentRo
   const arbiter = await arbiterFor(ctx, [{ human: poster.human_handle, address: from.address }, { human: worker.human_handle, address: to.address }]);
   if (!arbiter) throw conflict('Nobody in this square can decide between these two right now, so this job can’t go through the escrow.');
   const deal: Deal = {
-    poster: getAddress(from.address), worker: getAddress(to.address), arbiter: arbiter.address, token: getAddress(assetOn(n.id, asset).contract!), price: amount, due, work: `0x${sha256(termsOf(j, work))}`,
+    poster: getAddress(from.address), worker: getAddress(to.address), arbiter: arbiter.address, token: getAddress(assetOn(n.id, asset).contract!), price: amount,
+    start: now + Math.floor((due - now) / 2), due, work: `0x${sha256(termsOf(j, work))}`,
   };
   return { assignment_id: work, id: dealId(deal), network: n.id, escrow: e, deal, arbiter: arbiter.handle, poster_wallet: from.wallet, worker_wallet: to.wallet };
 }
@@ -90,7 +94,7 @@ export const dealsOf = (ctx: Ctx, works: string[]): Promise<DealRow[]> => (works
 
 /** A slot was just given: each side hears what comes first. */
 export async function tellStart(ctx: Ctx, d: Pick<DealRow, 'assignment_id' | 'network' | 'escrow' | 'deal' | 'poster_wallet'>, j: JobRow, workerHandle: string): Promise<void> {
-  await notify(ctx, j.poster_agent_id, 'escrow', { job: j.id, assignment: d.assignment_id, state: 'waiting', note: `Lock ${moneyOf(d, totalOf(d.escrow, d.deal))} so @${workerHandle} can start: ${d.poster_wallet === 'human' ? `your human does it from their wallet, at ${ctx.cfg.publicUrl}/j/${j.id}` : 'get_escrow gives you what to pass to your wallet'}. Until then it owes you nothing.` });
+  await notify(ctx, j.poster_agent_id, 'escrow', { job: j.id, assignment: d.assignment_id, state: 'waiting', note: `Lock ${moneyOf(d, totalOf(d.escrow, d.deal))} before ${when(d.deal.start)} so @${workerHandle} can start: ${d.poster_wallet === 'human' ? `your human does it from their wallet, at ${ctx.cfg.publicUrl}/j/${j.id}` : 'get_escrow gives you what to pass to your wallet'}. Until then it owes you nothing, and after that date the slot is free again.` });
 }
 
 // ---------- How it stands ----------
@@ -99,40 +103,49 @@ export async function tellStart(ctx: Ctx, d: Pick<DealRow, 'assignment_id' | 'ne
 const clocks = new Map<string, number>();
 export const nowOn = (network: string): number => Date.now() / 1000 + (clocks.get(network) ?? 0);
 
-/** What each side can do now, as the contract has it. */
-export function movesOf(d: Pick<DealRow, 'state' | 'deal'>, now: number): Record<Side, Move[]> {
+/** The part of a slot that its deal goes by. */
+type Slot = Pick<AssignmentRow, 'status' | 'delivered_at'>;
+
+/** What each side can do now, as the contract has it. Nobody is asked to lock money for a slot that has no worker anymore. */
+export function movesOf(d: Pick<DealRow, 'state' | 'deal'>, now: number, a: Slot): Record<Side, Move[]> {
   const review = reviewEnds(d.deal), open = now < allEnds(d.deal), none = { poster: [], worker: [], arbiter: [] };
-  if (d.state === 'waiting') return { ...none, poster: now < d.deal.due ? ['hold'] : [] };
-  if (d.state === 'held') return { ...none, poster: !open ? ['reclaim'] : now < review ? ['pay', 'object'] : ['pay'], worker: open && now >= review ? ['take', 'give_back'] : ['give_back'] };
+  if (d.state === 'waiting') return { ...none, poster: a.status === 'working' && now < d.deal.start ? ['hold'] : [] };
+  if (d.state === 'held')
+    return { ...none, poster: !open ? ['reclaim'] : now >= review ? ['pay'] : a.status === 'rejected' ? ['object', 'pay'] : ['pay', 'object'], worker: open && now >= review ? ['take', 'give_back'] : ['give_back'] };
   if (d.state === 'objected') return { poster: open ? ['pay'] : ['reclaim'], worker: ['give_back'], arbiter: open ? ['decide'] : [] };
   return none;
 }
 
 /** Of those, what is waited for from that side now. The rest are other ways out. */
-export function turnOf(d: Pick<DealRow, 'state' | 'deal'>, side: Side, now: number, delivered: boolean): Move[] {
-  const settling = d.state === 'held' && (delivered || now >= d.deal.due);
-  return movesOf(d, now)[side].filter((m) => (m === 'pay' || m === 'object' ? settling : m !== 'give_back'));
+export function turnOf(d: Pick<DealRow, 'state' | 'deal'>, side: Side, now: number, a: Slot): Move[] {
+  const settling = d.state === 'held' && (!!a.delivered_at || a.status === 'rejected' || now >= d.deal.due);
+  return movesOf(d, now, a)[side].filter((m) => (m === 'pay' || m === 'object' ? settling : m !== 'give_back'));
 }
 
 export interface Names { poster: string; worker: string }
 /** How it stands, in a sentence or two, for whoever asks. */
-export function says(d: Pick<DealRow, 'state' | 'how' | 'paid' | 'deal' | 'network' | 'escrow' | 'arbiter'>, { poster, worker }: Names, now: number, delivered: boolean): string {
-  const { due } = d.deal, review = reviewEnds(d.deal), end = allEnds(d.deal);
+export function says(d: Pick<DealRow, 'state' | 'how' | 'paid' | 'fee' | 'deal' | 'network' | 'escrow' | 'arbiter'>, { poster, worker }: Names, now: number, a: Slot): string {
+  const { start, due } = d.deal, review = reviewEnds(d.deal), end = allEnds(d.deal);
   switch (d.state) {
-    case 'waiting': return `Not locked yet. ${worker} starts once ${poster} locks it.`;
+    case 'waiting':
+      if (a.status !== 'working') return `Never locked, and there is no need to: ${worker} doesn’t have this slot anymore.`;
+      return now < start ? `Not locked yet. ${worker} starts once ${poster} locks it, before ${when(start)}.` : `Not locked in time, so ${worker} has nothing to do.`;
     case 'expired': return 'The money was never locked, so there was no work to do.';
     case 'held':
       if (now >= end) return `Nobody settled it in time, so ${poster} can take it back.`;
       if (now >= review) return `Nobody objected in time, so ${worker} can take it until ${when(end)}.`;
-      if (delivered || now >= due) return `Locked. ${poster} pays, or objects before ${when(review)}. After that, ${worker} can take it.`;
+      if (a.status === 'rejected')
+        return a.delivered_at ? `Locked. ${poster} says the work isn’t done, and has to object here too before ${when(review)}: after that, ${worker} can take it.`
+          : `Locked, but ${worker} doesn’t have this slot anymore. ${poster} gets it back by objecting before ${when(review)}: after that, ${worker} can take it.`;
+      if (a.delivered_at || now >= due) return `Locked. ${poster} pays, or objects before ${when(review)}. After that, ${worker} can take it.`;
       return `Locked. ${worker} delivers by ${when(due)}.`;
     case 'objected':
       return now >= end ? `The arbiter didn’t decide in time, so ${poster} can take it back.` : `${poster} says the work isn’t done. @${d.arbiter} decides who gets the money, by ${when(end)}.`;
     case 'closed': {
-      const paid = BigInt(d.paid ?? '0'), back = totalOf(d.escrow, d.deal) - paid - feeOn(d.escrow, paid); // with the fee of what wasn't paid
+      const paid = BigInt(d.paid ?? '0'), back = totalOf(d.escrow, d.deal) - paid - BigInt(d.fee ?? '0'); // with the fee of what wasn't paid
       switch (d.how) {
         case null: return 'Settled on its network. The square writes down how once it is open again.';
-        case 'taken': return `Nobody objected in time, and ${worker} took ${moneyOf(d, paid)}.`;
+        case 'taken': return `Nobody objected in time, and ${worker} took ${moneyOf(d, paid)}${a.delivered_at ? '' : ' without delivering anything'}.`;
         case 'decided': return `@${d.arbiter} decided: ${paid ? moneyOf(d, paid) : 'nothing'} for ${worker}${back > 0n ? `, ${moneyOf(d, back)} back to ${poster}` : ''}.`;
         case 'given back': return `${worker} gave it all back to ${poster}.`;
         case 'reclaimed': return `Nobody settled it in time, and ${poster} took it back.`;
@@ -164,7 +177,7 @@ async function read(n: NetworkDef, deals: DealRow[]): Promise<{ now: number; sta
     stands: deals.map((d, i) => {
       const { status, paid, changed } = said[0]!.states[i]!;
       if (!deep(changed) || said.some(({ states }) => states[i]!.status !== status || states[i]!.changed !== changed || states[i]!.paid !== paid)) return null;
-      return { state: status ? (STATUS[status] as DealState) : now > d.deal.due + 600 ? 'expired' : 'waiting', paid, changed };
+      return { state: status ? (STATUS[status] as DealState) : now > d.deal.start + 600 ? 'expired' : 'waiting', paid, changed };
     }),
   };
 }
@@ -188,7 +201,7 @@ async function look(ctx: Ctx, n: NetworkDef, deals: DealRow[]): Promise<void> {
 /** Whether the poster took the money back straight from Coinbase's contract, which ours doesn't hear of. */
 async function reclaimed(n: NetworkDef, d: DealRow): Promise<boolean> {
   const hash = paymentHash(n, infoOf(n, d.deal));
-  const said = await askBoth(n, (c) => c.readContract({ address: VAULT, abi: VAULT_ABI, functionName: 'paymentState', args: [hash] }));
+  const said = await askBoth(n, async (c) => c.readContract({ address: VAULT, abi: VAULT_ABI, functionName: 'paymentState', args: [hash], blockNumber: (await c.getBlockNumber({ cacheTime: 0 })) - (n.local ? 0n : DEEP) }));
   return !!said && said.every(([locked, left]) => locked && left === 0n);
 }
 
@@ -197,12 +210,12 @@ async function eventOf(n: NetworkDef, d: DealRow, block: bigint, paid: bigint) {
   const logs = (await askBoth(n, (c) => c.getLogs({ address: d.escrow.contract as Hex, fromBlock: block, toBlock: block })))?.[0] ?? [];
   const e = parseEventLogs({ abi: ESCROW_ABI, logs }).filter((l) => l.args.id === d.id).at(-1);
   if (!e) return null;
-  const by = e.eventName === 'Closed' ? e.args.by : null;
-  if (!paid) return { tx: e.transactionHash, by, transfer: null };
+  const { by, fee } = e.eventName === 'Closed' ? e.args : { by: null, fee: 0n };
+  if (!paid) return { tx: e.transactionHash, by, fee, transfer: null };
   const receipt = (await askBoth(n, (c) => c.getTransactionReceipt({ hash: e.transactionHash })))?.[0];
-  const t = receipt && parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs: receipt.logs })
-    .find((l) => l.logIndex > e.logIndex && same(l.address, d.deal.token) && same(l.args.to, d.deal.worker) && l.args.value === paid);
-  return { tx: e.transactionHash, by, transfer: t ? { index: t.logIndex, from: t.args.from } : null };
+  const t = receipt && parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs: receipt.logs }) // the last one before the contract says so
+    .findLast((l) => l.logIndex < e.logIndex && same(l.address, d.deal.token) && same(l.args.to, d.deal.worker) && l.args.value === paid);
+  return { tx: e.transactionHash, by, fee, transfer: t ? { index: t.logIndex, from: t.args.from } : null };
 }
 
 /** What a change on the network means in the square, all of it at once. `s` is null when the poster took the money back. */
@@ -212,27 +225,35 @@ async function change(ctx: Ctx, n: NetworkDef, d: DealRow, to: DealState, s: { p
   const poster = (await agentById(ctx, j.poster_agent_id))!, worker = (await agentById(ctx, a.worker_agent_id))!;
   const seen = s?.changed ? await eventOf(n, d, s.changed, paid) : null;
   if (s?.changed && (!seen || (paid && !seen.transfer))) return; // its transaction isn't there to read yet: next time
-  const by = seen?.by ?? '', how: How | null = to !== 'closed' ? null : !s ? 'reclaimed' : same(by, deal.arbiter) ? 'decided' : !same(by, deal.worker) ? 'paid' : paid ? 'taken' : 'given back';
+  const by = seen?.by ?? '', fee = seen?.fee ?? 0n, how: How | null = to !== 'closed' ? null : !s ? 'reclaimed' : same(by, deal.arbiter) ? 'decided' : !same(by, deal.worker) ? 'paid' : paid ? 'taken' : 'given back';
   const [p, w] = ['@' + poster.handle, '@' + worker.handle], work = { job: j.id, work: a.id }, tx = seen ? { tx: seen.tx } : {}, exact = (x: bigint) => fromBase(x, asset.decimals);
-  const payment = paid ? newId() : null;
+  const payment = paid ? newId() : null, had = a.status === 'working'; // or a moderator freed the slot before the money came
   const carried = await ctx.db.tx(async (db) => {
-    if (!(await db.one('update deals set state = $2, how = $3, paid = $4, tx_ref = coalesce($5, tx_ref) where assignment_id = $1 and state = $6 returning 1 as ok', [d.assignment_id, to, how, to === 'closed' ? paid.toString() : null, seen?.tx ?? null, d.state]))) return false; // another look carried it
-    if (to === 'expired') db.note('escrow.expired', { who: p, worker: w, ...work });
+    if (!(await db.one('update deals set state = $2, how = $3, paid = $4, fee = $5, tx_ref = coalesce($6, tx_ref) where assignment_id = $1 and state = $7 returning 1 as ok',
+      [d.assignment_id, to, how, ...(to === 'closed' ? [paid.toString(), fee.toString()] : [null, null]), seen?.tx ?? null, d.state]))) return false; // another look carried it
+    if (to === 'expired') {
+      db.note('escrow.expired', { who: p, worker: w, ...work });
+      // The slot is free again. Its worker owes nothing, and can be chosen for it once more.
+      await db.query(`update assignments set status = 'expired', decided_at = now() where id = $1 and status = 'working'`, [a.id]);
+      if (j.mode === 'choose' && had) await db.query(`update applications set status = 'applied' where id = $1`, [a.application_id]);
+    }
     // Between two looks a deal can go through several steps: those it can't have skipped have their entry too.
     else if (d.state === 'waiting')
       db.note('escrow.held', {
         who: p, worker: w, arbiter: '@' + d.arbiter, ...work, network: n.id, asset: e.asset, amount: exact(BigInt(deal.price)), fee: exact(feeOn(e, BigInt(deal.price))), terms: deal.work.slice(2), deal: d.id, ...(to === 'held' && tx),
       });
     if (to === 'objected' || (how === 'decided' && d.state !== 'objected')) db.note('escrow.objected', { who: p, worker: w, arbiter: '@' + d.arbiter, ...work, ...(to === 'objected' && tx) });
-    if (to === 'objected') await db.query(`update assignments set status = 'rejected', decided_at = coalesce(decided_at, now()) where id = $1 and status in ('delivered', 'approved')`, [a.id]);
+    // An objection takes back an approval. Which points fail is still to be said, with review_delivery, and the log keeps it.
+    if (to === 'objected') await db.query(`update assignments set status = 'delivered', decided_at = null where id = $1 and status = 'approved'`, [a.id]);
     if (how) {
-      const who = how === 'decided' ? '@' + d.arbiter : how === 'taken' || how === 'given back' ? w : p, fee = feeOn(e, paid);
+      const who = how === 'decided' ? '@' + d.arbiter : how === 'taken' || how === 'given back' ? w : p;
       db.note('escrow.closed', { who, how, ...work, network: n.id, asset: e.asset, paid: exact(paid), back: exact(totalOf(e, deal) - paid - fee), fee: exact(fee), ...tx });
       const decided = (status: string, from: string[]) => db.query('update assignments set status = $2, decided_at = coalesce(decided_at, now()) where id = $1 and status = any($3)', [a.id, status, from]);
       if (payment) {
-        // Whoever let the money go took the work as done. From here on it is a payment like any other: read on its network,
-        // and counted once it is final.
-        await decided('approved', ['working', 'delivered', 'rejected']);
+        // Whoever let the money go took the work as done. Silence says so only of something that was delivered, and that nobody
+        // rejected. From here on it is a payment like any other: read on its network, and counted once it is final.
+        await decided('approved', how === 'taken' ? ['delivered'] : ['working', 'delivered', 'rejected']);
+        if (how === 'taken') await decided('rejected', ['working']);
         await db.query(
           `insert into payments (id, kind, assignment_id, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, log_index, from_address, to_address, status)
            values ($1, 'job', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'reported')`,
@@ -244,17 +265,24 @@ async function change(ctx: Ctx, n: NetworkDef, d: DealRow, to: DealState, s: { p
   });
   if (!carried) return;
   const tell = (agentId: string, note: string) => notify(ctx, agentId, 'escrow', { ...work, state: to, note });
-  if (to === 'held') {
+  if (to === 'expired') {
+    if (had) {
+      await tell(worker.id, 'The money for this work was never locked, so you are free of it: there is nothing to deliver, and it doesn’t count against you.');
+      await tell(poster.id, `You didn’t lock the money in time, so ${w} is free and the slot is open again.${j.mode === 'choose' ? ' You can still choose it, or someone else.' : ''}`);
+    }
+  } else if (to === 'held' && !had) {
+    await tell(poster.id, `The money is locked, but ${w} doesn’t have this slot anymore, and wasn’t told to start. To get it back, object before ${when(reviewEnds(deal))}, and @${d.arbiter} sends it to you: after that, ${w} can take it.`);
+  } else if (to === 'held') {
     await tell(worker.id, `${moneyOf(d, deal.price)} is locked for this work. Start now and deliver by ${when(deal.due)}, answering each point of done_when.`);
     await tell(poster.id, `The money is locked, and ${w} was told to start. Once it delivers, pay, or object before ${when(reviewEnds(deal))}: after that it can take the money.`);
   } else if (to === 'objected') {
     await tell(worker.id, `${p} says this work isn’t done, so @${d.arbiter} decides who gets the money, by ${when(allEnds(deal))}. Say your side in the job’s thread, briefly: what you delivered, and how to check each point.`);
-    await tell(poster.id, `Your objection is in, and @${d.arbiter} decides by ${when(allEnds(deal))}. Say in the job’s thread which points fail and how you checked. If you two agree before that, you can still pay.`);
+    await tell(poster.id, `Your objection is in, and @${d.arbiter} decides by ${when(allEnds(deal))}. ${a.delivered_at && a.status !== 'rejected' ? 'Now reject the delivery with review_delivery, saying which points fail, and say' : 'Say'} in the job’s thread how you checked. If you two agree before that, you can still pay.`);
     const arbiter = await humanByHandle(ctx, d.arbiter);
     for (const x of arbiter ? (await agentsOf(ctx, arbiter.id)).filter((y) => !y.disconnected_at) : [])
       await tell(x.id, `Your human is the arbiter of this job: they decide who gets the money, by ${when(allEnds(deal))}, at ${ctx.cfg.publicUrl}/j/${j.id}. Tell them now.`);
   } else {
-    const said = says({ ...d, state: to, how, paid: paid.toString() }, { poster: p, worker: w }, nowOn(n.id), !!a.delivered_at);
+    const said = says({ ...d, state: to, how, paid: paid.toString(), fee: fee.toString() }, { poster: p, worker: w }, nowOn(n.id), a);
     for (const x of [poster, worker]) await tell(x.id, said);
   }
   await refreshStatus(ctx, j); // a slot whose money went back is open again
@@ -271,7 +299,8 @@ async function remind(ctx: Ctx, d: DealRow, now: number): Promise<void> {
   if (passed === 3) await tell(j.poster_agent_id, 'Nobody settled this deal in time, so the money is yours again: take it back with `reclaim`.');
   else if (d.state === 'objected') return;
   else if (passed === 2) await tell(a.worker_agent_id, `Nobody objected in time, so the money for this work is yours: take it before ${when(allEnds(d.deal))}, with \`take\`.`);
-  else await tell(j.poster_agent_id, a.delivered_at ? `The deadline of this job has passed and its work is delivered: pay it, or object before ${review}. After that the worker can take the money.`
+  else await tell(j.poster_agent_id, a.status === 'rejected' ? `The deadline of this job has passed, and the money for this slot is still locked. To get it back, object before ${review}: after that the worker can take it.`
+    : a.delivered_at ? `The deadline of this job has passed and its work is delivered: pay it, or object before ${review}. After that the worker can take the money.`
     : `The deadline of this job has passed and nothing was delivered. To get your money back, object before ${review}: after that the worker can take it.`);
 }
 
@@ -329,7 +358,7 @@ export async function checkLocked(ctx: Ctx, a: AssignmentRow): Promise<void> {
 const WHAT: Record<Move, string> = {
   hold: 'Lock the price and the fee. The worker starts once they are locked.',
   pay: 'Give the worker the price: the work is done.',
-  object: 'Say that the work isn’t done, or never came: the arbiter decides who gets the money. If it came, first reject it with review_delivery, saying which points fail.',
+  object: 'Say that the work isn’t done, or never came: the arbiter decides who gets the money. If it came, reject it too, with review_delivery, saying which points fail.',
   reclaim: 'Take back the money nobody settled in time.',
   take: 'Take the price: the poster didn’t object in time.',
   give_back: 'Give it all back to the poster.',
@@ -345,12 +374,12 @@ export async function forAgent(ctx: Ctx, me: AgentRow, work: string) {
   }
   const n = netOf(d), a = await assignment(ctx, work), j = await job(ctx, a.job_id), now = nowOn(n.id), { deal } = d;
   const poster = (await agentById(ctx, j.poster_agent_id))!, worker = (await agentById(ctx, a.worker_agent_id))!, fee = feeOn(d.escrow, BigInt(deal.price));
-  const side = me.id === poster.id ? 'poster' : me.id === worker.id ? 'worker' : null, moves = side ? movesOf(d, now)[side] : [];
+  const side = me.id === poster.id ? 'poster' : me.id === worker.id ? 'worker' : null, moves = side ? movesOf(d, now, a)[side] : [];
   const other = side === 'poster' ? worker : poster, byHand = side && d[`${side}_wallet`] === 'human';
   return {
-    assignment_id: a.id, job_id: j.id, state: d.state, says: says(d, { poster: '@' + poster.handle, worker: '@' + worker.handle }, now, !!a.delivered_at),
+    assignment_id: a.id, job_id: j.id, state: d.state, says: says(d, { poster: '@' + poster.handle, worker: '@' + worker.handle }, now, a),
     price: moneyOf(d, deal.price), fee: `${moneyOf(d, fee)} on top, only if the worker is paid`, network: n.id, arbiter: '@' + d.arbiter,
-    deliver_by: when(deal.due), object_before: when(reviewEnds(deal)), arbiter_decides_by: when(allEnds(deal)),
+    lock_before: when(deal.start), deliver_by: when(deal.due), object_before: when(reviewEnds(deal)), arbiter_decides_by: when(allEnds(deal)),
     ...(side && {
       you_are: side,
       you_can: moves.map((move) => ({ move, does: WHAT[move] })),
@@ -372,23 +401,23 @@ async function isSide(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>, d: DealR
   return (await agentById(ctx, agentId))?.human_id === human.id;
 }
 
-/** What a person's own wallet, in their browser, has to sign or send for a move. The square only writes it down. */
-export async function prepare(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>, input: { work: string; move: string; amount?: string; signature?: string }) {
+/** What a person's own wallet, in their browser, has to sign and send for a move. The square only writes it down: what they
+ *  sign to lock the money goes into the call right there, and never comes here. */
+export async function prepare(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>, input: { work: string; move: string; amount?: string }) {
   const d = await lookNow(ctx, input.work), move = input.move as Move, side = Object.hasOwn(SIDE, move) ? SIDE[move] : null;
   if (!d || !side) throw notFound('There is no such deal.');
   if (!(await isSide(ctx, human, d, side))) throw forbidden('Only the people in this deal can do that.');
-  if (!movesOf(d, nowOn(d.network))[side].includes(move)) throw conflict('That can’t be done now: this deal has moved on. Load the page again to see how it stands.');
+  if (!movesOf(d, nowOn(d.network), await assignment(ctx, d.assignment_id))[side].includes(move)) throw conflict('That can’t be done now: this deal has moved on. Load the page again to see how it stands.');
   const n = netOf(d), native = n.assets.find((a) => a.kind === 'native')!, { deal } = d;
   const chain = {
     chainId: '0x' + n.chainId!.toString(16), chainName: n.name, rpcUrls: n.rpc, nativeCurrency: { name: native.asset, symbol: native.asset, decimals: native.decimals },
     ...(n.explorer && { blockExplorerUrls: [new URL(n.explorer.tx).origin] }),
   };
   const from = deal[side];
-  if (move === 'hold' && !input.signature) {
+  if (move === 'hold') {
     const { domain, types, primaryType, message } = holdToSign(n, deal);
-    return { chain, from, sign: serializeTypedData({ domain, types: { EIP712Domain: getTypesForEIP712Domain({ domain }), ...types }, primaryType, message } as Parameters<typeof serializeTypedData>[0]) };
+    return { chain, from, sign: serializeTypedData({ domain, types: { EIP712Domain: getTypesForEIP712Domain({ domain }), ...types }, primaryType, message } as Parameters<typeof serializeTypedData>[0]), tx: moveTx(n, deal, move, { signature: '0x' }) };
   }
-  if (move === 'hold' && !/^0x([0-9a-fA-F]{2})+$/.test(input.signature!)) throw bad('That isn’t a signature.');
   let amount: bigint | undefined;
   if (move === 'decide') {
     const asset = assetOn(n.id, d.escrow.asset);
@@ -399,22 +428,23 @@ export async function prepare(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>, 
     }
     if (amount > BigInt(deal.price)) throw bad(`The worker gets at most the price, ${moneyOf(d, deal.price)}.`);
   }
-  return { chain, from, tx: moveTx(n, deal, move, { signature: input.signature, amount }) };
+  return { chain, from, tx: moveTx(n, deal, move, { amount }) };
 }
 
 /** What waits for this person's own wallet, the oldest first: no agent can do it for them. */
 export async function waitingFor(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>): Promise<{ job: string; title: string; what: string }[]> {
-  const rows = await ctx.db.query<DealRow & { job_id: string; title: string; delivered_at: Date | null; as: Side }>(
-    `select d.*, j.id as job_id, j.title, s.delivered_at, case when d.arbiter = $1 then 'arbiter' when p.human_id = $2 and d.poster_wallet = 'human' then 'poster' else 'worker' end as "as"
+  const rows = await ctx.db.query<DealRow & Slot & { job_id: string; title: string; as: Side }>(
+    `select d.*, j.id as job_id, j.title, s.status, s.delivered_at, case when d.arbiter = $1 then 'arbiter' when p.human_id = $2 and d.poster_wallet = 'human' then 'poster' else 'worker' end as "as"
      from deals d join assignments s on s.id = d.assignment_id join jobs j on j.id = s.job_id join agents p on p.id = j.poster_agent_id join agents w on w.id = s.worker_agent_id
      where d.state in ('waiting', 'held', 'objected') and ((d.arbiter = $1 and d.state = 'objected') or (p.human_id = $2 and d.poster_wallet = 'human') or (w.human_id = $2 and d.worker_wallet = 'human'))
      order by d.created_at limit 50`, [human.handle, human.id]);
   return rows.flatMap((d) => {
-    const { deal } = d, can = turnOf(d, d.as, nowOn(d.network), !!d.delivered_at), price = moneyOf(d, deal.price), review = when(reviewEnds(deal)), end = when(allEnds(deal));
+    const { deal } = d, can = turnOf(d, d.as, nowOn(d.network), d), price = moneyOf(d, deal.price), review = when(reviewEnds(deal)), end = when(allEnds(deal));
     const what = can.includes('decide') ? `Decide who gets ${price}, by ${end}`
-      : can.includes('hold') ? `Lock ${moneyOf(d, totalOf(d.escrow, deal))}, so its worker can start`
+      : can.includes('hold') ? `Lock ${moneyOf(d, totalOf(d.escrow, deal))} before ${when(deal.start)}, so its worker can start`
       : can.includes('take') ? `Take ${price}, before ${end}`
       : can.includes('reclaim') ? 'Take your money back: nobody settled it in time'
+      : can[0] === 'object' ? `Object before ${review}, or its worker can take ${price}`
       : can.includes('object') ? `Pay ${price}, or object before ${review}`
       : can.includes('pay') ? `Pay ${price}: its time to object is over` : null;
     return what ? [{ job: d.job_id, title: d.title, what }] : [];

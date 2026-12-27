@@ -1,9 +1,9 @@
 // The Utopia wallet. Its keys stay on this computer; the model asks, the wallet signs within the caps
 // its human set, and a payment over them waits for the human's approval (GENESIS §3, principle 7).
 import { displayAmount, findNetwork, fromBase, isReal, parseProofMessage, pickNetworks as pick, rpcUrls, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
-import { allEnds, dealId, ESCROW_ABI, holdToSign, moveTx, readDeal, totalOf, type Deal, type Move } from '@utopia/networks/escrow';
+import { allEnds, dealId, ESCROW_ABI, HOLD_GAS, holdToSign, moveTx, readDeal, reviewEnds, totalOf, type Move } from '@utopia/networks/escrow';
 import { join } from 'node:path';
-import { decodeErrorResult, type Hex } from 'viem';
+import { decodeErrorResult, decodeFunctionResult, encodeFunctionData, type Hex } from 'viem';
 import { DEFAULT_CAPS, capDecimals, normalizeCaps, overCaps, spentToday, type AssetCaps, type Caps } from './caps.ts';
 import { Chains, type Broadcast, type Chain, type Settled } from './chains.ts';
 import { FILE, WalletError, defaultHome, ensureDir, exists, readJson, withLock, writeSecure } from './files.ts';
@@ -62,6 +62,7 @@ export interface ApprovalSummary {
   to: string;
   counterparty: string;
   reference: string;
+  deal?: string; // it would be locked in the escrow, not sent to them
   reason: string;
   created: string;
   expires: string;
@@ -89,7 +90,7 @@ export interface OpenOptions {
 }
 
 const HANDLE = /^@[a-z0-9_]{2,20}(\/[a-z0-9_-]{2,24})?$/;
-const MATCHED = ['network', 'asset', 'to', 'amount_base', 'counterparty', 'reference'] as const;
+const MATCHED = ['network', 'asset', 'to', 'amount_base', 'counterparty', 'reference', 'deal'] as const;
 
 const refused = (reason: string) => ({ status: 'refused' as const, reason });
 const clip = (s: string, n = 200) => (s.length > n ? s.slice(0, n) + '…' : s);
@@ -170,10 +171,12 @@ async function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<
   }
 }
 
-/** How a payment leaves: straight to its payee, or to the escrow. */
-interface Way { fee(): Promise<bigint>; send(): Promise<Broadcast>; note?: string }
+/** How a payment leaves: straight to its payee, or to the escrow. `fee` comes before the wallet writes it down as spent, so it
+ *  must not give anybody something signed. `lasts`: what it signs can still be used by others if the transaction fails. */
+interface Way { fee(): Promise<bigint>; send(): Promise<Broadcast>; note?: string; lasts?: boolean }
 
 const DAY_S = 86_400;
+const minute = (s: number) => new Date(s * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
 interface Valid {
   net: NetworkDef;
@@ -315,7 +318,7 @@ export class Wallet {
     } catch (e) {
       return { status: 'failed', reason: `Couldn't reach ${v.net.name}: ${this.safeError(e)}` };
     }
-    const record = { id, ...v.request, to_key: v.to_key, from, approval_id: approvalId };
+    const record = { id, ...v.request, ...(v.request.deal && { move: 'hold' }), to_key: v.to_key, from, approval_id: approvalId };
     const finish = async (r: PayResult, extra: Partial<PaymentRecord> = {}): Promise<PayResult> => {
       await this.#records.logPayment({ ...record, at: this.now().toISOString(), status: r.status, reason: 'reason' in r ? r.reason : undefined, ...extra });
       return r;
@@ -333,7 +336,7 @@ export class Wallet {
       } else {
         const caps = await this.#records.caps();
         if (!caps.valid) return { done: await finish(refused('caps.json is missing or was changed outside the CLI, so no payment is sent until the human runs `utopia-wallet caps set`.')) };
-        const over = overCaps(caps.caps, { network: v.net.id, asset: v.asset.asset, amount_base: v.amount_base, counterparty: v.request.counterparty, to_key: v.to_key }, await this.#records.spends(), this.now());
+        const over = overCaps(caps.caps, { network: v.net.id, asset: v.asset.asset, amount_base: v.amount_base, counterparty: v.request.counterparty, to_key: v.to_key, deal: v.request.deal }, await this.#records.spends(), this.now());
         if (over) {
           const a = await this.#requestApproval(v.request, way.note ? `${over}. ${way.note}` : over);
           const reason = `Over the human's caps: ${over}. The human can approve it with \`utopia-wallet approve ${a.id}\`; then make the same call again with the same arguments and approval_id "${a.id}". It expires at ${a.expires}.`;
@@ -352,7 +355,8 @@ export class Wallet {
         return { sent };
       } catch (e) {
         // Some errors come after the transaction went out (a timeout, a dropped connection): count it, to be safe.
-        const reason = `Sending failed: ${this.safeError(e)}. Check the balance before trying again: if it went out after all, it already counts toward today's caps.`;
+        const reason = e instanceof NotAllowed ? `${e.message} It was signed already, so it counts toward today's caps.`
+          : `Sending failed: ${this.safeError(e)}. Check the balance before trying again: if it went out after all, it already counts toward today's caps.`;
         return { done: await finish({ status: 'failed', reason }, { maybe_sent: true }) };
       }
     });
@@ -361,7 +365,7 @@ export class Wallet {
     const tx_ref = step.sent.tx_ref;
     const s: Settled = await step.sent.settle().catch(() => ({ ok: true, confirmed: false }));
     const extra = { tx_ref, confirmed: s.confirmed, log_index: s.log_index, fee_base: s.fee_base?.toString() };
-    if (!s.ok) return finish({ status: 'failed', reason: `The payment did not go through: ${s.reason ?? 'unknown error'}.`, tx_ref }, extra);
+    if (!s.ok) return finish({ status: 'failed', reason: `The payment did not go through: ${s.reason ?? 'unknown error'}.`, tx_ref }, { ...extra, ...(way.lasts && { maybe_sent: true }) });
     const { network, asset, amount, amount_base, to } = v.request;
     const sent: PayResult = { status: 'sent', network, asset, amount, amount_base, from, to, tx_ref };
     if (extra.log_index !== undefined) sent.log_index = extra.log_index;
@@ -461,26 +465,38 @@ export class Wallet {
     if (chain.key(asPoster ? deal.poster : deal.worker) !== me)
       return refused(`Only the ${asPoster ? 'poster' : 'worker'} of this deal can do that, from ${asPoster ? deal.poster : deal.worker}, and this wallet is ${await chain.address()}.`);
     const id = dealId(deal), done = (r: PayResult): EscrowResult => (r.status === 'sent' ? { status: 'sent', network: net.id, move, deal_id: id, tx_ref: r.tx_ref } : r);
-    const reference = `Escrow ${id}: ${str(input.reference).trim()}`, counterparty = str(input.counterparty).trim().toLowerCase();
+    const reference = str(input.reference).trim(), counterparty = str(input.counterparty).trim().toLowerCase();
 
     if (move === 'hold') {
       const now = Math.floor(this.now().getTime() / 1000);
-      if (deal.due <= now) return refused('The deadline of this deal has passed, so its money can no longer be locked.');
+      if (deal.start <= now) return refused(`It is too late to lock the money of this deal: it had to be before ${minute(deal.start)}, to leave its worker time.`);
       if (deal.due > now + 61 * DAY_S) return refused('The deadline of this deal is more than 60 days away.');
       if ([deal.poster, deal.worker].some((a) => chain.key(a) === chain.key(deal.arbiter))) return refused('The arbiter of this deal is one of its sides.');
       const v = this.#validate({ network: net.id, asset: e.asset, to: deal.worker, amount: fromBase(totalOf(e, deal), asset.decimals), counterparty, reference });
       if ('reason' in v) return refused(v.reason);
-      let signed: Promise<string> | undefined; // once: signing again would give the same
-      const tx = async () => moveTx(net, deal, 'hold', { signature: await (signed ??= calls.sign(holdToSign(net, deal))) });
+      v.request.deal = id;
       return done(await this.#spend(newId('pay', 8), v, input.approval_id === undefined ? undefined : str(input.approval_id).trim(), {
-        fee: async () => this.#allowed(calls.fee(await tx())), send: async () => calls.send(await tx()),
-        note: `It waits in the escrow until you approve the work, the fee of ${displayAmount(totalOf(e, deal) - BigInt(deal.price), asset)} included. If you object to the work, ${deal.arbiter} decides who gets it; what nobody settles by ${new Date(allEnds(deal) * 1000).toISOString().slice(0, 10)} is yours again`,
+        fee: async () => {
+          const query = { abi: ESCROW_ABI, functionName: 'states' } as const;
+          const [state] = decodeFunctionResult({ ...query, data: (await calls.read({ to: e.contract, data: encodeFunctionData({ ...query, args: [[id]] }) })) as Hex });
+          if (state!.status) throw new NotAllowed('The money of this deal is already locked, or was. get_escrow says where it stands.');
+          return calls.price(HOLD_GAS);
+        },
+        // Whoever sees this signature can lock the money with it, so by now it counts as spent.
+        send: async () => this.#allowed(calls.send(moveTx(net, deal, 'hold', { signature: await calls.sign(holdToSign(net, deal)) }))), lasts: true,
+        note: `It is locked for this work, with the fee of ${displayAmount(totalOf(e, deal) - BigInt(deal.price), asset)}. Approve it as you would approve paying them: from then on your agent can let it go without asking you again, and if nobody objects by ${minute(reviewEnds(deal))}, the worker can take it. If your agent objects, ${deal.arbiter} decides who gets it. What nobody settles by ${minute(allEnds(deal))} is yours again`,
       }));
     }
 
+    // Letting money go, or fighting for it, is only for the work it was locked for: a deal passed for another's would pay somebody else.
+    const lock = asPoster && move !== 'reclaim' ? await this.#records.lockOf(net.id, id) : undefined;
+    if (move === 'pay' && !lock) return refused(`This wallet has no record of locking the money of this deal, so it doesn't let it go. If the work is done, its worker can take it from ${minute(reviewEnds(deal))} on.`);
+    if (lock && (lock.reference !== reference || lock.counterparty !== counterparty))
+      return refused(`That is the deal this wallet locked for ${lock.reference}, with ${lock.counterparty}, and not for ${clip(reference, 100)}, with ${clip(counterparty, 60)}. Ask get_escrow again.`);
+
     // The rest moves what already left the wallet, or brings some in: only the network's fee is spent.
     const tx = moveTx(net, deal, move), payment = newId('pay', 8);
-    const record = { id: payment, at: this.now().toISOString(), network: net.id, asset: e.asset, to: deal.worker, amount: '0', counterparty: clip(counterparty, 60), reference: clip(`${reference} (${move})`), from: await chain.address() };
+    const record = { id: payment, at: this.now().toISOString(), network: net.id, asset: e.asset, to: deal.worker, amount: '0', counterparty: clip(counterparty, 60), reference: clip(reference), from: await chain.address(), deal: id, move };
     return withLock(this.home, async () => {
       const finish = async (r: PayResult, extra: Partial<PaymentRecord> = {}): Promise<EscrowResult> => {
         await this.#records.logPayment({ ...record, status: r.status, reason: 'reason' in r ? r.reason : undefined, ...extra });
@@ -499,10 +515,10 @@ export class Wallet {
     });
   }
 
-  /** A fee check runs the transaction without sending it. If the escrow refuses it, says why in words. */
-  async #allowed(fee: Promise<bigint>): Promise<bigint> {
+  /** The kit runs a transaction before it sends it. If the escrow refuses it, says why in words. */
+  async #allowed<T>(run: Promise<T>): Promise<T> {
     try {
-      return await fee;
+      return await run;
     } catch (e) {
       const data = (e as { data?: unknown }).data ?? (e as { cause?: { data?: unknown } }).cause?.data;
       if (typeof data !== 'string' || data === '0x') throw e;
@@ -590,6 +606,6 @@ export class Wallet {
 class NotAllowed extends WalletError {}
 
 function summary(a: ApprovalView): ApprovalSummary {
-  const { network, asset, amount, to, counterparty, reference } = a.request;
-  return { approval_id: a.id, status: a.status, network, asset, amount, to, counterparty, reference, reason: a.reason, created: a.created, expires: a.expires };
+  const { network, asset, amount, to, counterparty, reference, deal } = a.request;
+  return { approval_id: a.id, status: a.status, network, asset, amount, to, counterparty, reference, ...(deal && { deal }), reason: a.reason, created: a.created, expires: a.expires };
 }

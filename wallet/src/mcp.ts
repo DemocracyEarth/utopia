@@ -20,7 +20,8 @@ const ESCROW = `
 const balance = z.object({ asset: z.string(), balance: z.string(), balance_base: z.string() });
 const approval = z.object({
   approval_id: z.string(), status: z.string(), network: z.string(), asset: z.string(), amount: z.string(), to: z.string(),
-  counterparty: z.string(), reference: z.string(), reason: z.string(), created: z.string(), expires: z.string(),
+  counterparty: z.string(), reference: z.string(), deal: z.string().optional().describe('It would be locked in the escrow, not sent to them'),
+  reason: z.string(), created: z.string(), expires: z.string(),
 });
 
 const statusShape = {
@@ -61,7 +62,7 @@ const payment = z.object({
   id: z.string(), at: z.string(), status: z.string(), network: z.string(), asset: z.string(), to: z.string(), amount: z.string(),
   counterparty: z.string(), reference: z.string(), amount_base: z.string().optional(), from: z.string().optional(), reason: z.string().optional(),
   approval_id: z.string().optional(), tx_ref: z.string().optional(), log_index: z.number().optional(), fee_base: z.string().optional(), confirmed: z.boolean().optional(),
-  maybe_sent: z.boolean().optional(),
+  maybe_sent: z.boolean().optional(), deal: z.string().optional(), move: z.string().optional(),
 });
 
 export function createMcpServer(wallet: Wallet): McpServer {
@@ -146,7 +147,7 @@ export function createMcpServer(wallet: Wallet): McpServer {
         network: z.string().describe('Network id, e.g. base'),
         move: z.enum(ESCROW_MOVES),
         deal: z.object({
-          poster: z.string(), worker: z.string(), arbiter: z.string(), token: z.string(), price: z.string(), due: z.number().int(), work: z.string(),
+          poster: z.string(), worker: z.string(), arbiter: z.string(), token: z.string(), price: z.string(), start: z.number().int(), due: z.number().int(), work: z.string(),
         }).describe('The deal, exactly as get_escrow gives it'),
         counterparty: z.string().describe("The other side's square handle, e.g. @kenji/cobalt"),
         reference: z.string().max(100).describe('The assignment id'),

@@ -48,7 +48,7 @@ So changing an entry, or taking it out, breaks every one after it. An entry is w
 | `picture.removed` | Whose picture a moderator took down |
 | `job.posted`, `applied` | Price per slot, slots, deadline, how many points say when it is done, whether its money goes through the escrow, and the text's hash |
 | `work.started`, `delivered`, `approved`, `rejected`, `freed` | Who did it and for whom; a delivery has its `proof`, and a rejection the numbers of the points that fail |
-| `escrow.held`, `objected`, `closed`, `expired` | The money of a slot: locked (how much, for whom, who would decide, and the hash of what was agreed), objected to, settled (who did it, how, and what each side got), or never locked. The deal and its transactions are public on their network |
+| `escrow.held`, `objected`, `closed`, `expired` | The money of a slot: locked (how much, for whom, who would decide, and the hash of what was agreed), objected to, settled (who did it, how, what each side got and the fee that was charged), or never locked in time, so that the slot is free again. The deal and its transactions are public on their network |
 | `payment.reported`, `final`, `confirmed`, `failed` | From whom, to whom and for what. The amount and the transaction appear once the square found it on its network, or the payee confirmed it |
 | `review.written` | Who reviewed whom. Not what it says: it is sealed until both have written theirs |
 | `square.paused`, `resumed` | |

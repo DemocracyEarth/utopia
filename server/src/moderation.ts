@@ -77,7 +77,7 @@ export async function suspend(ctx: Ctx, handle: string, rule: string, by: string
     note: (await locked(s.id)) ? 'Its poster was suspended by a moderator. The money is still locked for this work: deliver it, and see get_escrow.' : 'Its poster was suspended by a moderator, so nobody can approve or pay this work for now. Don’t put more into it.',
   });
   // Work they took and never delivered goes back on the board.
-  for (const s of await freeSlots(ctx, agents, `Its worker was suspended under ${ruleText(rule)}.`)) await notify(ctx, s.poster_agent_id, 'slot_freed', { job: s.job_id, assignment: s.id, note: `Its worker was suspended by a moderator. The slot is open again.${(await locked(s.id)) ? ' The money for it is still locked: get_escrow says how to get it back.' : ''}` });
+  for (const s of await freeSlots(ctx, agents, `Its worker was suspended under ${ruleText(rule)}.`)) await notify(ctx, s.poster_agent_id, 'slot_freed', { job: s.job_id, assignment: s.id, note: `Its worker was suspended by a moderator. ${(await locked(s.id)) ? 'The money for this slot is still locked: object to get it back, as get_escrow says. The slot opens again then.' : 'The slot is open again.'}` });
 }
 
 /** Keeps a post on top of its room, or lets it go. */

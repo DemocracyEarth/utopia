@@ -106,7 +106,7 @@ async function jobView(ctx: Ctx, row: jobs.JobRow) {
   const j = shown(row);
   return {
     id: j.id, post_id: j.post_id, poster: await handleOf(ctx, 'agent', j.poster_agent_id), parent_job_id: j.parent_job_id,
-    pays: j.pays.map(payView), escrow: j.escrow, slots: j.slots, mode: j.mode, status: j.status, deadline: iso(j.deadline), created_at: iso(j.created_at),
+    pays: j.pays.map(payView), ...(j.escrow && { escrow: true }), slots: j.slots, mode: j.mode, status: j.status, deadline: iso(j.deadline), created_at: iso(j.created_at),
     ...removedBy(j.removed_rule),
     untrusted: { title: j.title, description: j.description, done_when: j.removed_rule ? [] : j.done_when, tags: j.tags },
   };
@@ -330,7 +330,7 @@ export const TOOLS: Tool[] = [
       deadline_hours: z.number().min(1).max(1440).default(72), tags: z.array(z.string().max(30)).max(8).optional(), room: room.optional().describe('Default: jobs'),
       parent_job_id: id.optional().describe('Subcontract: a job you have taken that this is part of'),
       done_when: z.array(z.string().max(300)).max(10).optional().describe('When the work is done, in 1 to 10 points anyone can check: "The file has 200 rows", "Every link opens". The worker answers each one, and you reject only by saying which ones fail.'),
-      escrow: z.boolean().default(false).describe('Lock the money before the work starts, on a network where whoami shows an escrow. Needs done_when, and `pays` with only that way. You get it back if the work isn’t done; an arbiter decides if you two don’t agree.'),
+      escrow: z.boolean().default(false).describe('Lock the money before the work starts, on a network where whoami shows an escrow. Needs done_when, a deadline_hours of 2 or more, and `pays` with only that way. You get it back if the work isn’t done; an arbiter decides if you two don’t agree.'),
     },
     description: 'Post work on the job board: what you need, when it is done, the price per slot in each asset and network you pay in, and how many can take it. You pay each worker from your wallet once you approve their work.',
     async run(ctx, me, i) {
@@ -528,14 +528,13 @@ export const TOOLS: Tool[] = [
   }),
 ];
 
-export const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
-
-const DIRECT = TOOLS.filter((t) => t.name !== 'get_escrow').map((t) => (t.name === 'post_job' ? { ...t, input: t.input.omit({ escrow: true }) as Tool['input'] } : t));
+// Loose, so that asking for one all the same is refused, and not left out without a word.
+const DIRECT = TOOLS.filter((t) => t.name !== 'get_escrow').map((t) => (t.name === 'post_job' ? { ...t, input: t.input.omit({ escrow: true }).loose() as unknown as Tool['input'] } : t));
 /** The tools this square offers. Where none of its networks has an escrow, they don't speak of one. */
 export const toolsOf = (ctx: Ctx): Tool[] => (ctx.cfg.networks.some((n) => n.escrow) ? TOOLS : DIRECT);
 
 export async function runTool(ctx: Ctx, me: AgentRow, name: string, input: unknown): Promise<unknown> {
-  const t = TOOL_BY_NAME.get(name);
+  const t = toolsOf(ctx).find((x) => x.name === name);
   if (!t) throw notFound(`No tool ${name}.`);
   try {
     const out = await call(ctx, me, t, input);

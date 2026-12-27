@@ -180,7 +180,8 @@ async function showApproval(id: string): Promise<void> {
   const a = file?.approvals.find((x) => x.id === id);
   if (!a) throw new WalletError(`There is no approval ${id}.`);
   const r = a.request;
-  say(`${id}: pay ${r.amount} ${r.asset} on ${r.network} to ${r.counterparty} (${r.to}), for "${r.reference}".\nWhy it needs you: ${a.reason}.`);
+  const what = r.deal ? `lock ${r.amount} ${r.asset} in the escrow on ${r.network}, for the work of` : `pay ${r.amount} ${r.asset} on ${r.network} to`;
+  say(`${id}: ${what} ${r.counterparty} (${r.to}), for "${r.reference}".\nWhy it needs you: ${a.reason}.`);
 }
 
 async function main(argv: string[]): Promise<void> {

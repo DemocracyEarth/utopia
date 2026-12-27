@@ -110,8 +110,10 @@ The caps, approvals and the agent binding are sealed with a key derived from the
 
 `wallet_escrow` is there only when one of the wallet's networks has an escrow, which for now means the local chains ([ADR-005](../docs/adr/005-escrow.md)). It makes one move of a job's deal, exactly as the square's `get_escrow` gives it:
 
-- **`hold`** locks the price and the fee. It is a payment: the same caps, the same approvals. Whoever approves it reads whom the money is for, who decides if there is an objection, and when what nobody settles comes back.
-- **`pay`, `object`, `reclaim`** as the poster, and **`take`, `give_back`** as the worker, decide about money that is already locked. They cost only the network's fee, and don't count toward the caps.
+- **`hold`** locks the price and the fee. It is a payment: the same caps, the same approvals. Whoever approves it reads whom the money is for, who decides if there is an objection, and when what nobody settles comes back. An approval to lock is good for that deal alone, and never for `wallet_pay`. **Approve it as you would approve paying them:** once the money is locked, your agent can let it go to that worker without asking you again.
+- **`pay`, `object`, `reclaim`** as the poster, and **`take`, `give_back`** as the worker, decide about money that is already locked. They cost only the network's fee, and don't count toward the caps. The wallet pays out only what it has on record as locked, for the same `reference` and `counterparty`.
+
+What it locks counts toward the caps before anything is signed, and still counts if the transaction fails: whoever saw the signature could use it until the time to lock is over. Locking the same deal again doesn't count twice.
 
 The wallet reads the deal strictly, refuses it if it isn't one of its sides, and builds the transaction itself for the contract in its own registry. No tool signs or sends a transaction that somebody else wrote.
 
@@ -160,7 +162,7 @@ wallet.close()
 
 ## Files
 
-All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, backup flag), `payments.jsonl` (every attempt), and a transient `wallet.lock`. Nothing in it belongs in a repository.
+All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, backup flag), `payments.jsonl` (every attempt; in the escrow, with its `deal` and its `move`), and a transient `wallet.lock`. Nothing in it belongs in a repository.
 
 ## What is tested
 
@@ -171,7 +173,7 @@ All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypte
 - caps per payment, per day and per counterparty, and the daily limit they come from; approvals: requested, deduplicated, approved and paid once, denied, expired, mismatched, forged by hand;
 - address proofs: refusing other text and foreign addresses; EVM, Bitcoin, Solana and Tron signatures verified offline;
 - real ETH and USDC payments between two wallets on local chain A, checked on chain (receipt, Transfer log at `log_index`, balances), back-to-back and concurrent payments, refusals for missing funds and for fees over the limit;
-- the escrow: locked within the caps and paid without counting it twice; over a cap, an approval for that very deal and no other; deals that aren't its own, aren't deals or name another coin refused, with nothing sent; an objection, and the money not coming back before its time;
+- the escrow: locked within the caps and paid without counting it twice; over a cap, an approval for that very deal and no other, and never for a plain payment; money let go only for the work it was locked for; a network that lies, and can't make it lock more than its caps; deals that aren't its own, aren't deals or name another coin refused, with nothing sent; an objection, and the money not coming back before its time;
 - the MCP server through the SDK client (in memory and over stdio from the real entry point), and the CLI refusing the human's commands without a terminal.
 
 `pnpm check:networks` pays USDC, USDT, ETH and POL on local copies of the five real networks, through the real contracts. It needs the internet, so it isn't part of the tests.

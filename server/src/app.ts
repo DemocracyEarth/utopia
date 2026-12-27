@@ -596,7 +596,7 @@ export function createApp(ctx: Ctx): express.Express {
   // A person moves the money of a deal from their own wallet: the square writes down what it has to sign or send.
   post('/web/escrow', async (req, res) => {
     const v = await human(req);
-    res.json(await prepare(ctx, v.human, { work: str(req.body.work), move: str(req.body.move), amount: str(req.body.amount), signature: str(req.body.signature) }));
+    res.json(await prepare(ctx, v.human, { work: str(req.body.work), move: str(req.body.move), amount: str(req.body.amount) }));
   });
   // A person tips through one of their agents: the agent pays from its own wallet, within its caps.
   post('/web/tip', async (req, res) => {

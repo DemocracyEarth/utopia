@@ -39,8 +39,9 @@ export interface Chain {
   readonly maxFee?: bigint; // no payment costs more than this in fees
   sign(message: string): Promise<string>;
   send(asset: AssetDef, to: string, amount: bigint): Promise<Broadcast>;
-  /** For the escrow alone (escrow.ts): no tool takes a transaction or a message of anyone's. EVM networks only. */
-  contracts?: { sign(typed: Typed): Promise<string>; fee(tx: Tx): Promise<bigint>; send(tx: Tx): Promise<Broadcast> };
+  /** For the escrow alone (wallet.ts): no tool takes a transaction or a message of anyone's. EVM networks only. `fee` runs the
+   *  transaction without sending it; `price` is the most that much gas can cost, for one that can't be shown to anybody yet. */
+  contracts?: { read(tx: Tx): Promise<string>; price(gas: bigint): Promise<bigint>; sign(typed: Typed): Promise<string>; fee(tx: Tx): Promise<bigint>; send(tx: Tx): Promise<Broadcast> };
 }
 
 // Guards against a broken fee estimate, or a very busy network, draining the fee balance (base units of each
@@ -111,8 +112,13 @@ export class Chains {
         const acct = this.account(net, () => import('@tetherto/wdk-wallet-evm'), {
           provider: ps.length > 1 ? ps : ps[0], chainId: net.chainId, transferMaxFee: maxFee, transactionMaxFee: maxFee,
         });
+        const read = async (tx: Tx) => {
+          let last: unknown;
+          for (const p of ps) try { return await p.call(tx); } catch (e) { last = e; }
+          throw last;
+        };
         return generic(net, acct, needRpc, {
-          contracts: true,
+          read,
           scheme: 'eip191',
           maxFee,
           parse: (to) => (isAddress(to) ? getAddress(to) : null),
@@ -160,7 +166,7 @@ export class Chains {
 // ---------- EVM, Solana, Tron: WDK's unified account API ----------
 
 interface GenericOpts {
-  contracts?: boolean;
+  read?: (tx: Tx) => Promise<string>; // where there are contracts
   scheme: string;
   maxFee: bigint;
   parse: (to: string) => string | null;
@@ -170,7 +176,7 @@ interface GenericOpts {
 }
 
 /** What WDK's EVM accounts have and the interface they share with the others doesn't. */
-type EvmAccount = Account & { signTypedData(t: Typed): Promise<string>; quoteSendTransaction(tx: Tx & { value: bigint }): Promise<{ fee: bigint }>; sendTransaction(tx: Tx & { value: bigint }): Promise<{ hash: string }> };
+type EvmAccount = Account & { signTypedData(t: Typed): Promise<string>; quoteSendTransaction(tx: Partial<Tx> & { value: bigint; gasLimit?: bigint }): Promise<{ fee: bigint }>; sendTransaction(tx: Tx & { value: bigint }): Promise<{ hash: string }> };
 
 function generic(net: NetworkDef, acct: () => Promise<Account>, needRpc: <T>(f: () => Promise<T>) => Promise<T>, o: GenericOpts): Chain {
   const evm = acct as () => Promise<EvmAccount>;
@@ -202,7 +208,12 @@ function generic(net: NetworkDef, acct: () => Promise<Account>, needRpc: <T>(f: 
         const { hash } = a.kind === 'native' ? await x.sendTransaction({ to, value: amount }) : await x.transfer({ token: a.contract!, recipient: to, amount });
         return { tx_ref: hash, settle: () => settle(hash, (r) => (a.kind === 'token' ? o.logIndex?.(r, a.contract!, from, to, amount) : undefined)) };
       }),
-    contracts: o.contracts ? {
+    contracts: o.read ? {
+      read: (tx) => needRpc(() => o.read!(tx)),
+      price: (gas) => needRpc(async () => {
+        const x = await evm();
+        return (await x.quoteSendTransaction({ to: await x.getAddress(), value: 0n, gasLimit: gas })).fee; // priced as any other of its transactions
+      }),
       sign: async (t) => (await evm()).signTypedData(t),
       fee: (tx) => needRpc(async () => (await (await evm()).quoteSendTransaction({ ...tx, value: 0n })).fee),
       send: (tx) => needRpc(async () => {

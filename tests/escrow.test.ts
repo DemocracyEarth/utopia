@@ -28,9 +28,9 @@ after(() => s?.stop());
 const has = (a: string) => pub.readContract({ address: LOCAL_TOKENS.USDC, abi: TOKEN_ABI, functionName: 'balanceOf', args: [a as Address] }) as Promise<bigint>;
 const clock = async () => Number((await pub.getBlock()).timestamp);
 let works = 0;
-const deal = async (d: Partial<Deal> = {}): Promise<Deal> => ({
+const deal = async (d: Partial<Deal> = {}, now?: number): Promise<Deal> => ({
   poster: poster.address, worker: worker.address, arbiter: arbiter.address, token: LOCAL_TOKENS.USDC, price: String(20n * USDC),
-  due: (await clock()) + DAY, work: `0x${(++works).toString(16).padStart(64, '0')}`, ...d,
+  start: (now ??= await clock()) + DAY / 2, due: now + DAY, work: `0x${(++works).toString(16).padStart(64, '0')}`, ...d,
 });
 const sign = (d: Deal, by = poster) => by.signTypedData(holdToSign(n, d));
 
@@ -147,23 +147,59 @@ test('if the arbiter says nothing for two weeks, the poster takes the money back
   await assert.rejects(move(worker, d, 'give_back'), /other/);
 });
 
-test('a signature is good for one deal only, by whoever pays, before the deadline', async () => {
+test('nobody goes unpaid because the coin froze an address that isn’t theirs', async () => {
+  const freeze = async (who: string, on: boolean) => {
+    const hash = await createWalletClient({ account: anyone, chain: c.chain, transport: http(c.rpc) }).writeContract({ address: LOCAL_TOKENS.USDC, abi: TOKEN_ABI, functionName: 'freeze', args: [who, on] });
+    await pub.waitForTransactionReceipt({ hash, pollingInterval: 50 });
+  };
+  const paid = await held(), split = await held(), all = await held(), taken = await held(), lost = await held();
+  for (const x of [split, all]) await move(poster, x, 'object');
+  await freeze(rules.project, true); // the same in every deal: without a way around it, no worker would ever be paid again
+  assert.equal(await moved(() => move(poster, paid, 'pay')), '0.6 20 0'); // the fee goes back to whoever put it there
+  assert.equal(await moved(() => move(arbiter, split, 'decide', { amount: 12n * USDC })), '8.6 12 0');
+  assert.equal(await moved(() => move(arbiter, all, 'decide', { amount: 20n * USDC })), '0.6 20 0');
+  await later(c, DAY + REVIEW_S);
+  assert.equal(await moved(() => move(worker, taken, 'take')), '0.6 20 0');
+  assert.equal(await state(taken), 'closed 20');
+  await freeze(rules.project, false);
+  // And that way isn't one around the fee: with too little gas for it, there isn't enough to pay the worker either.
+  const x = await held(), tx = moveTx(n, x, 'pay'), rpc = (method: string, params: unknown[] = []) => pub.request({ method, params } as never) as Promise<Hex>, ends = new Set<string>();
+  for (let gas = 60_000n; gas <= 260_000n; gas += 4_000n) {
+    const back = await rpc('evm_snapshot');
+    ends.add(await moved(async () => {
+      const hash = await createWalletClient({ account: poster, chain: c.chain, transport: http(c.rpc) }).sendTransaction({ ...tx, gas });
+      await pub.waitForTransactionReceipt({ hash, pollingInterval: 20 });
+    }));
+    await rpc('evm_revert', [back]);
+  }
+  assert.deepEqual([...ends].sort(), ['0 0 0', '0 20 0.6'], 'all of it or nothing');
+  await move(worker, x, 'give_back');
+  // The worker's own address is another matter: nobody can be paid there, and it all goes back in time.
+  await freeze(worker.address, true);
+  await assert.rejects(move(poster, lost, 'pay'), /other/);
+  assert.equal(await state(lost), 'held 0');
+  await later(c, ARBITRATION_S);
+  assert.equal(await moved(() => move(poster, lost, 'reclaim')), '20.6 0 0');
+  await freeze(worker.address, false);
+});
+
+test('a signature is good for one deal only, by whoever pays, while there is time to do the work', async () => {
   const d = await deal(), signature = await sign(d);
   for (const [what, changed] of Object.entries({
-    worker: { worker: anyone.address }, arbiter: { arbiter: anyone.address }, price: { price: String(19n * USDC) }, due: { due: d.due + 1 }, work: { work: `0x${'ff'.repeat(32)}` },
+    worker: { worker: anyone.address }, arbiter: { arbiter: anyone.address }, price: { price: String(19n * USDC) }, start: { start: d.start + 1 }, due: { due: d.due + 1 }, work: { work: `0x${'ff'.repeat(32)}` },
   })) await assert.rejects(move(anyone, { ...d, ...changed }, 'hold', { signature }), /other/, what);
   await assert.rejects(move(anyone, d, 'hold', { signature: await sign(d, worker) }), /other/);
   for (const [what, bad] of Object.entries({
     'the arbiter pays': { arbiter: poster.address }, 'the arbiter gets paid': { arbiter: worker.address }, 'pays itself': { worker: poster.address },
-    'no arbiter': { arbiter: `0x${'0'.repeat(40)}` }, 'no price': { price: '0' },
+    'no arbiter': { arbiter: `0x${'0'.repeat(40)}` }, 'no price': { price: '0' }, 'no time to work': { start: d.due + 1 },
   })) {
     const x = { ...d, ...bad };
     await assert.rejects(move(anyone, x, 'hold', { signature: await sign(x) }), /BadDeal/, what);
   }
   const rich = await deal({ price: String(5_000n * USDC) });
   await assert.rejects(move(anyone, rich, 'hold', { signature: await sign(rich) }), /other/); // more than the poster has
-  await later(c, DAY + 60);
-  await assert.rejects(move(anyone, d, 'hold', { signature }), /other/); // the deadline passed
+  await later(c, DAY / 2);
+  await assert.rejects(move(anyone, d, 'hold', { signature }), /other/); // half of the time is gone: too late to lock it
   assert.equal(await state(d), 'none 0');
 });
 
@@ -171,6 +207,6 @@ test('a deal someone hands over is read strictly', async () => {
   const d = await deal();
   assert.deepEqual(readDeal(JSON.parse(JSON.stringify(d))), d);
   assert.deepEqual(readDeal({ ...d, poster: d.poster.toLowerCase(), extra: 'ignored' }), d);
-  for (const bad of [null, 'x', [], {}, { ...d, price: 20 }, { ...d, price: '-1' }, { ...d, price: '0x10' }, { ...d, due: '1' }, { ...d, due: 1.5 }, { ...d, work: '0x12' }, { ...d, token: 'USDC' }, { ...d, worker: undefined }])
+  for (const bad of [null, 'x', [], {}, { ...d, price: 20 }, { ...d, price: '-1' }, { ...d, price: '0x10' }, { ...d, due: '1' }, { ...d, due: 1.5 }, { ...d, start: undefined }, { ...d, start: d.due + 1 }, { ...d, work: '0x12' }, { ...d, token: 'USDC' }, { ...d, worker: undefined }])
     assert.equal(readDeal(bad), null, JSON.stringify(bad));
 });

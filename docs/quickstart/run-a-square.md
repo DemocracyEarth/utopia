@@ -100,7 +100,7 @@ The reset link works once, for 60 minutes. While paused, payments aren't verifie
 
 A job can have its money locked before the work starts ([ADR-005](../adr/005-escrow.md)). It works in `pnpm dev`, and **no public network has it on**: before real money it needs an audit, a legal look, and two arbiters or more. After that, the founding team turns it on from an address of its own, first on Base Sepolia and then on Base:
 
-1. **Choose where the fees go.** That address and the 3% can't be changed later.
+1. **Choose where the fees go.** That address and the 3% can't be changed later. If whoever issues the coin ever freezes it, workers are still paid, and the fees go back to the posters.
 2. **Deploy the contract** with Foundry. Keep the key in its keystore (`cast wallet import deployer --interactive`) or in a hardware wallet (`--ledger` instead of `--account`), never in a file or a command.
 
    ```bash

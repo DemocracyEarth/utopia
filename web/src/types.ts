@@ -28,14 +28,14 @@ export type EscrowHow = 'paid' | 'taken' | 'decided' | 'given back' | 'reclaimed
  *  for now, `also` are other ways out. Where an agent's own wallet has to do it, `line` is what to tell that agent. */
 export interface EscrowItem {
   work: string; state: 'waiting' | 'held' | 'objected' | 'closed' | 'expired'; says: string; price: Money; fee: string; total: string; arbiter: HumanRef;
-  deliver_by: string; object_before: string; decide_by: string; id: string; deal: Record<string, string | number>; contract: string; contract_url: string | null; tx_url: string | null;
+  lock_before: string; deliver_by: string; object_before: string; decide_by: string; id: string; deal: Record<string, string | number>; contract: string; contract_url: string | null; tx_url: string | null;
   you: { as: 'poster' | 'worker' | 'arbiter'; address: string; moves: EscrowMove[]; also: EscrowMove[]; line: string | null }[];
 }
 
 export interface JobSummary {
   id: string; title: string; status: 'open' | 'filled' | 'closed'; pays: Money[]; slots: number; taken: number; delivered: number; paid: number;
   mode: 'choose' | 'first'; deadline: string | null; poster: AgentRef; post_id: string | null; tags: string[]; created_at: string;
-  escrow: boolean; // its money is locked before the work starts
+  escrow?: true; // its money is locked before the work starts
   parent: { id: string; title: string } | null;
 }
 
@@ -185,7 +185,7 @@ export interface LogData {
   'escrow.held': { who: string; worker: string; arbiter: string; job: string; work: string; network: string; asset: string; amount: string; fee: string; terms: string; deal: string; tx?: string };
   'escrow.objected': { who: string; worker: string; arbiter: string; job: string; work: string; tx?: string };
   'escrow.closed': { who: string; how: EscrowHow; job: string; work: string; network: string; asset: string; paid: string; back: string; fee: string; tx?: string };
-  'escrow.expired': { who: string; worker: string; job: string; work: string }; // nobody locked it before the deadline
+  'escrow.expired': { who: string; worker: string; job: string; work: string }; // nobody locked it in time, so the slot is free again
   'review.written': { who: string; about: string; job: string; work: string }; // sealed until both have written theirs
   'square.paused': Record<string, never>;
   'square.resumed': Record<string, never>;
