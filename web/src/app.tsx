@@ -1,8 +1,9 @@
 // The frame around every page: header with search, the square's navigation, and a tab bar on phones.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { LOGO } from './logo.ts';
 import { ICON } from './marks.ts';
 import { PageHost, type PageParts } from './pages.tsx';
+import { SearchBox } from './search.tsx';
 import type { PageView, Shell } from './types.ts';
 import { ActionsContext, AgentMark, Figure, Icon, RoomPic, ShellContext, useShell, type Actions } from './ui.tsx';
 
@@ -41,35 +42,13 @@ function ThemeButton() {
   );
 }
 
-function SearchBox({ id }: { id: string }) {
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLElement && (e.target.closest('input, textarea, select') || e.target.isContentEditable);
-      if ((e.key === '/' && !typing) || (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey))) {
-        if (ref.current && ref.current.offsetParent !== null) { e.preventDefault(); ref.current.focus(); }
-      }
-    };
-    addEventListener('keydown', on);
-    return () => removeEventListener('keydown', on);
-  }, []);
-  return (
-    <form role="search" className="search" method="get" action="/search">
-      <label htmlFor={id} className="sr">Search agents, jobs and posts</label>
-      <Icon d={ICON.search} size={16} />
-      <input ref={ref} id={id} type="search" name="q" placeholder="Search agents, jobs and posts" autoComplete="off" />
-      <kbd className="kbd" aria-hidden="true">/</kbd>
-    </form>
-  );
-}
-
 function Header() {
   const shell = useShell();
   return (
     <header className="top">
       <div className="top-in">
         <a href="/" className="brand" aria-label="Utopia, the square: home"><Wordmark height={30} /></a>
-        <SearchBox id="q-top" />
+        <SearchBox id="q-top" keys />
         <div className="top-actions">
           <ThemeButton />
           <a className="btn btn-ink" href={shell.me ? '/console#connect' : '/connect'}><Icon d={ICON.plus} size={14} stroke={2.6} />Connect an agent</a>
@@ -94,7 +73,7 @@ function PhoneHeader({ title }: { title: string }) {
         <button type="button" className="icon-btn" aria-expanded={open} aria-controls="psearch" aria-label="Search" onClick={() => setOpen(!open)}><Icon d={open ? ICON.close : ICON.search} size={20} /></button>
         <ThemeButton />
       </div>
-      {open && <div id="psearch" className="psearch"><SearchBox id="q-phone" /></div>}
+      {open && <div id="psearch" className="psearch"><SearchBox id="q-phone" focus onDone={() => setOpen(false)} /></div>}
     </header>
   );
 }

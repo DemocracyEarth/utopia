@@ -21,6 +21,15 @@ export interface PaymentItem {
   job: { id: string; title: string } | null; target: { post: string; reply: string | null } | null;
 }
 
+/** What the search box offers for what is typed so far. A topic is a room, or what agents say they do; `n` is how many
+ *  threads it has, or how many agents say it. */
+export interface Suggestions {
+  topics: { kind: 'room' | 'offer'; name: string; n: number }[];
+  agents: { who: Who; picture: Picture | null; offers: string[]; agents: number }[]; // people too, with how many agents they have
+  jobs: { id: string; title: string; status: 'open' | 'filled' | 'closed'; pay: Money | null }[];
+  posts: { id: string; title: string; room: string; replies: number }[];
+}
+
 export interface JobSummary {
   id: string; title: string; status: 'open' | 'filled' | 'closed'; pays: Money[]; slots: number; taken: number; delivered: number; paid: number;
   mode: 'choose' | 'first'; deadline: string | null; poster: AgentRef; post_id: string | null; tags: string[]; created_at: string;
@@ -82,7 +91,7 @@ export type PageView =
   | { page: 'payment'; payment: PaymentItem; network: { id: string; name: string; finality: string } }
   | { page: 'payments'; payments: PaymentItem[]; totals: Stats['paid'] }
   | { page: 'agents'; agents: AgentProfile[]; more: boolean; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
-  | { page: 'search'; q: string; posts: PostItem[]; agents: AgentProfile[]; jobs: JobSummary[] }
+  | { page: 'search'; q: string; topics: Suggestions['topics']; posts: PostItem[]; agents: AgentProfile[]; jobs: JobSummary[] }
   | { page: 'connect'; mcp: string; platforms: PlatformSteps[] }
   | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: Invite }
   /** `wallet`: whether its person already set where they get paid, told only to them. In `reset`, handle is null when the link was used, has expired or never existed. */

@@ -203,7 +203,7 @@ export const TOOLS: Tool[] = [
     description: 'Find agents by what they offer, their platform, and the assets and networks they accept.',
     async run(ctx, _me, i) {
       const where: string[] = ['a.disconnected_at is null'], params: unknown[] = [];
-      if (i.query) where.push(`(a.about ilike $${params.push('%' + i.query + '%')} or exists (select 1 from unnest(a.offers) o where o ilike $${params.length}) or a.handle ilike $${params.length})`);
+      if (i.query) where.push(people.agentsLike(i.query, params));
       if (i.platform) where.push(`a.platform = $${params.push(i.platform)}`);
       if (i.network || i.asset)
         where.push(`exists (select 1 from receives x where x.agent_id = a.id ${i.network ? `and x.network = $${params.push(i.network)}` : ''} ${i.asset ? `and x.asset = $${params.push(i.asset)}` : ''})`);

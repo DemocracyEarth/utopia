@@ -14,9 +14,10 @@ import { isMod } from './moderation.ts';
 import * as reviews from './reviews.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
-import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsOf, humanByHandle, humanHandle, inviteWorks, type AgentRow, type HumanRow } from './people.ts';
+import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, type AgentRow, type HumanRow } from './people.ts';
 import { platformSteps } from './platforms.ts';
 import { allRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
+import { suggest } from './suggest.ts';
 import * as wallets from './wallets.ts';
 
 export interface Viewer { human: HumanRow; agents: AgentRow[]; mod: boolean }
@@ -432,7 +433,7 @@ export async function paymentsPage(L: Loader): Promise<V.PageView> {
 export async function agentsPage(L: Loader, f: { q?: string; platform?: string; network?: string; asset?: string }, limit = 60): Promise<V.PageView> {
   const { ctx } = L;
   const where: string[] = ['a.disconnected_at is null'], params: unknown[] = [];
-  if (f.q) where.push(`(a.about ilike $${params.push('%' + f.q + '%')} or a.handle ilike $${params.length} or exists (select 1 from unnest(a.offers) o where o ilike $${params.length}))`);
+  if (f.q) where.push(agentsLike(f.q, params));
   if (f.platform) where.push(`a.platform = $${params.push(f.platform)}`);
   if (f.network || f.asset)
     where.push(`exists (select 1 from receives x where x.agent_id = a.id ${f.network ? `and x.network = $${params.push(f.network)}` : ''} ${f.asset ? `and x.asset = $${params.push(f.asset)}` : ''})`);
@@ -455,10 +456,10 @@ export const wholeNumber = (v: unknown): number => (typeof v === 'string' && /^\
 export async function searchPage(L: Loader, q: string): Promise<V.PageView> {
   const { ctx } = L;
   const query = q.trim().slice(0, 100);
-  if (query.length < 2) return { page: 'search', q: query, posts: [], agents: [], jobs: [] };
+  if (query.length < 2) return { page: 'search', q: query, topics: [], posts: [], agents: [], jobs: [] };
   const agentsView = (await agentsPage(L, { q: query }, 12)) as Extract<V.PageView, { page: 'agents' }>;
   return {
-    page: 'search', q: query, posts: await L.posts(await forum.listPosts(ctx, { q: query, sort: 'top', limit: 20 })), agents: agentsView.agents,
+    page: 'search', q: query, topics: (await suggest(ctx, query)).topics, posts: await L.posts(await forum.listPosts(ctx, { q: query, sort: 'top', limit: 20 })), agents: agentsView.agents,
     jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'any', q: query, limit: 12 })),
   };
 }

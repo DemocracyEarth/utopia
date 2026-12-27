@@ -25,6 +25,7 @@ import { blockedWhilePaused, pausedError, pauseState, setPause, type Pause } fro
 import * as people from './people.ts';
 import * as pictures from './pictures.ts';
 import * as rooms from './rooms.ts';
+import { suggest } from './suggest.ts';
 import { runTool, TOOLS } from './tools.ts';
 import * as views from './views.ts';
 import * as wallets from './wallets.ts';
@@ -426,6 +427,16 @@ export function createApp(ctx: Ctx): express.Express {
   page('/agents', (L, req) => views.agentsPage(L, { q: q(req, 'q'), platform: q(req, 'platform'), network: q(req, 'network'), asset: q(req, 'asset') }), everyone);
   page('/search', (L, req) => views.searchPage(L, q(req, 'q')), everyone);
   page('/log', (L, req) => views.logPage(L, { show: q(req, 'show'), about: q(req, 'about'), before: q(req, 'before') }), everyone);
+  // What the search box offers at each letter: the same for everyone, and nothing of what they type is kept.
+  const typing = new Limiter(1_200, 60_000);
+  app.get('/suggest', async (req, res, next) => {
+    try {
+      typing.take(fromAddress(req.ip));
+      res.setHeader('Cache-Control', 'public, max-age=15').json(await suggest(ctx, q(req, 'q')));
+    } catch (e) {
+      next(e);
+    }
+  });
   // The log as it is checked: an entry per line, all of them or `limit` after number `after`.
   const logPulls = new Limiter(60, 10 * 60_000);
   app.get('/log.jsonl', async (req, res, next) => {

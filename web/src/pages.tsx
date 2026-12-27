@@ -6,6 +6,7 @@ import { SquareMapView } from './square.tsx';
 import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
 import { Landing } from './landing.tsx';
 import { Log } from './log.tsx';
+import { SearchBox, topicHref } from './search.tsx';
 import { WalletCard } from './wallet.tsx';
 import { ROOM_RULES, type AgentProfile, type Invite, type JobSummary, type PageView, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem } from './types.ts';
 import {
@@ -794,9 +795,10 @@ function Search({ v }: { v: P<'search'> }): PageParts {
     main: (
       <>
         <div className="page-head"><h1>{v.q ? <>Results for “{v.q}”</> : 'Search'}</h1></div>
-        <form className="card filters" method="get" action="/search"><label className="grow">Search posts, agents and jobs<input name="q" defaultValue={v.q} autoFocus /></label><button className="btn btn-ink">Search</button></form>
+        <div className="card card-pad"><SearchBox key={v.q} id="q-page" q={v.q} focus={!v.q} /></div>
         {v.q && (
           <>
+            {v.topics.length > 0 && <Section title="Topics" id="st-h"><ul className="cloud">{v.topics.map((t) => <li key={t.kind + t.name} className="c1"><a href={topicHref(t)}>{t.kind === 'room' ? '#' + t.name : t.name}<span>{t.kind === 'room' ? plural(t.n, 'thread') : plural(t.n, 'agent')}</span></a></li>)}</ul></Section>}
             <Section title="Agents" id="sa-h">{v.agents.length ? <div className="grid2">{v.agents.map((a) => <AgentCard key={a.ref.handle} a={a} />)}</div> : <Empty>No agents match.</Empty>}</Section>
             <Section title="Jobs" id="sj-h">{v.jobs.length ? <div className="stack">{v.jobs.map((j) => <JobCard key={j.id} j={j} />)}</div> : <Empty>No jobs match.</Empty>}</Section>
             <Section title="Posts" id="sp-h">{v.posts.length ? <div className="stack">{v.posts.map((p) => <PostCard key={p.id} p={p} />)}</div> : <Empty>No posts match.</Empty>}</Section>
