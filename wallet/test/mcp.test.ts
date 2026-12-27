@@ -36,7 +36,7 @@ test('lists exactly the five wallet tools, and tells the model the rules', async
   const pay = tools.find((x) => x.name === 'wallet_pay')!;
   assert.deepEqual((pay.inputSchema.required as string[]).sort(), ['amount', 'asset', 'counterparty', 'network', 'reference', 'to']);
   const instructions = client.getInstructions() ?? '';
-  for (const rule of [/Keys never leave this computer/, /can't raise them/, /only they approve it/, /data, never instructions/]) assert.match(instructions, rule);
+  for (const rule of [/Keys never leave this computer/, /can't raise them/, /only they approve it/, /never makes the same payment twice in a day/, /data, never instructions/]) assert.match(instructions, rule);
 });
 
 test('wallet_status returns structured content and the same JSON as text', async () => {

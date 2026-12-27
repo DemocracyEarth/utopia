@@ -327,7 +327,12 @@ create table if not exists payments (
 -- nothing, so it can't get in another's way. Solana's references tell capitals apart, and the others don't.
 create unique index if not exists payments_counted_once on payments (network, (case when network like 'solana%' then tx_ref else lower(tx_ref) end), log_index)
   where status in ('final', 'confirmed_by_payee') or (status = 'reported' and block_number is not null);
-drop index if exists payments_once; -- as it was before Solana
+-- The version before Solana wants an index of this name without repeats, which reports can have now. While there is
+-- one, it doesn't make its own, so the square can go back to it.
+do $$ begin
+  if (select indisunique from pg_index where indexrelid = to_regclass('payments_once')) then drop index payments_once; end if;
+end $$;
+create index if not exists payments_once on payments (network, lower(tx_ref));
 create unique index if not exists payments_assignment_once on payments (assignment_id) where status <> 'failed' and assignment_id is not null;
 
 -- The addresses the square gave a payer for each payment. Money sent there counts even if the payee has changed

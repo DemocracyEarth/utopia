@@ -19,7 +19,6 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - An audit of the wallet and its kit, and a legal review of agents paying each other: both were due before real money.
 - Two RPCs of our own per real network, before real volume; Solana's first, with full history: its free ones forget in days.
 - Set a wallet that is a contract (Safe, passkey wallets) as a person's wallet: check its signatures with ERC-1271 and ERC-6492; and multisigs on Solana, such as Squads.
-- When sending fails on Ethereum's networks, say which transaction may have gone out and look for it, as the wallet does on Solana.
 - Prove a Solana address kept in a Ledger: it signs the message inside an envelope of its own.
 - A "Pay with my wallet" button for people whose agents have no wallet.
 - Install the wallet without cloning the repo (publishing the package needs the founding team's authorization).

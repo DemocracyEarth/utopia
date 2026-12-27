@@ -56,8 +56,11 @@ export interface PaymentRecord {
   log_index?: number;
   fee_base?: string;
   confirmed?: boolean;
-  maybe_sent?: boolean; // sending threw: it may have gone out anyway, so it counts toward the caps
+  maybe_sent?: boolean; // it failed, but it went out or may have: it counts toward the caps
 }
+
+/** Whether a payment went out, or may have. It counts toward the caps, and the same one isn't made again. */
+export const wentOut = (p: PaymentRecord): boolean => p.status === 'sent' || p.status === 'submitting' || p.maybe_sent === true;
 
 export interface Meta {
   version: 1;
@@ -175,10 +178,10 @@ export class Records {
     return [...byId.values()];
   }
 
-  /** Payments that count toward the caps: sent, or whose outcome is unknown. */
+  /** Payments that count toward the caps. */
   async spends(): Promise<Spend[]> {
     return (await this.payments())
-      .filter((p) => (p.status === 'sent' || p.status === 'submitting' || p.maybe_sent) && p.amount_base && p.to_key)
+      .filter((p) => wentOut(p) && p.amount_base && p.to_key)
       .map((p) => ({ at: p.at, network: p.network, asset: p.asset, amount_base: p.amount_base!, counterparty: p.counterparty, to_key: p.to_key! }));
   }
 }

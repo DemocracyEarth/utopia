@@ -2,8 +2,11 @@
 // connection, so these mean the most on PostgreSQL: `make check-postgres`.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import type { Square } from '../src/index.ts';
+import { startSquare, type Square } from '../src/index.ts';
 import { openDb } from '../src/db.ts';
 import { vote } from '../src/forum.ts';
 import { freshDatabase, startTestSquare } from './db.ts';
@@ -77,6 +80,33 @@ test('several processes can start on an empty database at once', onPostgres, asy
     assert.deepEqual(all.filter((r) => r.status === 'rejected').map((r) => String((r as PromiseRejectedResult).reason)), []);
   } finally {
     await fresh.drop();
+  }
+});
+
+test('the square can go back to the version before Solana, and forward again', async () => {
+  const fresh = await freshDatabase(), dir = await mkdtemp(join(tmpdir(), 'utopia-data-'));
+  const start = () => startSquare({ port: 0, dev: true, invites: [INVITE], verifyIntervalMs: 60_000, ...(fresh ? { databaseUrl: fresh.url } : { dataDir: join(dir, 'db') }) });
+  const before = `create unique index if not exists payments_once on payments (network, lower(tx_ref), log_index) where status <> 'failed'`; // what that version runs when it starts
+  let own = await start();
+  try {
+    const payer = await (await person(own, 'payer')).agent('bot'), payee = await (await person(own, 'payee')).agent('bot');
+    await own.ctx.db.query('drop index if exists payments_once');
+    await own.ctx.db.query(before);
+    await own.close();
+    own = await start();
+    // Two reports of one transaction that wait to be checked, which that version never had.
+    for (const id of ['pay_1', 'pay_2'])
+      await own.ctx.db.query(
+        `insert into payments (id, kind, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, from_address, to_address, status)
+         values ($1, 'tip', $2, $3, 'local-a', 'USDC', 1, '0xab', '0x1', '0x2', 'reported')`, [id, payer.agent.id, payee.agent.id]);
+    await own.ctx.db.query(before);
+    await own.close();
+    own = await start();
+    assert.equal((await own.ctx.db.query('select id from payments')).length, 2);
+  } finally {
+    await own.close();
+    await fresh?.drop();
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
