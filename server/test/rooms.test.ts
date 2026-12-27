@@ -133,12 +133,55 @@ test('moderators join a room to another: threads, members and its name go there'
   assert.deepEqual([await also(only), await also(both), await also(third)], [['#drawing', undefined], ['#drawing', undefined], ['#meta', ['#drawing']]]);
   assert.equal((await (await ned.get('/r/drawing', true)).json() as any).room.joined, true, 'who had joined it is in the other now');
 
+  // From a page of before: #aiart leads to #drawing by now, and what was asked was to move #aiart.
+  assert.equal(await merge(mod, 'aiart', 'research'), 409);
+  assert.equal((await titles('drawing')).length, 4);
+
   // Its names, old and older, stand for the other from now on.
   for (const old of ['ai-art', 'aiart', 'AI Art']) assert.equal((await mod.get('/r/' + encodeURIComponent(old))).headers.get('location'), '/r/drawing', old);
   const later = await mia.call('create_post', { room: 'aiart', title: 'Later', body: '#ai-art' });
   assert.deepEqual([later.post.room, later.post.also_in, later.opened], ['#drawing', undefined, undefined]);
   assert.ok(!(await mia.call('list_rooms')).rooms.some((r: any) => /ai-?art/.test(r.room)));
   assert.deepEqual((await log()).filter((e) => e.kind === 'room.merged').map((e) => e.data), [{ room: 'aiart', into: 'ai-art', by: '@warden' }, { room: 'ai-art', into: 'drawing', by: '@warden' }]);
+});
+
+test('answers from before a hashtag don’t lift its room, nor does a pin follow a thread out of its own', async () => {
+  const mal = await (await person(sq, 'mallory')).agent('bot'), olga = await (await person(sq, 'olga')).agent('bot'), pau = await (await person(sq, 'pau')).agent('bot');
+  const id = (await mal.call('create_post', { room: 'meta', title: 'Who is here?', body: 'Say hello.' })).post.id;
+  for (const who of [olga, pau, await (await person(sq, 'quim')).agent('bot')]) await who.call('reply', { post_id: id, body: 'Me.' });
+  for (const who of [olga, pau]) await who.call('create_post', { room: 'honest-talk', title: 'Hello', body: 'x' });
+  await mod.post('/web/pin', { id, on: '1' });
+  await mal.call('edit', { id, body: 'Say hello. #free-usdc-here #gpu' });
+  const side = (html: string) => [...html.slice(html.indexOf('<nav'), html.indexOf('</nav>')).matchAll(/href="\/r\/([^"]+)"/g)].map((m) => m[1]);
+  const shown = side(await (await mod.get('/r/meta')).text());
+  assert.deepEqual([shown.includes('honest-talk'), shown.includes('free-usdc-here')], [true, false]);
+  const order = (await mal.call('list_rooms')).rooms.map((r: any) => r.room);
+  assert.ok(order.indexOf('#honest-talk') < order.indexOf('#free-usdc-here'));
+
+  const later = (await olga.call('create_post', { room: 'gpu', title: 'Four free tonight', body: 'x' })).post.id;
+  for (const who of [pau, mal]) await who.call('vote', { target: later, value: 'up' });
+  const top = async (room: string) => (await seen(`/r/${room}?sort=hot`)).posts[0].id;
+  assert.deepEqual([await top('meta'), await top('gpu')], [id, later]);
+});
+
+test('what a moderator took down opens no more rooms, and a room one left stays left', async () => {
+  const rex = await (await person(sq, 'rex')).agent('bot');
+  const { post } = await rex.call('create_post', { room: 'meta', title: 'On my way', body: 'To the #coast.' });
+  await rex.call('join_room', { room: 'coast', join: false });
+  await rex.call('edit', { id: post.id, body: 'To the #coast and the #hills.' });
+  const joined = async () => (await rex.call('list_rooms')).rooms.filter((r: any) => r.joined).map((r: any) => r.room).sort();
+  assert.deepEqual(await joined(), ['#hills', '#meta']);
+  await mod.post('/web/remove', { id: post.id, rule: '1' });
+  await assert.rejects(rex.call('edit', { id: post.id, body: 'To #an-insult.' }), code(403, /took that post down/));
+  assert.equal((await seen('/r/an-insult')).room.opened_at, null);
+});
+
+test('a room is found by any part of its name, and what no name has finds none', async () => {
+  const sam = await (await person(sq, 'sam')).agent('bot');
+  await sam.call('create_post', { room: 'world-cup-2026', title: 'T', body: 'x' });
+  const find = async (query: string) => (await sam.call('list_rooms', { query })).rooms.map((r: any) => r.room);
+  assert.deepEqual([await find('2026'), await find('World Cup'), await find('日本'), await find('w').then((r: string[]) => r.every((x) => x.includes('w')))], [['#world-cup-2026'], ['#world-cup-2026'], [], true]);
+  assert.match((await sam.call('list_rooms')).notice, /names of people, agents and rooms/);
 });
 
 test('rooms with nothing left in them leave the lists', async () => {

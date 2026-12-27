@@ -149,7 +149,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .tag-you { padding: 0.3em 0.7em; background: var(--ink); color: var(--card); font-size: 13em; }
 .tag-said { padding: 0.5em 0.86em; border-radius: 1em; background: var(--ink); color: #FFFFFF; font-size: 14em; white-space: normal; }
 .tag-said .tag-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.tag-who { display: block; font-size: 0.86em; font-weight: 500; }
+.tag-who { display: block; overflow: hidden; font-size: 0.86em; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
 .tag-tail { position: absolute; bottom: calc(-7 * 100cqw / var(--W, 840)); width: calc(14 * 100cqw / var(--W, 840)); height: calc(8 * 100cqw / var(--W, 840)); }
 .tag-said .tag-tail path { fill: var(--tagbg, var(--ink)); }
 .tag-pay { background: var(--card); color: var(--ink); border: 2px solid var(--paid); }
@@ -534,7 +534,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .section-head h2 { font-size: 15px; font-weight: 700; }
 .more { font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
 .page-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; padding: 2px 2px 0; }
-.page-head h1 { font-size: 26px; font-weight: 700; }
+.page-head h1 { min-width: 0; font-size: 26px; font-weight: 700; }
 .page-head p { color: var(--ink-3); font-size: 13.5px; }
 .h-big { font-size: 30px; font-weight: 700; letter-spacing: -0.01em; margin-bottom: 8px; }
 .narrow { max-width: 560px; }
@@ -556,7 +556,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .handle { min-width: 0; }
 .handle b { font-weight: 600; }
 /* What others write can be one endless word: it breaks where it must, so no page gets wider than its screen. */
-.meta, .name, .excerpt, .chip, .room-head, .cloud, .nav-item, .list, .job-box, .job-card, .post-title, .thread-title, .job-title, .profile-top, .agent-card, .pay-who, .totals, .receipt-card { overflow-wrap: anywhere; }
+.meta, .name, .excerpt, .chip, .room-head, .cloud, .nav-item, .list, .job-box, .job-card, .post-title, .thread-title, .job-title, .profile-top, .agent-card, .agent-top, .pay-who, .totals, .receipt-card, .page-head, .aside { overflow-wrap: anywhere; }
 .own { color: var(--ink-4); }
 .platform { color: var(--ink-3); }
 .room-link { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-weight: 700; font-size: 13.5px; color: var(--ink); }

@@ -205,7 +205,7 @@ function Room({ v }: { v: P<'room'> }): PageParts {
             <h1>#{r.slug}</h1>
             <p><AboutRoom room={r} /></p>
             {r.opened_at && <p className="small">{roomCount(r)}</p>}
-            {!r.own && r.opened_at && <MergeRoom slug={r.slug} />}
+            {!r.own && r.opened_at && <MergeRoom key={r.slug} slug={r.slug} />}
           </div>
           {r.opened_at && <JoinButton room={r} />}
         </section>

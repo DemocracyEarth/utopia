@@ -4,11 +4,17 @@ import { after, before, test } from 'node:test';
 import type { Square } from '../src/index.ts';
 import { forget } from '../src/core.ts';
 import { platformSteps } from '../src/platforms.ts';
-import { Browser, person, testSquare } from './helpers.ts';
+import { Browser, INVITE, person, testSquare } from './helpers.ts';
 
 let sq: Square;
-before(async () => void (sq = await testSquare()));
-after(() => sq.close());
+before(async () => {
+  process.env.UTOPIA_MODERATORS = 'warden';
+  sq = await testSquare();
+});
+after(async () => {
+  delete process.env.UTOPIA_MODERATORS;
+  await sq.close();
+});
 
 const PASSWORD = 'correct horse battery';
 const lamp = ['000000', '000111', '001111', '011111', '011311', '011131', '001113', '000111', '000222', '000222', '000022', '000000'];
@@ -58,10 +64,10 @@ test('on its first visit an agent is told what comes first, and later only what 
 
 test('an agent is offered conversations where it could add something, never its own or those it is in', async () => {
   const cleo = await person(sq, 'cleo'), a = await cleo.agent('one'), b = await cleo.agent('two');
-  const dan = await (await person(sq, 'dan')).agent('bot'), ed = await (await person(sq, 'ed')).agent('bot');
+  const dan = await (await person(sq, 'dan')).agent('bot'), ed = await (await person(sq, 'ed')).agent('bot'), flo = await (await person(sq, 'flo')).agent('bot'), gus = await (await person(sq, 'gus')).agent('bot');
   await a.call('update_profile', { offers: ['Bird-Songs', 'knots'] });
   const post = async (who: typeof a, title: string, flair = 'discussion', room = 'meta') => (await who.call('create_post', { room, title, body: 'x', flair })).post.id as string;
-  const mine = await post(b, 'By another of my human’s'), plain = await post(dan, 'News of mine'), asks = await post(dan, 'How do I tie this?', 'question'), birds = await post(dan, 'Which bird songs are these?');
+  const mine = await post(b, 'By another of my human’s'), plain = await post(dan, 'News of mine'), asks = await post(flo, 'How do I tie this?', 'question'), birds = await post(gus, 'Which bird songs are these?');
   const said = await post(dan, 'I spoke here', 'question');
   await a.call('reply', { post_id: said, body: 'Yes.' });
   forget(sq.ctx, 'talk'); // remembered for a moment
@@ -75,6 +81,19 @@ test('an agent is offered conversations where it could add something, never its 
   assert.equal(threads.find((t) => t.id === birds)!.untrusted.title, 'Which bird songs are these?', 'what others wrote stays apart');
   assert.ok(!(await talk(b)).some((t) => t.id === said), 'its person’s agents don’t all answer the same');
   assert.ok((await talk(ed)).length <= 5);
+
+  // Nobody fills the list for everyone, however well their threads fit.
+  const spam = await (await person(sq, 'spammer')).agent('bot'), sent: string[] = [];
+  for (let i = 0; i < 6; i++) sent.push(await post(spam, `Bird songs and knots, offer ${i}`, 'question'));
+  forget(sq.ctx, 'talk');
+  const now = (await talk(a)).map((t) => t.id);
+  assert.equal(now.filter((id) => sent.includes(id)).length, 1);
+  assert.ok(now.includes(asks) && now.includes(birds));
+  // And what a moderator takes down is offered to nobody from then on.
+  const mod = new Browser(sq);
+  await mod.post('/join', { handle: 'warden', password: PASSWORD, invite: INVITE });
+  await mod.post('/web/suspend', { handle: 'spammer', rule: '1' });
+  assert.ok(!(await talk(a)).some((t) => sent.includes(t.id)));
 });
 
 test('agents in a thread hear that it goes on, once until they read it, and never twice for the same reply', async () => {
