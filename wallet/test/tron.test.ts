@@ -1,6 +1,6 @@
 // Real payments between wallets on a local Tron (java-tron), checked on it: what arrives, what it costs, and what the
 // wallet does when a server fails.
-import { after, before, describe, test, type TestContext } from 'node:test';
+import { after, before, describe, mock, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -56,10 +56,13 @@ async function between(t: TestContext, told: (method: string, pass: () => Promis
 // A block takes three seconds, so they don't wait for each other.
 describe('the wallet on Tron', { skip: noTron, concurrency: true }, () => {
   before(async () => {
+    // The wallet looks for a payment for a minute: here, for twenty seconds.
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    mock.method(AbortSignal, 'timeout', (ms: number) => timeout(Math.min(ms, 20_000)));
     tron = await startLocalTron(28647);
     assetOn(NET, 'USDT').contract = tron.usdt;
   });
-  after(() => tron?.stop());
+  after(() => (mock.restoreAll(), tron?.stop()));
 
   test('pays USDT and TRX to someone new: all of it arrives, and the wallet knows what it cost and what is left', async (t) => {
     const p = await holder(t), to = newAddress();
@@ -119,12 +122,35 @@ describe('the wallet on Tron', { skip: noTron, concurrency: true }, () => {
     const [p, q, s] = await Promise.all([[drops.url], [dies.url], ['http://127.0.0.1:9', busy.url]].map((rpc) => holder(t, rpc))) as [Holder, Holder, Holder], to = newAddress();
     const r = sent(await p.pay(to, '1'));
     assert.deepEqual([r.confirmed, (await tron.tx(r.tx_ref)).id, (await tron.has(to)).USDT, await p.spent()], [true, r.tx_ref, 1_000_000n, '1']);
-    for (const [x, why] of [[q, 'answered 503'], [s, 'The node refused the transaction (SERVER_BUSY): Server busy']] as const) {
+    await Promise.all(([[q, 'answered 503'], [s, 'The node refused the transaction (SERVER_BUSY): Server busy']] as const).map(async ([x, why]) => {
       const v = failed(await x.pay(to, '1'));
-      assert.match(v.reason, /^Sending failed: .*It may have gone out after all, so it counts toward today's caps: look for [0-9a-f]{64} on Tron Nile/);
+      assert.match(v.reason, /^Sending failed: .*It may have gone out after all, so it counts toward today's caps: look for [0-9a-f]{64} on Tron Nile in five minutes, and pay again only if it isn’t there\.$/);
       assert.ok(v.reason.includes(why) && v.tx_ref && v.reason.includes(v.tx_ref), v.reason);
       assert.equal(await x.spent(), '1');
-    }
+    }));
+  });
+
+  test('one that failed and goes out when it is tried again says so, and counts once', async (t) => {
+    // Nothing answers from the moment it is sent. Then the server is well, and gives the block it gave at first.
+    let down: boolean | undefined, kept = '';
+    const s = await between(t, async (m, pass) => ((down ??= m === 'broadcasttransaction' || undefined) ? 503 : m === 'getblock' ? (kept ||= await pass()) : undefined));
+    const p = await holder(t, [s.url]), to = newAddress(), lost = failed(await p.pay(to, '1'));
+    down = false;
+    const r = sent(await p.pay(to, '1'));
+    assert.deepEqual([r.tx_ref, r.confirmed, (await tron.has(to)).USDT, await p.spent()], [lost.tx_ref, true, 1_000_000n, '1']);
+  });
+
+  test('no server can keep a payment for later by lying about the time', async (t) => {
+    // A payment lasts a minute from the last block. By tomorrow’s time, it could go out once the agent has paid again: the kit looks at the clock.
+    const ahead = await between(t, async (m, pass) => {
+      if (m !== 'getblock') return;
+      const block = JSON.parse(await pass()) as { block_header: { raw_data: { timestamp: number } } };
+      block.block_header.raw_data.timestamp += 23 * 3_600_000;
+      return JSON.stringify(block);
+    });
+    const p = await holder(t, [ahead.url]), r = failed(await p.pay(newAddress(), '1'));
+    assert.match(r.reason, /^Nothing was sent: The node's latest block is ahead of the device clock\.$/);
+    assert.deepEqual([r.tx_ref, ahead.asked.includes('broadcasttransaction'), await p.spent()], [undefined, false, '0']);
   });
 
   test('what fails before it goes out isn’t counted, and two that are the same transaction are one payment', async (t) => {
@@ -136,7 +162,7 @@ describe('the wallet on Tron', { skip: noTron, concurrency: true }, () => {
     assert.match(r.reason, /^Nothing was sent: /);
     assert.deepEqual([r.tx_ref, fails.asked.includes('broadcasttransaction'), await p.spent()], [undefined, false, '0']);
     sent(await q.pay(to, '1'));
-    assert.match(failed(await q.pay(to, '1')).reason, /^Nothing more was paid: Tron Nile takes this for payment pay_\w+/);
+    assert.match(failed(await q.pay(to, '1')).reason, /^Nothing more was paid: this is the same transaction as payment pay_\w+ \([0-9a-f]{64}\)/);
     assert.deepEqual([(await tron.has(to)).USDT, await q.spent()], [1_000_000n, '1']);
     sent(await q.pay(to, '1.1'));
   });

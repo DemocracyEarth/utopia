@@ -152,7 +152,7 @@ test('a payment whose answer was lost is looked for, and says which it is if it 
   let down = false;
   const dies = await between(t, (m) => ((down ||= m === 'sendTransaction') ? 503 : undefined)), q = await rich(t, dies.url), v = await q.buy(to);
   assert.equal(v.status, 'failed');
-  assert.match(v.status === 'failed' ? v.reason : '', /^Sending failed: .*It may have gone out after all, so it counts toward today's caps: look for \w{80,90} on Solana devnet in two minutes, and pay again only if it isn’t there\.$/);
+  assert.match(v.status === 'failed' ? v.reason : '', /^Sending failed: .*It may have gone out after all, so it counts toward today's caps: look for \w{80,90} on Solana devnet in five minutes, and pay again only if it isn’t there\.$/);
   assert.ok(v.status === 'failed' && v.tx_ref && v.reason.includes(v.tx_ref));
   assert.equal(await q.spent(), '1');
 });

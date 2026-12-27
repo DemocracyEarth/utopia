@@ -186,7 +186,7 @@ export class Wallet {
 
   safeError(e: unknown): string {
     const msg = e instanceof WalletError ? e.message : e instanceof Error ? ((e as { shortMessage?: string }).shortMessage ?? e.message) : String(e);
-    return redact(msg, [this.#mnemonic]);
+    return redact(msg.replace(/\.$/, ''), [this.#mnemonic]);
   }
 
   #chain(network: string): Chain {
@@ -343,7 +343,7 @@ export class Wallet {
     const extra = { tx_ref, confirmed: s.confirmed, log_index: s.log_index, fee_base: s.fee_base?.toString() };
     if (!s.ok) return finish({ status: 'failed', reason: `The payment did not go through: ${s.reason ?? 'unknown error'}.`, tx_ref }, extra);
     if (step.sent.error && !s.confirmed) {
-      const reason = `Sending failed: ${this.safeError(step.sent.error)}. It may have gone out after all, so it counts toward today's caps: look for ${tx_ref} on ${v.net.name} in two minutes, and pay again only if it isn’t there.`;
+      const reason = `Sending failed: ${this.safeError(step.sent.error)}. It may have gone out after all, so it counts toward today's caps: look for ${tx_ref} on ${v.net.name} in five minutes, and pay again only if it isn’t there.`;
       return finish({ status: 'failed', reason, tx_ref }, { ...extra, maybe_sent: true });
     }
     const { network, asset, amount, amount_base, to } = v.request;
