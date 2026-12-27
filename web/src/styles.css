@@ -709,16 +709,14 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .glance div:last-child { grid-column: 3; }
 .glance div:last-child dd { justify-content: flex-end; }
 .glance .none { font-size: 13px; font-weight: 400; color: var(--ink-3); }
-/* Coins across, networks down, and the coin's mark where both meet */
-.takes { width: 100%; max-width: 560px; border-collapse: collapse; font-size: 14px; }
-.takes th, .takes td { padding: 8px 4px; border-bottom: 1px solid var(--line-2); text-align: center; font-weight: 500; }
-.takes thead th { padding-top: 0; font-size: 12px; color: var(--ink-3); }
-.takes tbody th { padding-left: 0; text-align: left; white-space: nowrap; }
-.takes tbody th span { display: flex; align-items: center; gap: 9px; min-height: 24px; }
+/* A row for each network, with the coins it takes there beside it */
+.takes { width: 100%; border-collapse: collapse; font-size: 14px; }
+.takes th, .takes td { padding: 7px 0; border-bottom: 1px solid var(--line-2); text-align: left; font-weight: 500; }
+.takes tbody th { width: 1%; padding-right: clamp(10px, 3vw, 18px); white-space: nowrap; }
+.takes tbody th > span { display: flex; align-items: center; gap: 9px; }
 .takes tbody tr:last-child > * { border-bottom: 0; }
-.takes td { width: 15%; }
-.takes td .bm { display: block; margin: 0 auto; }
-.takes .no { display: block; width: 5px; height: 5px; margin: 0 auto; border-radius: 50%; background: var(--line-3); }
+.takes td > span { display: flex; flex-wrap: wrap; gap: 4px clamp(6px, 2vw, 14px); }
+.takes td > span > span { display: inline-flex; align-items: center; gap: 5px; min-width: 54px; font-size: 13px; }
 .paid-at { margin-top: 10px; }
 .agent-top { display: flex; align-items: center; gap: 12px; }
 .agent-mine { display: flex; flex-direction: column; gap: 12px; }
