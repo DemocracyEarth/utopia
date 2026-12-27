@@ -323,6 +323,7 @@ create table if not exists payments (
   reported_at timestamptz not null default now(),
   final_at timestamptz
 );
+alter table payments add column if not exists seen_at timestamptz; -- when the square last found it on its network: on Bitcoin, also before any block has it
 -- Never counted twice: one record per transfer, from the moment the square finds it. A report it hasn't found proves
 -- nothing, so it can't get in another's way. Solana's references tell capitals apart, and the others don't.
 create unique index if not exists payments_counted_once on payments (network, (case when network like 'solana%' then tx_ref else lower(tx_ref) end), log_index)

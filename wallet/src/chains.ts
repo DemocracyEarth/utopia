@@ -13,6 +13,7 @@ import { FetchRequest, JsonRpcProvider, Network } from 'ethers';
 import { getAddress, isAddress } from 'viem';
 import { bitcoin, Esplora } from './bitcoin.ts';
 import { WalletError } from './files.ts';
+import type { Own } from './records.ts';
 
 /** What happened to a broadcast transaction, once the wallet has looked. */
 export interface Settled {
@@ -26,6 +27,7 @@ export interface Settled {
 export interface Broadcast {
   tx_ref: string; // tx hash, Solana signature, Tron txID, or Lightning preimage
   error?: unknown; // sending it failed, so it may not have gone out: only finding it says that it did
+  coins?: string[]; // Bitcoin: those it spends, for the wallet's records
   settle(): Promise<Settled>;
 }
 
@@ -69,7 +71,7 @@ export class Chains {
   private readonly chains = new Map<string, Chain>();
   private readonly providers: JsonRpcProvider[] = [];
 
-  constructor(mnemonic: string, nets: NetworkDef[], rpc: (net: NetworkDef) => string[]) {
+  constructor(mnemonic: string, nets: NetworkDef[], rpc: (net: NetworkDef) => string[], private readonly own: (network: string) => Promise<Own>) {
     this.wdk = new WDK(mnemonic);
     for (const net of nets) this.chains.set(net.id, this.make(net, rpc(net)));
   }
@@ -161,7 +163,7 @@ export class Chains {
       }
       case 'bitcoin': {
         // Always with a server of ours, even if it has nowhere to ask: without one, WDK goes to a public one on its own.
-        const maxFee = maxFeeOf(net, MAX_FEE.bitcoin), server = new Esplora(urls);
+        const maxFee = maxFeeOf(net, MAX_FEE.bitcoin), server = new Esplora(urls, () => this.own(net.id));
         const acct = this.account(net, () => import('@tetherto/wdk-wallet-btc'), { network: net.testnet ? 'testnet' : 'bitcoin', bip: 84, client: server, transactionMaxFee: maxFee });
         return bitcoin(net, acct, server, maxFee, needRpc);
       }

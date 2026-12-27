@@ -185,7 +185,7 @@ test('what fails before it goes out isn’t counted, and two that are the same t
   const same = await between(t, async (m, pass) => (m === 'getLatestBlockhash' ? (kept ||= await pass()) : undefined)), q = await rich(t, same.url);
   const [first, second] = [await q.buy(to), await q.buy(to)];
   sent(first);
-  assert.match(second.status === 'failed' ? second.reason : second.status, new RegExp(`^Nothing more was paid: this is the same transaction as payment pay_\\w+, made a moment ago \\(${sent(first)}\\)`));
+  assert.match(second.status === 'failed' ? second.reason : second.status, new RegExp(`^Nothing more was paid: this is the same transaction as payment pay_\\w+ \\(${sent(first)}\\)`));
   assert.deepEqual([await usdc(to), await q.spent()], ['1000000', '1']);
   sent(await q.buy(to, '1.1'));
 });

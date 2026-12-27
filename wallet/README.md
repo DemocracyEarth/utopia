@@ -161,7 +161,7 @@ All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypte
 - address proofs: refusing other text and foreign addresses; EVM, Bitcoin, Solana and Tron signatures verified offline;
 - real ETH and USDC payments between two wallets on local chain A, checked on chain (receipt, Transfer log at `log_index`, balances), back-to-back and concurrent payments, refusals for missing funds and for fees over the limit;
 - real SOL and USDC payments on a local Solana (Surfpool, inside the test's own process), to somebody new and to somebody known, with the cost of opening their account; refusals for what Solana wouldn't take and for addresses nobody holds; servers that are down, busy, silent or lose their answer;
-- real BTC payments on a local Bitcoin (Bitcoin Core's regtest, where it is installed, as in CI) to every kind of address, one after another, with their fee and change; coins that others can still take back, amounts too small to carry, and servers that fail;
+- real BTC payments on a local Bitcoin (Bitcoin Core's regtest, where it is installed, as in CI) to every kind of address, one after another, with their fee and change; coins that others can still take back, amounts too small to carry, two sessions at once, and servers that fail or lie;
 - the MCP server through the SDK client (in memory and over stdio from the real entry point), and the CLI refusing the human's commands without a terminal.
 
 `pnpm check:networks` pays every coin on local copies of six of the seven real networks, through the real contracts; Bitcoin can't be copied, so there it only reads. It needs the internet, so it isn't part of the tests.

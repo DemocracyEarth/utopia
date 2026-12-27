@@ -176,8 +176,8 @@ export class Wallet {
     private readonly now: () => Date,
   ) {
     this.#mnemonic = mnemonic;
-    this.#chains = new Chains(mnemonic, networks, (n) => rpc[n.id] ?? rpcUrls(n));
     this.#records = new Records(home, recordKey(mnemonic), now);
+    this.#chains = new Chains(mnemonic, networks, (n) => rpc[n.id] ?? rpcUrls(n), (network) => this.#records.own(network));
   }
 
   close(): void {
@@ -324,10 +324,10 @@ export class Wallet {
         const sent = await v.chain.send(v.asset, v.request.to, v.amount_base), { tx_ref } = sent, same = (await this.#records.payments()).filter((p) => p.tx_ref === tx_ref);
         // On Solana, two equal payments made within a moment can be one and the same transaction.
         const made = same.find((p) => p.status !== 'failed');
-        if (made) return { done: await finish({ status: 'failed', reason: `Nothing more was paid: this is the same transaction as payment ${made.id}, made a moment ago (${tx_ref}). If you meant that one, don’t repeat it: wallet_payments says how it went. To pay the same again, wait a minute.` }) };
-        // So can one that failed and is tried again. From now on it is this payment, whatever happens to it, and it counts once.
+        if (made) return { done: await finish({ status: 'failed', reason: `Nothing more was paid: this is the same transaction as payment ${made.id} (${tx_ref}). If you meant that one, don’t repeat it: wallet_payments says how it went. To pay the same again, wait a minute.` }) };
+        // So can one that failed and is tried again, on Bitcoin too. From now on it is this payment, whatever happens to it, and it counts once.
         for (const p of same) await this.#records.logPayment({ id: p.id, maybe_sent: false });
-        await this.#records.logPayment({ id, tx_ref });
+        await this.#records.logPayment({ id, tx_ref, coins: sent.coins });
         return { sent };
       } catch (e) {
         if (e instanceof NotSent) return { done: await finish({ status: 'failed', reason: `Nothing was sent: ${this.safeError(e.cause)}.` }) };
@@ -423,9 +423,9 @@ export class Wallet {
     }
   }
 
-  async payments(limit = 20): Promise<Omit<PaymentRecord, 'to_key'>[]> {
+  async payments(limit = 20): Promise<Omit<PaymentRecord, 'to_key' | 'coins'>[]> {
     const n = Math.max(1, Math.min(200, Math.floor(limit) || 20));
-    return (await this.#records.payments()).slice(-n).reverse().map(({ to_key: _, ...p }) => p);
+    return (await this.#records.payments()).slice(-n).reverse().map(({ to_key: _, coins: __, ...p }) => p);
   }
 
   // ---------- the human's side: the CLI calls these; the MCP server never exposes them ----------

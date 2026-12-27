@@ -1,26 +1,36 @@
 // Bitcoin in the wallet. Tether's WDK holds the key, chooses which coins to spend and signs. This file brings it what it
-// needs to know from servers that speak Esplora's API, and sends what it signed. A server can't change a payment or
-// take the money: at worst it hides coins, asks for a fee over the limit or keeps a payment to itself.
+// needs to know from servers that speak Esplora's API, and sends what it signed. A server can't change a payment, take the
+// money or waste it in fees: at worst it hides coins, asks for a fee over the limit or says that it took what it didn't.
 import { hex } from '@scure/base';
-import { Address, NETWORK, TEST_NETWORK, Transaction } from '@scure/btc-signer';
+import { Address, NETWORK, RawTx, TEST_NETWORK, Transaction } from '@scure/btc-signer';
+import { sha256x2 } from '@scure/btc-signer/utils.js';
 import type { NetworkDef } from '@utopia/networks';
 import { NotSent, type Account, type Chain } from './chains.ts';
 import { WalletError } from './files.ts';
+import type { Own } from './records.ts';
 
 /** An output that nobody has spent: Bitcoin has no accounts, only these. */
 interface Coin { tx_hash: string; tx_pos: number; value: number; height: number }
 interface Utxo { txid: string; vout: number; value: number; status: { confirmed: boolean; block_height?: number } }
-interface Tx { txid: string; vin: { prevout: { scriptpubkey_address?: string } | null }[] }
 
 const at = (txid: string, output: number) => `${txid}:${output}`;
 
-/** A Bitcoin server as WDK asks for one, over several. */
+/** What a server answers, or why it doesn't. One that `refuses` works: it doesn't have that, or won't take it. */
+async function answer(url: string, path: string, body?: string): Promise<{ text: string } | { error: unknown; refuses?: boolean }> {
+  try {
+    const res = await fetch(url.replace(/\/+$/, '') + path, { method: body ? 'POST' : 'GET', body, signal: AbortSignal.timeout(10_000) }), text = await res.text();
+    return res.ok ? { text } : { error: new WalletError(`${new URL(url).host} answered ${res.status} ${text}`), refuses: res.status < 429 };
+  } catch (error) {
+    return { error };
+  }
+}
+
+/** A Bitcoin server as WDK asks for one, over several. `own` is what the wallet remembers of its own payments: servers can
+ *  be slow to notice them. */
 export class Esplora {
   private readonly urls: string[];
-  private readonly spent = new Map<string, number>(); // by this wallet's payments, and when: servers can be slow to notice
-  private readonly worth = new Map<string, number>();
 
-  constructor(urls: string[]) {
+  constructor(urls: string[], private readonly own = async (): Promise<Own> => ({ made: new Set(), spent: new Set() })) {
     this.urls = [...urls];
   }
 
@@ -29,22 +39,16 @@ export class Esplora {
   close = async () => {};
 
   /** Asks one server after another. One that is down, busy or silent is asked last from then on. */
-  private async ask(path: string, body?: string): Promise<string> {
+  private async ask(path: string): Promise<string> {
     let no: unknown, failure: unknown;
     for (const url of [...this.urls]) {
-      try {
-        const res = await fetch(url.replace(/\/+$/, '') + path, { method: body ? 'POST' : 'GET', body, signal: AbortSignal.timeout(10_000) }), text = await res.text();
-        if (res.ok) return text;
-        const said = new WalletError(`${new URL(url).host} answered ${res.status} ${text}`);
-        if (res.status < 429) {
-          no ??= said;
-          continue;
-        }
-        failure ??= said;
-      } catch (e) {
-        failure ??= e;
+      const a = await answer(url, path);
+      if ('text' in a) return a.text;
+      if (a.refuses) no ??= a.error;
+      else {
+        failure ??= a.error;
+        this.urls.push(...this.urls.splice(this.urls.indexOf(url), 1));
       }
-      this.urls.push(...this.urls.splice(this.urls.indexOf(url), 1));
     }
     throw no ?? failure;
   }
@@ -52,14 +56,9 @@ export class Esplora {
   /** The coins a payment can spend: those in a block, and the change of this wallet's own payments. Until a block has it,
    *  what others send can still be taken back, and with it any payment made from it. */
   async listUnspent(address: string): Promise<Coin[]> {
-    const all = JSON.parse(await this.ask(`/address/${address}/utxo`)) as Utxo[];
-    const waiting = all.some((c) => !c.status.confirmed) ? (JSON.parse(await this.ask(`/address/${address}/txs/mempool`)) as Tx[]) : [];
-    const own = new Set(waiting.filter((t) => t.vin.every((i) => i.prevout?.scriptpubkey_address === address)).map((t) => t.txid));
-    const free = (c: Utxo) => (c.status.confirmed || own.has(c.txid)) && Date.now() - (this.spent.get(at(c.txid, c.vout)) ?? 0) > 10 * 60_000;
-    return all.filter(free).map((c) => {
-      this.worth.set(at(c.txid, c.vout), c.value);
-      return { tx_hash: c.txid, tx_pos: c.vout, value: c.value, height: c.status.block_height ?? 0 };
-    });
+    const all = JSON.parse(await this.ask(`/address/${address}/utxo`)) as Utxo[], { made, spent } = await this.own();
+    return all.filter((c) => (c.status.confirmed || made.has(c.txid)) && !spent.has(at(c.txid, c.vout)))
+      .map((c) => ({ tx_hash: c.txid, tx_pos: c.vout, value: c.value, height: c.status.block_height ?? 0 }));
   }
 
   /** What the next block takes, in satoshis for each byte: whole ones, as WDK counts them, and never none. */
@@ -67,21 +66,26 @@ export class Esplora {
     return Math.max(1, Math.ceil((JSON.parse(await this.ask('/fee-estimates')) as Record<string, number>)['1'] ?? 1));
   }
 
-  /** Sends a signed payment: its transaction, what it paid in fees and, if no server says it has it, why. */
-  async send(raw: string): Promise<{ id: string; fee: bigint; error?: unknown }> {
-    const tx = Transaction.fromRaw(hex.decode(raw), { allowUnknownOutputs: true }), id = tx.id, spends: string[] = [];
+  /** What a signed payment leaves in fees, by the transactions that its coins come from: their IDs vouch for what they say.
+   *  A signature vouches only for what its own coin is worth. A server that lied about one coin and then about another
+   *  could join a good signature of each into a payment that leaves the difference. */
+  async fee(tx: Transaction): Promise<bigint> {
     let fee = 0n;
     for (let i = 0; i < tx.inputsLength; i++) {
-      const { txid, index } = tx.getInput(i);
-      spends.push(at(hex.encode(txid!), index!));
-      fee += BigInt(this.worth.get(spends[i]!)!);
+      const { txid, index } = tx.getInput(i), id = hex.encode(txid!), from = RawTx.decode(hex.decode((await this.ask(`/tx/${id}/hex`)).trim()));
+      if (hex.encode(sha256x2(RawTx.encode({ ...from, segwitFlag: false, witnesses: undefined })).reverse()) !== id) throw new WalletError('a server gave the wrong transaction for one of this wallet’s coins');
+      fee += from.outputs[index!]!.amount;
     }
     for (let i = 0; i < tx.outputsLength; i++) fee -= tx.getOutput(i).amount!;
+    return fee;
+  }
+
+  /** Sends a signed payment to every server, so that none can keep it to itself. Says why, if none of them has it. */
+  async send(raw: string, id: string): Promise<unknown> {
+    const answers = await Promise.all(this.urls.map((url) => answer(url, '/tx', raw))), errors = answers.flatMap((a) => ('text' in a ? [] : [a]));
+    if (errors.length < answers.length) return undefined;
     // One that failed to answer may have sent it all the same.
-    const error = await this.ask('/tx', raw).then(() => undefined, (e: unknown) => this.ask(`/tx/${id}`).then(() => undefined, () => e));
-    // A payment that failed keeps its coins: another one spends the same, and the network takes only one of the two.
-    if (!error) for (const coin of spends) this.spent.set(coin, Date.now());
-    return { id, fee, error };
+    return this.ask(`/tx/${id}`).then(() => undefined, () => (errors.find((e) => e.refuses) ?? errors[0]!).error);
   }
 }
 
@@ -126,10 +130,16 @@ export function bitcoin(net: NetworkDef, acct: () => Promise<Account>, server: E
       }),
     send: (_a, to, amount) =>
       needRpc(async () => {
-        const sign = async () => (await wdk()).signTransaction({ to, value: amount, feeRate: await server.feeRate() });
-        const { id, fee, error } = await server.send(await sign().catch((e: unknown) => Promise.reject(new NotSent('Nothing went out', { cause: e }))));
-        // Blocks take about ten minutes: the square, not the wallet, waits for them.
-        return { tx_ref: id, error, settle: async () => ({ ok: true, confirmed: false, fee_base: fee }) };
+        const sign = async () => {
+          const raw = await (await wdk()).signTransaction({ to, value: amount, feeRate: await server.feeRate() }), tx = Transaction.fromRaw(hex.decode(raw), { allowUnknownOutputs: true }), fee = await server.fee(tx);
+          if (fee < 0n || fee > maxFee) throw new WalletError(`a server is wrong about what this wallet’s coins are worth: the payment would leave ${fee} satoshis in fees`);
+          return { raw, tx, fee };
+        };
+        const { raw, tx, fee } = await sign().catch((e: unknown) => Promise.reject(new NotSent('Nothing went out', { cause: e })));
+        const error = await server.send(raw, tx.id), coins = Array.from({ length: tx.inputsLength }, (_, i) => at(hex.encode(tx.getInput(i).txid!), tx.getInput(i).index!));
+        // Blocks take about ten minutes: the square, not the wallet, waits for them. A payment that failed doesn't hold its
+        // coins: another one spends the same, and the network takes only one of the two.
+        return { tx_ref: tx.id, error, coins: error ? undefined : coins, settle: async () => ({ ok: true, confirmed: false, fee_base: fee }) };
       }),
   };
 }

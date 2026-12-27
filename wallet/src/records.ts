@@ -57,7 +57,11 @@ export interface PaymentRecord {
   fee_base?: string;
   confirmed?: boolean;
   maybe_sent?: boolean; // sending threw: it may have gone out anyway, so it counts toward the caps
+  coins?: string[]; // Bitcoin: those it spends, as txid:output
 }
+
+/** On Bitcoin, this wallet's own transactions on a network, and the coins that the last ones spend. */
+export interface Own { made: Set<string>; spent: Set<string> }
 
 export interface Meta {
   version: 1;
@@ -70,6 +74,7 @@ export interface Meta {
 
 export const APPROVAL_TTL_MS = 24 * 3600_000;
 const KEEP_APPROVALS_MS = 30 * 24 * 3600_000;
+const HOLD_COINS_MS = 10 * 60_000; // servers notice sooner that a coin is spent; if they still list it, the network dropped the payment
 
 const ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789'; // no 0/o, 1/l: ids are typed by humans
 export function newId(prefix: string, bytes = 5): string {
@@ -173,6 +178,11 @@ export class Records {
       }
     }
     return [...byId.values()];
+  }
+
+  async own(network: string): Promise<Own> {
+    const mine = (await this.payments()).filter((p) => p.network === network && p.tx_ref), last = mine.filter((p) => this.now().getTime() - Date.parse(p.at) < HOLD_COINS_MS);
+    return { made: new Set(mine.map((p) => p.tx_ref!)), spent: new Set(last.flatMap((p) => p.coins ?? [])) };
   }
 
   /** Payments that count toward the caps: sent, or whose outcome is unknown. */
