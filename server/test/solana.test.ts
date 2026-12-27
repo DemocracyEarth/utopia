@@ -94,6 +94,8 @@ test('a person has a wallet on Solana and another on Ethereum’s networks, each
   assert.ok(html.includes(mine.address) && html.includes(eth.address));
   assert.equal((await json('/console/wallet/remove', { password: PASSWORD })).status, 400, 'which one?');
   assert.equal((await json('/console/wallet/remove', { family: 'solana', password: PASSWORD })).status, 200);
+  const last = (await (await fetch(sq.url + '/log.jsonl')).text()).trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.kind === 'wallet.removed').at(-1);
+  assert.deepEqual(last.data.networks, ['solana-devnet'], 'the public log says which wallet, and never the address');
   assert.deepEqual(await accepts(lumen), [['local-a', 'USDC', eth.address]]);
 
   // An agent can't send its person's earnings elsewhere by proving an address where its person has set none.
