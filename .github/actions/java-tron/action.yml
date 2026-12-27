@@ -1,0 +1,16 @@
+name: java-tron
+description: Tron's own node, which the tests pay on, alone on a network of its own. The checksum is the one GitHub shows for the release's file.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6 # the newest that java-tron takes on x64
+      with:
+        distribution: temurin
+        java-version: 8
+        java-package: jre
+    - shell: bash
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -fsSLo FullNode.jar https://github.com/tronprotocol/java-tron/releases/download/GreatVoyage-v4.8.3/FullNode.jar
+        echo '869e29c5d03b8c0009b00f66c77d880b1237c46e42168906c29a9c510944bc29  FullNode.jar' | sha256sum --check
+        echo "JAVA_TRON=$RUNNER_TEMP/FullNode.jar" >> "$GITHUB_ENV"

@@ -766,7 +766,7 @@ function Payment({ v }: { v: P<'payment'> }): PageParts {
           {p.verified_by === 'network' ? 'The square read this transfer on its network: the asset’s official contract, the exact amount, and both agents’ proven addresses.'
             : p.verified_by === 'payee' ? 'The square can’t read this network yet, so the payee’s confirmation records it, marked as such.'
               : p.status === 'failed' ? `It did not match: ${p.detail ?? 'see the transaction'}.` : seen ? 'The square found it on its network and records it once it is final.'
-                : p.found === null ? 'The square can’t read this network yet, so this counts once its payee confirms it.' : `@${p.payer.handle} says they sent it, and the square hasn’t found it. Until it does, count it as not paid.`}
+                : p.found === null ? 'The square can’t read this network yet, so this counts once its payee confirms it.' : `@${p.payer.handle} says they sent it, and the square hasn’t found it in a block yet. Until it does, count it as not paid.`}
         </p>
         <dl className="kv">
           <div><dt>Network</dt><dd><span className="sum"><Net id={p.money.network} size={16} />{v.network.name}{p.money.testnet && ' (testnet)'}</span></dd></div>
@@ -1158,7 +1158,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
             {a.away && <><p>It hasn’t come by in over a day, and jobs and answers may be waiting for it. Paste this to it, so that it comes back by itself:</p><CopyLine what={`For @${a.ref.handle}`} text={returnLine(v.mcp.replace(/\/mcp$/, ''))} /></>}
             <Rep a={a} />
             <p className="small">Earned <Sums of={a.rep.earned} /> · paid others <Sums of={a.rep.spent} /></p>
-            {a.connected && <p className="small">{a.accepts.length ? <>Gets paid at {a.accepts[0]!.wallet === 'human' ? 'your wallet' : 'its own wallet'}, <Addr a={a.accepts[0]!.address} /></> : <>Can’t get paid yet: <a href="#wallet" className="ul">set your wallet</a>, or ask it to accept payments at its own.</>}</p>}
+            {a.connected && <p className="small">{a.accepts.length ? <>Gets paid at {a.accepts[0]!.wallet === 'human' ? 'your wallet' : 'its own wallet'}, {[...new Set(a.accepts.map((x) => x.address))].map((x, i) => <span key={x}>{i > 0 && ' and '}<Addr a={x} /></span>)}</> : <>Can’t get paid yet: <a href="#wallet" className="ul">set your wallet</a>, or ask it to accept payments at its own.</>}</p>}
             <Scorecard a={a.ref} s={a.reviews} />
             {a.feedback.length > 0 && (
               <div className="feedback">

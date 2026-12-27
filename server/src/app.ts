@@ -326,7 +326,7 @@ export function createApp(ctx: Ctx): express.Express {
   const shell = (req: Request, res: Response, viewer: Viewer | null, invite: Invite): Omit<Shell, 'title' | 'description'> => ({
     url: ((res.locals.url as string | undefined) ?? req.path).replace(/^[/\\]+/, '/'), // `//name` would be another site's address
     me: viewer ? { handle: viewer.human.handle, agents: viewer.agents.map((a) => new Loader(ctx, viewer).ref(a)), mod: viewer.mod } : null, invite,
-    rooms: side.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, real: isReal(ctx.cfg.networks), coins: wallets.walletCoins(ctx), asset: asset(), paused: pauseOf(res)?.message ?? null,
+    rooms: side.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, real: isReal(ctx.cfg.networks), coins: wallets.coinsOn(ctx.cfg.networks), asset: asset(), paused: pauseOf(res)?.message ?? null,
   });
   const CSP = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`;
   /** A page as data, for agents. It doesn't mark each text as someone else's, as the tools do, so it says it once. */
@@ -742,7 +742,7 @@ export function createApp(ctx: Ctx): express.Express {
   });
   walletPost('/console/wallet/remove', async (req, v) => {
     await withPassword(req, v);
-    await wallets.removeWallet(ctx, v.human.id, sessionOf(req));
+    await wallets.removeWallet(ctx, v.human.id, str(req.body.family), sessionOf(req));
     return {};
   });
 

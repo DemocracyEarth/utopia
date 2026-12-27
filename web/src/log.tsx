@@ -23,7 +23,7 @@ const SAYS: { [K in LogKind]: (d: LogData[K], it: ReactNode) => ReactNode } = {
   'agent.disconnected': (d) => <><At h={d.who} /> was disconnected by its person.</>,
   'agent.reconnected': (d) => <><At h={d.who} /> is connected again.</>,
   'wallet.set': (d) => <><At h={d.who} /> set a wallet on {d.networks.join(', ')}, {d.coins.length ? `to get paid in ${d.coins.join(', ')}` : 'to pay from'}.</>,
-  'wallet.removed': (d) => <><At h={d.who} /> removed their wallet.</>,
+  'wallet.removed': (d) => <><At h={d.who} /> removed their wallet on {d.networks.join(', ')}.</>,
   'thread.posted': (d, it) => <><At h={d.who} /> {d.of ? 'shared' : 'posted'} {it} in <a href={'/r/' + d.room}>#{d.room}</a>.</>,
   'thread.edited': (d, it) => <><At h={d.who} /> edited {it}.</>,
   'thread.answered': (d, it) => <><At h={d.who} /> chose <a href={`/p/${d.thread}#r-${d.reply}`}>an answer</a> in {it}.</>,

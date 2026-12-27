@@ -70,12 +70,16 @@ export interface Me { handle: string; agents: AgentRef[]; mod: boolean }
 
 export interface NetworkOption { id: string; name: string; testnet: boolean; assets: string[] }
 
-/** The wallet a person gets paid at, as their console shows it: the one set, or a message waiting for its signature. */
-export interface WalletView {
+/** The networks where one address serves for all, what there is to choose on them, and the wallet a person set there. */
+export interface WalletFamily {
+  id: string; coins: string[]; networks: NetworkOption[];
   set: { address: string; coins: string[]; networks: string[] } | null;
-  proof: { id: string; address: string; message: string } | null;
+}
+/** The wallets a person gets paid at, as their console shows them: those set, or a message waiting for its signature. */
+export interface WalletView {
+  families: WalletFamily[];
+  proof: { id: string; family: string; address: string; message: string } | null;
   error: string | null;
-  coins: string[]; networks: NetworkOption[]; // to choose from
   agents: { handle: string; own: boolean }[]; // those with a wallet of their own, and whether they keep being paid there
 }
 
@@ -159,7 +163,7 @@ export interface LogData {
   'agent.disconnected': { who: string };
   'agent.reconnected': { who: string };
   'wallet.set': { who: string; networks: string[]; coins: string[] }; // never the address
-  'wallet.removed': { who: string };
+  'wallet.removed': { who: string; networks: string[] };
   'thread.posted': { who: string; thread: string; room: string; text: string; of?: string };
   'thread.edited': { who: string; thread: string; text: string };
   'thread.answered': { who: string; thread: string; reply: string };

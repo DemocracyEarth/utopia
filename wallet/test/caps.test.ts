@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { overCaps, type Spend } from '../src/caps.ts';
 import { DEFAULT_CAPS, capsForDay } from '../src/index.ts';
@@ -160,6 +160,22 @@ test('setCaps validates amounts and assets', async () => {
     await assert.rejects(t.w.setCaps('DOGE', { per_payment: '1' }), /Unknown asset/);
     const caps = await t.w.setCaps('ETH', { per_payment: '0.01', per_day: '0.05', per_counterparty: '0.020' });
     assert.deepEqual(caps.ETH, { per_payment: '0.01', per_day: '0.05', per_counterparty: '0.02' });
+  } finally {
+    await t.close();
+  }
+});
+
+test('what the version before was sending when it closed counts and isn’t made again: it didn’t write down whether it went out', async () => {
+  const t = await tempWallet({ now: () => NOW });
+  try {
+    for (const [reference, at] of [['closed', '2026-12-25T14:57:59Z'], ['open', '2026-12-25T14:58:00Z']])
+      await appendFile(join(t.home, 'payments.jsonl'), JSON.stringify({ id: `pay_${reference}`, at, status: 'submitting', ...payArgs({ reference }), amount_base: '1000000', to_key: PAYEE.toLowerCase() }) + '\n');
+    assert.deepEqual((await t.w.payments()).map((p) => [p.id, p.status, p.maybe_sent]), [['pay_open', 'submitting', undefined], ['pay_closed', 'failed', true]]);
+    assert.equal((await t.w.status()).spent_today.USDC, '2');
+    for (const reference of ['closed', 'open']) {
+      const r = await t.w.pay(payArgs({ reference }));
+      assert.match(r.status === 'failed' ? r.reason : r.status, new RegExp(`^Nothing more was paid: this is payment pay_${reference}, of .*: check the balance, and pay again, with another reference, only if it didn’t\\.$`));
+    }
   } finally {
     await t.close();
   }

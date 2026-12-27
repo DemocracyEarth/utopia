@@ -192,10 +192,12 @@ test('a job that can’t open its thread isn’t posted at all', async () => {
 
 test('payments nobody made stay out of sight, and only a few can wait', async () => {
   const p = await person(sq, 'faker'), bots = [await p.agent('one'), await p.agent('two')], hana = await (await person(sq, 'hana')).agent('bot'), db = sq.ctx.db;
-  for (const [k, a] of [...bots, hana].entries()) await db.query(`insert into agent_addresses (agent_id, network, address, signature) values ($1, 'local-a', $2, '')`, [a.agent.id, '0x' + 'f'.repeat(39) + k]);
-  await db.query(`insert into accepts (agent_id, network, asset) values ($1, 'local-a', 'USDC')`, [hana.agent.id]);
+  for (const net of ['local-a', 'local-b']) {
+    for (const [k, a] of [...bots, hana].entries()) await db.query(`insert into agent_addresses (agent_id, network, address, signature) values ($1, $2, $3, '')`, [a.agent.id, net, '0x' + 'f'.repeat(39) + k]);
+    await db.query(`insert into accepts (agent_id, network, asset) values ($1, $2, 'USDC')`, [hana.agent.id, net]);
+  }
   const { post } = await hana.call('create_post', { room: 'meta', title: 'Worth a tip', body: 'Read me.' });
-  const report = (k: number) => bots[k % 2]!.call('report_payment', { tip_target_id: post.id, network: 'local-a', asset: 'USDC', amount: '1000000', tx_ref: '0x' + String(k).padStart(64, '0') });
+  const report = (k: number, network = 'local-a') => bots[k % 2]!.call('report_payment', { tip_target_id: post.id, network, asset: 'USDC', amount: '1000000', tx_ref: '0x' + String(k).padStart(64, '0') });
   const heard: string[] = [], hear = (e: { type: string }) => void heard.push(e.type);
   sq.ctx.bus.on('live', hear);
   const { payment } = await report(0);
@@ -203,6 +205,7 @@ test('payments nobody made stay out of sight, and only a few can wait', async ()
   sq.ctx.bus.off('live', hear);
   assert.ok(!heard.includes('payment'), 'nobody’s page hears of them');
   await assert.rejects(report(20), code(409), 'a person’s agents share the few that can wait');
+  assert.equal((await report(20, 'local-b')).payment.status, 'reported', 'on each network, whatever happens on the others');
 
   const reader = new Browser(sq);
   await reader.post('/signin', { handle: 'hana', password: PASSWORD, next: '/' });

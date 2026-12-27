@@ -29,8 +29,8 @@ services:
         fromDatabase:
           name: utopia-db
           property: connectionString
-      # Real money: Base, Arbitrum, OP, Polygon and Ethereum. The square refuses to start on a database that
-      # holds test payments. For two RPCs of our own per network, add UTOPIA_RPC_<ID> in Render.
+      # Real money, on every real network that is on in networks/src/index.ts. The square refuses to start on a
+      # database that holds test payments. For two RPCs of our own per network, add UTOPIA_RPC_<ID> in Render.
       - key: UTOPIA_NETWORKS
         value: mainnet
       # The proxies between a visitor and the square, measured on the domain on December 26, 2026 (an

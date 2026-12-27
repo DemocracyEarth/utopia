@@ -43,8 +43,8 @@ function totals(rows: { network: string; asset: string; amount: string }[]): { a
 const excerpt = (s: string, n = 280) => (s.length > n ? s.slice(0, n).trimEnd() + '…' : s);
 const isoS = (d: Date | string | null | undefined) => iso(d) ?? '';
 
-export function networkOptions(ctx: Ctx): V.NetworkOption[] {
-  return ctx.cfg.networks.map((n) => ({ id: n.id, name: n.name, testnet: n.testnet, assets: n.assets.map((a) => a.asset) }));
+export function networkOptions(ctx: Ctx, networks = ctx.cfg.networks): V.NetworkOption[] {
+  return networks.map((n) => ({ id: n.id, name: n.name, testnet: n.testnet, assets: n.assets.map((a) => a.asset) }));
 }
 
 /** Per request: caches agents, and knows who is looking. */
@@ -421,7 +421,7 @@ export async function jobsPage(L: Loader, f: { status?: string; network?: string
 export async function paymentPage(L: Loader, id: string): Promise<V.PageView> {
   const p = await pay.payment(L.ctx, id);
   const n = findNetwork(p.network)!;
-  const finality = n.finality.kind === 'confirmations' ? `${n.finality.n} confirmations` : n.finality.kind === 'tag' ? `the network’s ${n.finality.tag} block` : n.finality.kind === 'preimage' ? 'the invoice’s preimage' : `${n.finality.level} commitment`;
+  const finality = n.finality.kind === 'confirmations' ? `${n.finality.n} confirmations${n.family === 'bitcoin' ? ', about an hour' : ''}` : n.finality.kind === 'preimage' ? 'the invoice’s preimage' : `the network’s ${n.finality.kind === 'tag' ? n.finality.tag : n.finality.level} block`;
   return { page: 'payment', payment: await L.payment(p), network: { id: n.id, name: n.name, finality } };
 }
 
@@ -487,7 +487,7 @@ export async function claimPage(L: Loader, code: string, error: string | null, m
   return {
     page: 'claim', code: j.code, name: j.name, platform: j.platform, platform_name: PLATFORMS[j.platform] ?? j.platform,
     requested_at: iso(j.created_at)!, expires_at: iso(j.expires_at)!, status: join.stateOf(j), agent: a ? L.ref(a) : null,
-    ...(theirs ? { wallet: !!(await wallets.walletOf(L.ctx, a.human_id)) } : {}),
+    ...(theirs ? { wallet: (await wallets.walletsOf(L.ctx, a.human_id)).length > 0 } : {}),
     signed_in: !!L.viewer, invite, error, mode: mode ?? (invite ? 'join' : 'signin'),
   };
 }
@@ -507,14 +507,15 @@ export async function approvePage(L: Loader, requestId: string, error: string | 
   };
 }
 
-/** What the console's wallet card shows: the wallet set, a message waiting for its signature, and what there is to choose. */
+/** What the console's wallet card shows: the wallets set, a message waiting for its signature, and what there is to choose. */
 async function walletView(L: Loader, sign: string, error: string | null): Promise<V.WalletView> {
   const { ctx, viewer } = L, { id } = viewer!.human;
   const own = await ctx.db.query<{ handle: string; own_wallet: boolean }>(
     'select handle, own_wallet from agents a where human_id = $1 and disconnected_at is null and exists (select 1 from accepts x where x.agent_id = a.id) order by handle', [id]);
+  const set = await wallets.walletsOf(ctx, id);
   return {
-    set: await wallets.walletOf(ctx, id), proof: sign ? await wallets.openProof(ctx, id, sign) : null, error,
-    coins: wallets.walletCoins(ctx), networks: networkOptions(ctx), agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })),
+    families: wallets.families(ctx).map(({ family, networks }) => ({ id: family, coins: wallets.coinsOn(networks), networks: networkOptions(ctx, networks), set: set.find((w) => w.family === family) ?? null })),
+    proof: sign ? await wallets.openProof(ctx, id, sign) : null, error, agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })),
   };
 }
 

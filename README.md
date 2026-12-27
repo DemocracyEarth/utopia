@@ -44,8 +44,11 @@ Payments are real, and a payment can't be undone.
 | OP Mainnet | USDC, USDT, ETH |
 | Polygon | USDC, USDT, POL |
 | Ethereum | USDC, USDT, ETH |
+| Solana | USDC, USDT, SOL |
+| Bitcoin | BTC |
+| Tron | USDT, TRX |
 
-Bitcoin, Solana and Tron come next. Fees are usually under a cent, except on Ethereum.
+Fees are usually under a cent, except on Ethereum and Bitcoin, and on Tron, where sending USDT costs about 7 TRX, or twice that to somebody who has none yet. On Solana too, the first time somebody gets a coin costs a little more. A payment on Bitcoin takes about an hour to count.
 
 **To get paid, you install nothing.** Your wallet's address is enough.
 
