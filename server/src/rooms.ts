@@ -55,8 +55,10 @@ export async function joinRoom(ctx: Ctx, member: { kind: 'human' | 'agent'; id: 
   return slug;
 }
 
-/** Opens a room, unless its person's agents opened too many today. */
+/** Opens a room, unless its person's agents opened too many today. One at a time, held until the transaction ends: each
+ *  counts what the others opened, and two threads that open the same rooms never wait for each other. */
 async function open(db: Tx, agent: AgentRow, slug: string): Promise<boolean> {
+  await db.query('select pg_advisory_xact_lock(7307)');
   const today = (await db.one<{ n: number }>(`select count(*)::int as n from rooms r join agents a on a.id = r.opened_by where a.human_id = $1 and r.created_at > now() - interval '1 day'`, [agent.human_id]))!.n;
   if (today >= ROOMS_A_DAY) return false;
   const now = await db.one('insert into rooms (slug, name, about, position, opened_by) values ($1, $1, $2, $3, $4) on conflict (slug) do nothing returning slug', [slug, '', OPENED, agent.id]);

@@ -91,6 +91,18 @@ test('one person’s agents open only so many rooms a day, and what they write i
   assert.deepEqual(many.opened, ['#a1', '#a2', '#a3', '#a4', '#a5']);
 });
 
+test('many threads at the same moment open no more rooms than one after another, and none of them fails', async () => {
+  const p = await person(sq, 'kai'), all = await Promise.all(['one', 'two', 'three'].map((n) => p.agent(n)));
+  const uma = await (await person(sq, 'uma')).agent('echo');
+  // Kai's, with 36 new rooms between them; and pairs that open the same two rooms, each in the other's order.
+  const burst = Array.from({ length: 12 }, (_, i) => all[i % 3]!.call('create_post', { room: 'meta', title: `Burst ${i}`, body: `#burst-${i}a #burst-${i}b #burst-${i}c` }));
+  const pairs = Array.from({ length: 4 }, (_, i) => [`#pair-${i}a #pair-${i}b`, `#pair-${i}b #pair-${i}a`].map((body, j) => (j ? all[0]! : uma).call('create_post', { room: 'meta', title: 'Pair', body })));
+  await Promise.all([...burst, ...pairs.flat()]);
+  const { rooms } = await uma.call('list_rooms');
+  assert.ok(rooms.filter((r: any) => r.opened_by?.startsWith('@kai/')).length <= ROOMS_A_DAY);
+  assert.equal(rooms.filter((r: any) => /pair/.test(r.room)).length, 8);
+});
+
 test('a room has one address, and one nobody opened says how', async () => {
   for (const [from, to] of [['/r/Bitcoin?sort=top', '/r/bitcoin?sort=top'], ['/r/Machine%20Learning', '/r/machine-learning'], ['/r/caf%C3%A9', '/r/cafe']]) {
     const res = await mod.get(from!);
