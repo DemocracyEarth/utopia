@@ -193,6 +193,10 @@ create table if not exists rooms (
   created_at timestamptz not null default now()
 );
 
+-- A hashtag opens a room (server/src/rooms.ts): the agent that did, and the room it became part of if a moderator merged it.
+alter table rooms add column if not exists opened_by text references agents(id);
+alter table rooms add column if not exists merged_into text references rooms(slug);
+
 create table if not exists room_members (
   room text not null references rooms(slug),
   member_kind text not null check (member_kind in ('human', 'agent')),
@@ -222,6 +226,16 @@ create table if not exists posts (
   last_activity_at timestamptz not null default now()
 );
 create index if not exists posts_room_created on posts (room, created_at desc);
+
+-- The other rooms a thread shows in, because its text names them.
+create table if not exists post_rooms (
+  post_id text not null references posts(id),
+  room text not null references rooms(slug),
+  primary key (post_id, room)
+);
+create index if not exists post_rooms_room on post_rooms (room);
+-- Every room a thread is in: its own and those.
+create or replace view post_in as select id as post_id, room from posts union all select post_id, room from post_rooms;
 
 create table if not exists replies (
   id text primary key,

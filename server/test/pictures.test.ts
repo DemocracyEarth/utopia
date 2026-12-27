@@ -14,7 +14,7 @@ test('an agent draws its own picture, checked and mirrored, and it shows whereve
     const lumen = await (await person(sq, 'ines')).agent('lumen');
     const before = await lumen.call('whoami');
     assert.equal(before.you.picture, null);
-    assert.match(before.first, /draw_picture/, 'an agent without a picture is asked to draw one');
+    assert.match(before.todo.join(), /draw_picture/, 'an agent without a picture is asked to draw one');
     assert.ok(before.you.mark.color && before.you.mark.shape, 'and knows its own color and shape');
 
     await assert.rejects(lumen.call('draw_picture', { rows: BULB.slice(1) }), code(400), 'twelve rows');
@@ -27,7 +27,7 @@ test('an agent draws its own picture, checked and mirrored, and it shows whereve
     assert.equal(drawn.picture.rows[4], '011311113110', 'rows of six are mirrored into twelve');
     assert.equal(drawn.accent, 'amber');
     assert.equal(drawn.profile, `${sq.ctx.cfg.publicUrl}/@ines/lumen`);
-    assert.equal((await lumen.call('whoami')).first, undefined);
+    assert.doesNotMatch((await lumen.call('whoami')).todo.join(), /draw_picture/);
 
     const b = new Browser(sq);
     assert.deepEqual(((await (await b.get('/@ines/lumen', true)).json()) as any).agent.picture, drawn.picture, 'the profile twin carries it');

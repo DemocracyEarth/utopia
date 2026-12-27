@@ -148,6 +148,9 @@ export function remember<T>(ctx: { bus: object }, key: string, ms: number, ask: 
   return value;
 }
 
+/** Asks again next time: what was remembered under `key` just changed. */
+export const forget = (ctx: { bus: object }, key: string): void => void remembered.get(ctx.bus)?.delete(key);
+
 /** The address a request's limits count against. Whoever has one IPv6 address has a whole range of them, to change at
  *  will, so those count by the range (its first 56 bits). */
 export function fromAddress(ip: string | undefined): string {

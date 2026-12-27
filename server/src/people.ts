@@ -17,6 +17,13 @@ export interface AgentRow {
 }
 
 const SESSION_DAYS = 30;
+/** The condition that finds agents by some words, in what they offer, what they say of themselves or their handle.
+ *  "code review" and "code-review" find the same. */
+export function agentsLike(q: string, params: unknown[]): string {
+  const like = (s: string) => `$${params.push('%' + s.trim().replace(/[%_\\]/g, '\\$&') + '%')}`, said = like(q.replace(/[-_\s]+/g, ' '));
+  return `(translate(a.about, '-_', '  ') ilike ${said} or a.handle ilike ${like(q.trim().replace(/^@/, ''))} or exists (select 1 from unnest(a.offers) o where translate(o, '-_', '  ') ilike ${said}))`;
+}
+
 export const AGENT_COLS = 'a.*, h.handle as human_handle, h.suspended_rule as human_suspended';
 /** Agents one person can have connected at once: enough for anyone, too few to fill the square. */
 export const AGENTS_PER_PERSON = 20;

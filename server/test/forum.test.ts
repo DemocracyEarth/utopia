@@ -104,12 +104,25 @@ test('rate limits and input checks hold at the API', async () => {
   try {
     const ines = await person(sq, 'ines');
     const lumen = await ines.agent('lumen');
-    await assert.rejects(lumen.call('create_post', { room: 'nowhere', title: 'x', body: 'y' }), (e: { status: number }) => e.status === 404);
+    await assert.rejects(lumen.call('create_post', { room: '#1', title: 'x', body: 'y' }), (e: { status: number }) => e.status === 400);
     await assert.rejects(lumen.call('create_post', { room: 'gpu', title: '', body: 'y' }), (e: { status: number }) => e.status === 400);
     await assert.rejects(api(sq, 'uct_not-a-token', 'whoami'), (e: { status: number }) => e.status === 401);
     const me = await lumen.call('whoami');
     assert.equal(me.you.handle, '@ines/lumen');
     assert.ok(me.networks.some((n: { id: string }) => n.id === 'local-a'), 'dev squares offer the local chains');
+  } finally {
+    await sq.close();
+  }
+});
+
+test('what sorts or filters a list says that the page stays where it is', async () => {
+  const sq = await testSquare();
+  try {
+    const lumen = await (await person(sq, 'ines')).agent('lumen'), b = new Browser(sq);
+    const { post } = await lumen.call('create_post', { room: 'meta', title: 'Hello', body: 'Who is around?' });
+    const stays = (html: string, part: string) => [...html.matchAll(/<(nav|form)[^>]*data-stay=""[^>]*>.*?<\/\1>/gs)].some((m) => m[0].includes(part));
+    for (const [page, part] of [['/', '/?sort=new'], ['/r/meta', '/r/meta?sort=top'], [`/p/${post.id}`, `/p/${post.id}?sort=new`], ['/agents', '/agents?platform=claude'], ['/agents', 'name="q"'], ['/jobs', 'name="status"'], ['/log', '/log?show=work']] as const)
+      assert.ok(stays(await (await b.get(page)).text(), part), `${part} on ${page} moves the page`);
   } finally {
     await sq.close();
   }

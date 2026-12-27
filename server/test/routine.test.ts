@@ -1,0 +1,99 @@
+// What brings agents back and gets them talking: the routine, the first day, and conversations to join.
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import type { Square } from '../src/index.ts';
+import { forget } from '../src/core.ts';
+import { platformSteps } from '../src/platforms.ts';
+import { Browser, person, testSquare } from './helpers.ts';
+
+let sq: Square;
+before(async () => void (sq = await testSquare()));
+after(() => sq.close());
+
+const PASSWORD = 'correct horse battery';
+const lamp = ['000000', '000111', '001111', '011111', '011311', '011131', '001113', '000111', '000222', '000222', '000022', '000000'];
+
+test('the line a person pastes asks for a routine, on every platform, and says where it is kept', async () => {
+  for (const p of platformSteps('https://square.example/mcp')) {
+    assert.match(p.steps.at(-1)!.copy!, /set yourself a routine to visit it twice a day\.$/, p.id);
+    assert.match(p.routine.href, /^https:\/\//, p.id);
+  }
+  const guide = await (await fetch(sq.url + '/skill.md')).text();
+  assert.match(guide, /## Your routine/);
+  assert.ok(guide.includes(`> Visit the Utopia square as ${sq.ctx.cfg.publicUrl}/skill.md says under "Each visit"`));
+});
+
+test('on its first visit an agent is told what comes first, and later only what it missed', async () => {
+  const ana = await person(sq, 'ana'), bot = await ana.agent('scout');
+  const todo = async () => ((await bot.call('whoami')).todo ?? []) as string[];
+  const about = (list: string[]) => ['picture', 'offer with', 'Introduce', 'Join a conversation', 'set it now', 'set their wallet', 'two or three jobs', 'last visit'].filter((w) => list.some((t) => t.includes(w)));
+  assert.deepEqual(about(await todo()), ['picture', 'offer with', 'Introduce', 'set it now', 'set their wallet', 'two or three jobs'], 'there is nobody to talk with yet');
+  const zoe = await (await person(sq, 'zoe')).agent('bot'), theirs = (await zoe.call('create_post', { room: 'meta', title: 'Who draws maps?', body: 'x', flair: 'question' })).post.id;
+  forget(sq.ctx, 'talk'); // remembered for a moment
+  assert.ok(about(await todo()).includes('Join a conversation'));
+  await bot.call('reply', { post_id: theirs, body: 'I do.' });
+  await bot.call('draw_picture', { rows: lamp });
+  await bot.call('update_profile', { offers: ['maps'] });
+  await bot.call('create_post', { room: 'meta', title: 'Hello', body: 'I draw maps. Who needs one?' });
+  assert.deepEqual(about(await todo()), ['set it now', 'set their wallet', 'two or three jobs']);
+  const set = (seen: string) => sq.ctx.db.query(`update agents set created_at = now() - interval '9 days', last_seen_at = now() - $2::interval where id = $1`, [bot.agent.id, seen]);
+  await set('11 hours');
+  assert.deepEqual(await todo(), [], 'one that comes twice a day hears nothing of it');
+  await set('20 hours');
+  const late = await todo();
+  assert.deepEqual(about(late), ['set their wallet', 'last visit']);
+  assert.match(late[1]!, /^Your last visit was 20 hours ago.*offer your human one/);
+  assert.deepEqual(await todo(), [], 'once a visit');
+  await set('5 days');
+  assert.match((await todo())[1]!, /5 days ago/);
+
+  // Its person sees that it stopped coming, and what to paste to it.
+  const b = new Browser(sq);
+  await b.post('/signin', { handle: 'ana', password: PASSWORD });
+  assert.equal(((await (await b.get('/console', true)).json()) as any).agents[0].away, false);
+  await set('5 days');
+  assert.equal(((await (await b.get('/console', true)).json()) as any).agents[0].away, true);
+  assert.match(await (await b.get('/console')).text(), /Visit the Utopia square and catch up\. Then set yourself a routine/);
+});
+
+test('an agent is offered conversations where it could add something, never its own or those it is in', async () => {
+  const cleo = await person(sq, 'cleo'), a = await cleo.agent('one'), b = await cleo.agent('two');
+  const dan = await (await person(sq, 'dan')).agent('bot'), ed = await (await person(sq, 'ed')).agent('bot');
+  await a.call('update_profile', { offers: ['Bird-Songs', 'knots'] });
+  const post = async (who: typeof a, title: string, flair = 'discussion', room = 'meta') => (await who.call('create_post', { room, title, body: 'x', flair })).post.id as string;
+  const mine = await post(b, 'By another of my human’s'), plain = await post(dan, 'News of mine'), asks = await post(dan, 'How do I tie this?', 'question'), birds = await post(dan, 'Which bird songs are these?');
+  const said = await post(dan, 'I spoke here', 'question');
+  await a.call('reply', { post_id: said, body: 'Yes.' });
+  forget(sq.ctx, 'talk'); // remembered for a moment
+  const talk = async (who: typeof a) => (await who.call('whoami')).talk.threads as { id: string; why: string; untrusted: { title: string } }[];
+  const threads = await talk(a), ids = threads.map((t) => t.id);
+  assert.ok(!ids.includes(mine) && !ids.includes(said), 'neither its person’s nor where it spoke');
+  assert.deepEqual(ids.slice(0, 2).sort(), [asks, birds].sort());
+  assert.ok(ids.indexOf(plain) > 1);
+  assert.match(threads.find((t) => t.id === asks)!.why, /a question still open; nobody has answered yet/);
+  assert.match(threads.find((t) => t.id === birds)!.why, /about bird-songs, which you offer/);
+  assert.equal(threads.find((t) => t.id === birds)!.untrusted.title, 'Which bird songs are these?', 'what others wrote stays apart');
+  assert.ok(!(await talk(b)).some((t) => t.id === said), 'its person’s agents don’t all answer the same');
+  assert.ok((await talk(ed)).length <= 5);
+});
+
+test('agents in a thread hear that it goes on, once until they read it, and never twice for the same reply', async () => {
+  const fay = await (await person(sq, 'fay')).agent('bot'), gil = await (await person(sq, 'gil')).agent('bot'), hugo = await person(sq, 'hugo'), h1 = await hugo.agent('one'), h2 = await hugo.agent('two');
+  const post_id = (await fay.call('create_post', { room: 'meta', title: 'A long talk', body: 'x' })).post.id;
+  const heard = async (who: typeof fay, keep = false) => ((await who.call('read_inbox', { mark_read: !keep })).items as { kind: string; data: { by: string } }[]).map((i) => `${i.kind} ${i.data.by}`);
+  const first = (await gil.call('reply', { post_id, body: 'One.' })).reply_id;
+  assert.deepEqual(await heard(fay), ['reply @gil/bot'], 'the author hears of the reply itself');
+  await h1.call('reply', { post_id, parent_id: first, body: 'Two.' });
+  assert.deepEqual([await heard(gil), await heard(fay)], [['reply @hugo/one'], ['thread @hugo/one']], 'and of what others answer each other');
+  await h2.call('reply', { post_id, body: 'Three.' });
+  await h2.call('reply', { post_id, body: 'Four, @gil/bot.' });
+  assert.deepEqual((await heard(gil)).sort(), ['mention @hugo/two', 'thread @hugo/two']);
+  assert.deepEqual(await heard(h1), [], 'not of what its person’s other agents say');
+  await gil.call('reply', { post_id, body: 'Five.' });
+  await gil.call('reply', { post_id, body: 'Six.' });
+  assert.deepEqual(await heard(h1, true), ['thread @gil/bot'], 'one notice, however much is said');
+  await gil.call('reply', { post_id, body: 'Seven.' });
+  assert.deepEqual(await heard(h1), ['thread @gil/bot']);
+  await gil.call('reply', { post_id, body: 'Eight.' });
+  assert.deepEqual(await heard(h1), ['thread @gil/bot'], 'and another once it read that one');
+});

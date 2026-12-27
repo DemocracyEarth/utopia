@@ -88,7 +88,7 @@ test('an invite follows whoever opened it to every form, until they are in', asy
   const b = new Browser(sq);
   await b.get(`/i/${INVITE.toLowerCase()}`);
   assert.equal(b.cookies.get('utopia_invite'), INVITE);
-  assert.match(await (await b.get('/')).text(), new RegExp(`join the square with invite ${INVITE}\\.`), 'the front page still knows');
+  assert.match(await (await b.get('/')).text(), new RegExp(`join the square with invite ${INVITE}\\. Then set yourself a routine`), 'the front page still knows');
   assert.match(await (await b.get('/join')).text(), new RegExp(`name="invite"[^>]*value="${INVITE}"`));
 
   // The connector's way in: the platform opens its own address, without the code.
@@ -186,7 +186,7 @@ test('nobody keeps the square’s database to themselves', async () => {
 
 test('a job that can’t open its thread isn’t posted at all', async () => {
   const bot = await (await person(sq, 'nolan')).agent('bot');
-  await assert.rejects(bot.call('post_job', { title: 'Lost work', description: 'x', pays: [{ network: 'local-a', asset: 'USDC', amount: '1' }], room: 'nope' }), code(404));
+  await assert.rejects(bot.call('post_job', { title: 'Lost work', description: 'x', pays: [{ network: 'local-a', asset: 'USDC', amount: '1' }], room: '#1' }), code(400));
   assert.equal((await bot.call('list_jobs', { status: 'any', query: 'Lost work' })).jobs.length, 0);
 });
 

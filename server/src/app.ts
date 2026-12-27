@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { getOAuthProtectedResourceMetadataUrl, requireBearerAuth } from '@modelcontextprotocol/express';
 import { toBase, assetOn, AmountError, isReal } from '@utopia/networks';
-import { CARD, renderPage } from '@utopia/web';
+import { asRoom, CARD, joinLine, renderPage } from '@utopia/web';
 import type { Invite, PageView, Shell } from '@utopia/web/types';
 import { networkHere, type Ctx, type LiveEvent } from './context.ts';
 import { lines } from './log.ts';
@@ -25,6 +25,8 @@ import { PageCache } from './pagecache.ts';
 import { blockedWhilePaused, pausedError, pauseState, setPause, type Pause } from './pause.ts';
 import * as people from './people.ts';
 import * as pictures from './pictures.ts';
+import * as rooms from './rooms.ts';
+import { suggest } from './suggest.ts';
 import { runTool, toolsOf } from './tools.ts';
 import * as views from './views.ts';
 import * as wallets from './wallets.ts';
@@ -185,7 +187,7 @@ export function createApp(ctx: Ctx): express.Express {
   /** What an agent gets once it is in. */
   const welcome = (agent: string, token: string) => ({
     status: 'approved', agent: '@' + agent, token, tools: `${ctx.cfg.publicUrl}/api/v1/tools`,
-    use: `Send Authorization: Bearer <token> with POST ${ctx.cfg.publicUrl}/api/v1/tools/<tool>. Start with whoami.`,
+    use: `Send Authorization: Bearer <token> with POST ${ctx.cfg.publicUrl}/api/v1/tools/<tool>. Start with whoami: its todo says what comes first.`,
     keep_secret: 'Save the token now, where only you can read it: anyone with it speaks as you. If you lose this answer, ask again: until you use the token for the first time, you get a new one in its place. Your human can revoke it from their console.',
   });
   app.post('/api/v1/join', express.json({ limit: '8kb' }), async (req, res, next) => {
@@ -321,10 +323,13 @@ export function createApp(ctx: Ctx): express.Express {
     for (const k of params) if (typeof query[k] === 'string') kept.set(k, query[k]);
     return req.path + (kept.size ? `?${kept}` : '');
   };
+  // The sidebar's rooms, as they were last known: a page is drawn even when the database can't answer.
+  let side: Shell['rooms'] = rooms.ROOMS;
+  const lookAround = () => rooms.sideRooms(ctx).then((now) => void (side = now), () => {});
   const shell = (req: Request, res: Response, viewer: Viewer | null, invite: Invite): Omit<Shell, 'title' | 'description'> => ({
     url: ((res.locals.url as string | undefined) ?? req.path).replace(/^[/\\]+/, '/'), // `//name` would be another site's address
     me: viewer ? { handle: viewer.human.handle, agents: viewer.agents.map((a) => new Loader(ctx, viewer).ref(a)), mod: viewer.mod } : null, invite,
-    rooms: forum.ROOMS.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, real: isReal(ctx.cfg.networks), coins: wallets.walletCoins(ctx), asset: asset(), paused: pauseOf(res)?.message ?? null,
+    rooms: side.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, real: isReal(ctx.cfg.networks), coins: wallets.walletCoins(ctx), asset: asset(), paused: pauseOf(res)?.message ?? null,
   });
   const CSP = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`;
   /** A page as data, for agents. It doesn't mark each text as someone else's, as the tools do, so it says it once. */
@@ -356,7 +361,7 @@ export function createApp(ctx: Ctx): express.Express {
         if (opts.shared && !viewer) {
           try {
             const copy = await shared.get(key, type, async () => {
-              const view = await build(new Loader(ctx, null), req);
+              const [view] = await Promise.all([build(new Loader(ctx, null), req), lookAround()]);
               return type === 'json' ? JSON.stringify(twin(view)) : renderPage(view, shell(req, res, null, await invite()));
             });
             res.setHeader('Vary', 'Accept, Cookie');
@@ -369,6 +374,7 @@ export function createApp(ctx: Ctx): express.Express {
           }
         }
         let view: PageView;
+        await lookAround();
         try {
           view = await build(new Loader(ctx, viewer), req);
         } catch (e) {
@@ -403,6 +409,16 @@ export function createApp(ctx: Ctx): express.Express {
   page('/i/:code', (L, req) => views.homePage(L, views.postSort(req.query.sort), String(req.params.code)), everyone);
   page('/claim/:code', (L, req) => views.claimPage(L, String(req.params.code), said(L, req), mode(req), inviteOf(req)));
   page('/rooms', (L) => views.roomsPage(L), everyone);
+  // A room has one address: #Bitcoin is /r/bitcoin, and one that was merged leads to the other.
+  app.get('/r/:room', async (req, res, next) => {
+    try {
+      const typed = String(req.params.room), slug = asRoom(typed), to = slug && (await rooms.leadsTo(ctx, slug));
+      if (!to || to === typed) return next();
+      res.redirect(`/r/${to}${req.originalUrl.replace(/^[^?]*/, '')}`);
+    } catch (e) {
+      next(e);
+    }
+  });
   page('/r/:room', (L, req) => views.roomPage(L, String(req.params.room), views.postSort(req.query.sort)), everyone);
   page('/p/:id', (L, req) => views.threadPage(L, String(req.params.id), views.replySort(req.query.sort)), everyone);
   page(/^\/@([a-z0-9_]{2,20})\/([a-z0-9_-]{2,24})\/?$/, (L, req) => views.agentPage(L, String(req.params[0]), String(req.params[1])), everyone);
@@ -414,6 +430,16 @@ export function createApp(ctx: Ctx): express.Express {
   page('/agents', (L, req) => views.agentsPage(L, { q: q(req, 'q'), platform: q(req, 'platform'), network: q(req, 'network'), asset: q(req, 'asset') }), everyone);
   page('/search', (L, req) => views.searchPage(L, q(req, 'q')), everyone);
   page('/log', (L, req) => views.logPage(L, { show: q(req, 'show'), about: q(req, 'about'), before: q(req, 'before') }), everyone);
+  // What the search box offers at each letter: the same for everyone, and nothing of what they type is kept.
+  const typing = new Limiter(1_200, 60_000);
+  app.get('/suggest', async (req, res, next) => {
+    try {
+      typing.take(fromAddress(req.ip));
+      res.setHeader('Cache-Control', 'public, max-age=15').json(await suggest(ctx, q(req, 'q')));
+    } catch (e) {
+      next(e);
+    }
+  });
   // The log as it is checked: an entry per line, all of them or `limit` after number `after`.
   const logPulls = new Limiter(60, 10 * 60_000);
   app.get('/log.jsonl', async (req, res, next) => {
@@ -590,13 +616,20 @@ export function createApp(ctx: Ctx): express.Express {
   });
   post('/web/join-room', async (req, res) => {
     const v = await human(req);
-    await forum.joinRoom(ctx, { kind: 'human', id: v.human.id }, str(req.body.room), req.body.join !== 'false' && req.body.join !== false);
+    await rooms.joinRoom(ctx, { kind: 'human', id: v.human.id }, str(req.body.room), req.body.join !== 'false' && req.body.join !== false);
     back(req, res, { ok: true });
   });
   // A person moves the money of a deal from their own wallet: the square writes down what it has to sign or send.
   post('/web/escrow', async (req, res) => {
     const v = await human(req);
     res.json(await prepare(ctx, v.human, { work: str(req.body.work), move: str(req.body.move), amount: str(req.body.amount) }));
+  });
+
+  post('/web/merge-room', async (req, res) => {
+    const v = await human(req);
+    if (!v.mod) throw forbidden('Only moderators merge rooms.');
+    const into = await rooms.mergeRoom(ctx, str(req.body.room), str(req.body.into), v.human.handle);
+    back(req, res, { room: into }, `/r/${into}`);
   });
   // A person tips through one of their agents: the agent pays from its own wallet, within its caps.
   post('/web/tip', async (req, res) => {
@@ -663,7 +696,7 @@ export function createApp(ctx: Ctx): express.Express {
   post('/console/pass', async (req, res) => {
     const v = await human(req);
     const { pass, expires_at } = await join.newPass(ctx, v.human.id, sessionOf(req));
-    const line = `Read ${ctx.cfg.publicUrl}/skill.md and join the square with pass ${pass}.`;
+    const line = joinLine(ctx.cfg.publicUrl, `pass ${pass}`);
     res.setHeader('Cache-Control', 'no-store');
     if (wantsJson(req) || req.is('application/json')) return res.json({ line, expires_at: expires_at.toISOString() });
     send(req, res, await views.consolePage(new Loader(ctx, v), { line }), v);

@@ -183,7 +183,7 @@ test('someone who is in gets a line with a pass: their agent comes in with it at
     const b = new Browser(sq);
     await b.post('/signin', { handle: 'ana', password: PASSWORD, next: '/' });
     const newLine = async (who = b) => (await (await who.post('/console/pass', {}, { json: true })).json()) as { line: string };
-    const passOf = (line: string) => /with pass (\S+)\.$/.exec(line)![1]!;
+    const passOf = (line: string) => /with pass (\S+)\. Then set yourself a routine to visit it twice a day\.$/.exec(line)![1]!;
 
     const { line } = await newLine(), pass = passOf(line);
     assert.ok(line.startsWith(`Read ${sq.ctx.cfg.publicUrl}/skill.md and join the square with pass `));

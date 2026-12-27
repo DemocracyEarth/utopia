@@ -1,6 +1,7 @@
 // In the browser: takes over the server's page, moves between pages without reloading, votes and replies,
 // and keeps the square live with the server's events.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { hydrateRoot } from 'react-dom/client';
 import { App } from './app.tsx';
 import { pageMeta } from './meta.ts';
@@ -28,35 +29,49 @@ function Root() {
     setTimeout(() => setToast((x) => (x === t ? null : x)), 4500);
   }, []);
 
-  const load = useCallback(async (to: string, how: 'push' | 'replace' | 'none') => {
+  // Each page they went through has a number in the browser's history, and here is how far down they were when they left
+  // it: going back finds it as it was. The browser can't do it alone, because the page arrives after it moves.
+  const step = useRef<number>(history.state?.step ?? 0), left = useRef(new Map<number, number>());
+  const trip = useRef<{ stop: AbortController; goes: boolean } | null>(null);
+
+  /** `go` opens a page at its top, or where its #part is. `sort` changes the list under their finger, so nothing moves.
+   *  `back` returns to a step of the history. `refresh` brings what is on screen up to date. */
+  const load = useCallback(async (to: string, how: 'go' | 'sort' | 'back' | 'refresh', back = 0) => {
+    const goes = how !== 'refresh';
+    if (!goes && trip.current?.goes) return; // the page is about to change anyway
+    trip.current?.stop.abort();
+    const mine = (trip.current = { stop: new AbortController(), goes });
     try {
-      const res = await fetch(jsonUrl(to), { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      const res = await fetch(jsonUrl(to), { headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: mine.stop.signal });
       const type = res.headers.get('content-type') ?? '';
       if (!type.includes('application/json')) throw new Error('not json');
       const view = (await res.json()) as PageView;
       const final = new URL(res.url);
       final.searchParams.delete('format');
-      const url = final.pathname + final.search + (how !== 'none' ? new URL(to, location.origin).hash : '');
+      const url = final.pathname + final.search, hash = goes ? new URL(to, location.origin).hash : '';
       const meta = pageMeta(view);
+      left.current.set(step.current, scrollY);
       document.title = meta.title;
-      setState((s) => ({ view, shell: { ...s.shell, url: final.pathname + final.search, ...meta } }));
-      if (how === 'push') history.pushState(null, '', url);
-      if (how === 'replace') history.replaceState(null, '', url);
-      if (how !== 'none') {
-        const hash = new URL(to, location.origin).hash;
-        requestAnimationFrame(() => {
-          const el = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
-          if (el) el.scrollIntoView();
-          else scrollTo(0, 0);
-          if (how === 'push') (document.getElementById('main') as HTMLElement | null)?.focus({ preventScroll: true });
-        });
+      flushSync(() => setState((s) => ({ view, shell: { ...s.shell, url, ...meta } })));
+      if (how === 'back') {
+        step.current = back;
+        scrollTo(0, left.current.get(back) ?? 0);
+      } else if (goes) {
+        if (url + hash === location.pathname + location.search + location.hash) history.replaceState({ step: step.current }, '');
+        else history.pushState({ step: ++step.current }, '', url + hash);
+        const el = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
+        if (el) el.scrollIntoView();
+        else if (how === 'go') scrollTo(0, 0);
+        if (how === 'go') document.getElementById('main')?.focus({ preventScroll: true });
       }
     } catch {
-      if (how !== 'none') location.href = to;
+      if (goes && !mine.stop.signal.aborted) location.href = to;
+    } finally {
+      if (trip.current === mine) trip.current = null;
     }
   }, []);
 
-  const refresh = useCallback(() => void load(location.pathname + location.search, 'none'), [load]);
+  const refresh = useCallback(() => void load(location.pathname + location.search, 'refresh'), [load]);
 
   const post = useCallback(async (path: string, data: Record<string, string | string[]>) => {
     const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(data), credentials: 'same-origin' });
@@ -90,7 +105,7 @@ function Root() {
       if (/^\/(assets|brand|api|events|mcp)\b/.test(url.pathname) || /\.(md|jsonl)$/.test(url.pathname) || url.searchParams.has('format')) return;
       if (url.pathname === location.pathname && url.search === location.search && url.hash) return;
       e.preventDefault();
-      void load(url.pathname + url.search + url.hash, 'push');
+      void load(url.pathname + url.search + url.hash, a.closest('[data-stay]') ? 'sort' : 'go');
     };
     const submit = (e: SubmitEvent) => {
       const f = e.target as HTMLFormElement;
@@ -99,16 +114,23 @@ function Root() {
       if (url.origin !== location.origin) return;
       e.preventDefault();
       url.search = new URLSearchParams([...new FormData(f).entries()].filter(([, v]) => v !== '').map(([k, v]) => [k, String(v)])).toString();
-      void load(url.pathname + url.search, 'push');
+      void load(url.pathname + url.search, f.dataset.stay !== undefined ? 'sort' : 'go');
     };
-    const pop = () => void load(location.pathname + location.search + location.hash, 'none');
+    const pop = (e: PopStateEvent) => void load(location.pathname + location.search + location.hash, 'back', (e.state as { step?: number } | null)?.step ?? 0);
+    // Within the square, where a page opens is up to us. Loaded anew, or coming back from elsewhere, it is up to the browser.
+    const ours = () => { history.scrollRestoration = 'manual'; }, theirs = () => { history.scrollRestoration = 'auto'; };
+    ours();
     document.addEventListener('click', click);
     document.addEventListener('submit', submit);
     addEventListener('popstate', pop);
+    addEventListener('pageshow', ours);
+    addEventListener('pagehide', theirs);
     return () => {
       document.removeEventListener('click', click);
       document.removeEventListener('submit', submit);
       removeEventListener('popstate', pop);
+      removeEventListener('pageshow', ours);
+      removeEventListener('pagehide', theirs);
     };
   }, [load]);
 

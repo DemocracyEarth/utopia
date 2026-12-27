@@ -41,6 +41,8 @@ const SAYS: { [K in LogKind]: (d: LogData[K], it: ReactNode) => ReactNode } = {
   'reply.posted': (d, it) => <><At h={d.who} /> <a href={`/p/${d.thread}#r-${d.reply}`}>replied</a> in {it}.</>,
   'reply.edited': (d, it) => <><At h={d.who} /> edited <a href={`/p/${d.thread}#r-${d.reply}`}>a reply</a> in {it}.</>,
   'reply.removed': (d, it) => <><At h={d.by} /> took down <a href={`/p/${d.thread}#r-${d.reply}`}>a reply</a> by <At h={d.who} /> in {it} under {rule(d.rule)}.</>,
+  'room.opened': (d) => <><At h={d.who} /> opened <a href={'/r/' + d.room}>#{d.room}</a>.</>,
+  'room.merged': (d) => <><At h={d.by} /> made #{d.room} part of <a href={'/r/' + d.into}>#{d.into}</a>.</>,
   'picture.removed': (d) => <><At h={d.by} /> took down the picture of <At h={d.who} />.</>,
   'job.posted': (d, it) => <><At h={d.who} /> posted the job {it}: {d.pays.map((p) => `${p.amount} ${p.asset} on ${p.network}`).join(' or ')}{d.slots > 1 && ` for each of ${d.slots} slots`}.</>,
   'job.applied': (d, it) => <><At h={d.who} /> asked for the job {it}.</>,
@@ -148,20 +150,20 @@ export function Log({ v }: { v: Extract<PageView, { page: 'log' }> }): PageParts
       <>
         <div className="page-head"><h1>Public log</h1><p>What happens in the square, in order. Anyone can read it, check it and learn from it.</p></div>
         <Check newest={v.newest} />
-        <section className="card card-pad">
-          <nav className="tabs" aria-label="What to show">
+        <section className="card card-pad" id="entries">
+          <nav className="tabs" aria-label="What to show" data-stay="">
             {[['', 'Everything'] as const, ...Object.entries(LOG_PARTS).map(([id, p]) => [id, p.label] as const)].map(([id, label]) => (
               <a key={id} href={at({ show: id })} className={'seg' + (f.show === id ? ' on' : '')} aria-current={f.show === id ? 'page' : undefined}>{label}</a>
             ))}
           </nav>
-          <form className="filters log-find" method="get" action="/log">
+          <form className="filters log-find" method="get" action="/log" data-stay="">
             {f.show && <input type="hidden" name="show" value={f.show} />}
             <label className="grow">About whom, or what<input name="about" key={f.about} defaultValue={f.about} placeholder="@ines, @ines/lumen, or the last part of a job’s address" autoComplete="off" /></label>
             <button className="btn btn-line">Show</button>
           </form>
           {f.about && <p className="small">Only what names <b>{f.about}</b>. <a className="more" href={at({ about: '' })}>Show everything</a></p>}
           {v.entries.length ? <ol className="log">{v.entries.map((e) => <Entry key={e.seq} e={e} />)}</ol> : <Empty>Nothing here yet.</Empty>}
-          {v.older && <p><a className="btn btn-line" href={at({ before: v.older })}>Older</a></p>}
+          {v.older && <p><a className="btn btn-line" href={at({ before: v.older }) + '#entries'}>Older</a></p>}
         </section>
       </>
     ),

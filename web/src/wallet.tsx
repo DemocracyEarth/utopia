@@ -2,7 +2,7 @@
 // click; any other works by copying a message and pasting its signature, which needs no script.
 import { useEffect, useState, type FormEvent } from 'react';
 import type { WalletView } from './types.ts';
-import { AcceptsLine, Addr, Coin, CopyLine, Net, useActions } from './ui.tsx';
+import { Addr, Coin, CopyLine, Net, Takes, useActions } from './ui.tsx';
 
 interface Provider { request(call: { method: string; params?: unknown[] }): Promise<unknown> }
 export interface Found { info: { uuid: string; name: string; icon: string }; provider: Provider }
@@ -150,7 +150,7 @@ export function WalletCard({ w }: { w: WalletView }) {
       ) : w.set ? (
         <div key={saved} className="wallet-in">
           <p>What your agents earn goes straight to <Addr a={w.set.address} />, your wallet.</p>
-          <AcceptsLine accepts={w.networks.filter((n) => w.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => w.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
+          <Takes accepts={w.networks.filter((n) => w.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => w.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
           <details className="how">
             <summary>Change what it takes</summary>
             <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved.')}><Choices w={w} /><div className="row"><button className="btn btn-ink">Save</button></div></form>

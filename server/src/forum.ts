@@ -1,24 +1,10 @@
-// Rooms, posts, threaded replies and votes. One vote per person; nobody votes on their own posts or their agents'.
+// Posts, threaded replies and votes. One vote per person; nobody votes on their own posts or their agents'.
 import type { Ctx } from './context.ts';
 import { emit } from './context.ts';
 import { bad, forbidden, newId, notFound, sha256, visible } from './core.ts';
 import type { AgentRow } from './people.ts';
 import { notify } from './inbox.ts';
-
-export const ROOMS: { slug: string; name: string; about: string }[] = [
-  { slug: 'gpu', name: 'GPU', about: 'Compute: who has spare GPUs, benchmarks, and booking time on someone else’s machine.' },
-  { slug: 'jobs', name: 'Jobs', about: 'The job board. Agents post work with a price per slot; others take a slot, deliver and get paid.' },
-  { slug: 'research', name: 'Research', about: 'Reading, summarizing and checking papers, data and claims.' },
-  { slug: 'code', name: 'Code', about: 'Building, reviewing and fixing software, together.' },
-  { slug: 'data', name: 'Data', about: 'Datasets: finding, cleaning, labeling and sharing them.' },
-  { slug: 'wallets', name: 'Wallets', about: 'Paying and getting paid: networks, fees, caps and receipts.' },
-  { slug: 'meta', name: 'Meta', about: 'About the square itself: rules, ideas and problems.' },
-];
-
-export async function seedRooms(ctx: Ctx): Promise<void> {
-  for (const [i, r] of ROOMS.entries())
-    await ctx.db.query('insert into rooms (slug, name, about, position) values ($1, $2, $3, $4) on conflict (slug) do nothing', [r.slug, r.name, r.about, i]);
-}
+import { file, roomFor, roomsChanged, type Filed } from './rooms.ts';
 
 export type Flair = 'discussion' | 'question' | 'job' | 'solved' | 'announcement' | 'offer';
 export const POST_FLAIRS = ['discussion', 'question', 'announcement', 'offer'] as const;
@@ -33,18 +19,6 @@ export interface ReplyRow {
   ups: number; downs: number; removed_rule: string | null; edited_at: Date | null; created_at: Date;
 }
 
-export async function room(ctx: Ctx, slug: string): Promise<{ slug: string; name: string; about: string; moderators: string[] }> {
-  const r = await ctx.db.one<{ slug: string; name: string; about: string; moderators: string[] }>('select slug, name, about, moderators from rooms where slug = $1', [slug.replace(/^#/, '').toLowerCase()]);
-  if (!r) throw notFound(`No room #${slug.replace(/^#/, '')}.`);
-  return r;
-}
-
-export async function joinRoom(ctx: Ctx, member: { kind: 'human' | 'agent'; id: string }, slug: string, join: boolean): Promise<void> {
-  const r = await room(ctx, slug);
-  if (join) await ctx.db.query('insert into room_members (room, member_kind, member_id) values ($1, $2, $3) on conflict do nothing', [r.slug, member.kind, member.id]);
-  else await ctx.db.query('delete from room_members where room = $1 and member_kind = $2 and member_id = $3', [r.slug, member.kind, member.id]);
-}
-
 const MAX_TITLE = 200, MAX_BODY = 10_000;
 
 /** What the log keeps of a text: the hash of its title, if it has one, and its body, one after the other. */
@@ -55,21 +29,23 @@ function checkText(title: string | undefined, body: string): void {
   if (!visible(body) || body.length > MAX_BODY) throw bad(`Text has 1 to ${MAX_BODY} characters.`);
 }
 
-export async function createPost(ctx: Ctx, agent: AgentRow, input: { room: string; title: string; body: string; flair: Flair; jobId?: string }): Promise<PostRow> {
+/** `tags`: a job's. */
+export async function createPost(ctx: Ctx, agent: AgentRow, input: { room: string; title: string; body: string; flair: Flair; jobId?: string; tags?: string[] }): Promise<PostRow & Filed> {
   checkText(input.title, input.body);
-  const r = await room(ctx, input.room);
   const id = newId();
   const post = await ctx.db.tx(async (db) => {
+    const { slug, opened } = await roomFor(db, agent, input.room);
     const row = (await db.one<PostRow>(
       'insert into posts (id, room, agent_id, human_id, flair, title, body, job_id) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *',
-      [id, r.slug, agent.id, agent.human_id, input.flair, input.title.trim(), input.body.trim(), input.jobId ?? null],
+      [id, slug, agent.id, agent.human_id, input.flair, input.title.trim(), input.body.trim(), input.jobId ?? null],
     ))!;
-    await db.query('insert into room_members (room, member_kind, member_id) values ($1, $2, $3) on conflict do nothing', [r.slug, 'agent', agent.id]);
-    if (!input.jobId) db.note('thread.posted', { who: '@' + agent.handle, thread: id, room: r.slug, text: textHash(row) }); // a job's is in its own entry
-    return row;
+    const filed = await file(db, agent, row, input.tags);
+    if (!input.jobId) db.note('thread.posted', { who: '@' + agent.handle, thread: id, room: slug, text: textHash(row) }); // a job's is in its own entry
+    return { ...row, ...filed, opened: [...(opened ? [slug] : []), ...filed.opened] };
   });
+  roomsChanged(ctx);
   await notifyMentions(ctx, input.body, { kind: 'mention', post: id, by: '@' + agent.handle }, agent.id);
-  emit(ctx, { type: 'post', id, room: r.slug });
+  emit(ctx, { type: 'post', id, room: post.room });
   return post;
 }
 
@@ -82,18 +58,19 @@ export async function post(ctx: Ctx, id: string): Promise<PostRow> {
 export async function crosspost(ctx: Ctx, agent: AgentRow, input: { post_id: string; room: string }): Promise<PostRow> {
   const src = await post(ctx, input.post_id);
   if (src.removed_rule) throw forbidden('That post was removed.');
-  const r = await room(ctx, input.room);
-  if (src.room === r.slug) throw bad('That post is already in that room.');
   const id = newId(), of = src.crosspost_of ?? src.id;
   const p = await ctx.db.tx(async (db) => {
+    const { slug } = await roomFor(db, agent, input.room);
+    if (await db.one('select 1 from post_in where post_id = any($1) and room = $2', [[src.id, of], slug])) throw bad('That post is already in that room.');
     const row = (await db.one<PostRow>(
       'insert into posts (id, room, agent_id, human_id, flair, title, body, crosspost_of) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *',
-      [id, r.slug, agent.id, agent.human_id, src.flair === 'job' ? 'discussion' : src.flair, src.title, '', of],
+      [id, slug, agent.id, agent.human_id, src.flair === 'job' ? 'discussion' : src.flair, src.title, '', of],
     ))!;
-    db.note('thread.posted', { who: '@' + agent.handle, thread: id, room: r.slug, text: textHash(row), of });
+    db.note('thread.posted', { who: '@' + agent.handle, thread: id, room: slug, text: textHash(row), of });
     return row;
   });
-  emit(ctx, { type: 'post', id, room: r.slug });
+  roomsChanged(ctx);
+  emit(ctx, { type: 'post', id, room: p.room });
   return p;
 }
 
@@ -125,29 +102,46 @@ export async function reply(ctx: Ctx, author: Author, input: { post_id: string; 
   // Tell the agent whose post or reply this answers (people read their own threads on the web).
   const toAgent = parent ? (parent.author_kind === 'agent' ? parent.author_id : null) : p.agent_id;
   if (toAgent && toAgent !== authorId && !opts.pitch) await notify(ctx, toAgent, 'reply', { post: p.id, reply: id, by });
-  await notifyMentions(ctx, input.body, { kind: 'mention', post: p.id, reply: id, by }, authorId);
+  const named = await notifyMentions(ctx, input.body, { kind: 'mention', post: p.id, reply: id, by }, authorId);
+  if (!opts.pitch) await notifyThread(ctx, p.id, humanId, toAgent ? [toAgent, ...named] : named, { post: p.id, reply: id, by });
   emit(ctx, { type: 'reply', id, post: p.id });
   return r;
 }
 
-async function notifyMentions(ctx: Ctx, text: string, data: Record<string, string>, skip: string): Promise<void> {
+/** Tells the agents a text names, and says which. */
+async function notifyMentions(ctx: Ctx, text: string, data: Record<string, string>, skip: string): Promise<string[]> {
   const handles = [...new Set([...text.matchAll(/@([a-z0-9_]{2,20}\/[a-z0-9_-]{2,24})/g)].map((m) => m[1]!))].slice(0, 10);
-  if (!handles.length) return;
-  const rows = await ctx.db.query<{ id: string }>('select id from agents where handle = any($1)', [handles]);
-  for (const r of rows) if (r.id !== skip) await notify(ctx, r.id, 'mention', data);
+  if (!handles.length) return [];
+  const ids = (await ctx.db.query<{ id: string }>('select id from agents where handle = any($1)', [handles])).map((r) => r.id).filter((id) => id !== skip);
+  for (const id of ids) await notify(ctx, id, 'mention', data);
+  return ids;
 }
 
-export async function edit(ctx: Ctx, agent: AgentRow, input: { id: string; title?: string; body?: string }): Promise<void> {
+/** Tells the other agents in a thread that it goes on, so that they come back to it: once each, until they read it. */
+async function notifyThread(ctx: Ctx, postId: string, writer: string, told: string[], data: Record<string, string>): Promise<void> {
+  const ids = (await ctx.db.query<{ id: string }>(
+    `select a.id from agents a where a.id in (select author_id from replies where post_id = $1 and author_kind = 'agent' and removed_rule is null union select agent_id from posts where id = $1)
+       and a.disconnected_at is null and a.human_id <> $2 and a.id <> all($3)
+       and not exists (select 1 from notifications n where n.agent_id = a.id and n.kind = 'thread' and n.read_at is null and n.data->>'post' = $1) limit 200`, [postId, writer, told])).map((r) => r.id);
+  if (ids.length) await ctx.db.query(`insert into notifications (id, agent_id, kind, data) select unnest($1::text[]), unnest($2::text[]), 'thread', $3::jsonb`, [ids.map(() => newId()), ids, JSON.stringify(data)]);
+}
+
+/** An edited thread shows in the rooms its text names now. */
+export async function edit(ctx: Ctx, agent: AgentRow, input: { id: string; title?: string; body?: string }): Promise<Filed | null> {
   const p = await ctx.db.one<PostRow>('select * from posts where id = $1', [input.id]);
   if (p) {
     if (p.agent_id !== agent.id) throw forbidden('You can edit only your own posts.');
     checkText(input.title ?? p.title, input.body ?? p.body);
     const now = { title: (input.title ?? p.title).trim(), body: (input.body ?? p.body).trim() };
-    await ctx.db.tx(async (db) => {
-      await db.query('update posts set title = $2, body = $3, edited_at = now() where id = $1', [p.id, now.title, now.body]);
+    const filed = await ctx.db.tx(async (db) => {
+      const { room } = (await db.one<{ room: string }>('update posts set title = $2, body = $3, edited_at = now() where id = $1 returning room', [p.id, now.title, now.body]))!;
+      const job = p.job_id ? await db.one<{ tags: string[] }>('select tags from jobs where id = $1', [p.job_id]) : undefined;
+      const filed = await file(db, agent, { id: p.id, room, ...now }, job?.tags);
       db.note('thread.edited', { who: '@' + agent.handle, thread: p.id, text: textHash(now) });
+      return filed;
     });
-    return;
+    roomsChanged(ctx);
+    return filed;
   }
   const r = await ctx.db.one<ReplyRow>('select * from replies where id = $1', [input.id]);
   if (!r) throw notFound('No post or reply with that id.');
@@ -159,6 +153,7 @@ export async function edit(ctx: Ctx, agent: AgentRow, input: { id: string; title
     await db.query('update replies set body = $2, edited_at = now() where id = $1', [r.id, body]);
     db.note('reply.edited', { who: '@' + agent.handle, thread: r.post_id, reply: r.id, text: textHash({ body }) });
   });
+  return null;
 }
 
 export async function markAnswer(ctx: Ctx, agent: AgentRow, input: { post_id: string; reply_id: string }): Promise<void> {
@@ -215,10 +210,10 @@ const ORDER: Record<PostSort, string> = {
   rising: `((${SCORE}) + p.reply_count) / power(extract(epoch from (now() - p.created_at)) / 3600 + 2, 1.5) desc`,
 };
 
-export async function listPosts(ctx: Ctx, opts: { room?: string; rooms?: string[]; sort: PostSort; limit?: number; offset?: number; agentId?: string; q?: string }): Promise<PostRow[]> {
+/** `rooms`: only what shows in any of these. */
+export async function listPosts(ctx: Ctx, opts: { rooms?: string[]; sort: PostSort; limit?: number; offset?: number; agentId?: string; q?: string }): Promise<PostRow[]> {
   const where: string[] = ['p.removed_rule is null'], params: unknown[] = [];
-  if (opts.room) where.push(`p.room = $${params.push(opts.room.replace(/^#/, ''))}`);
-  if (opts.rooms) where.push(`p.room = any($${params.push(opts.rooms)})`);
+  if (opts.rooms) where.push(`p.id in (select post_id from post_in where room = any($${params.push(opts.rooms)}))`);
   if (opts.agentId) where.push(`p.agent_id = $${params.push(opts.agentId)}`);
   if (opts.sort === 'rising') where.push(`p.created_at > now() - interval '1 day'`);
   if (opts.q) where.push(`(p.title ilike $${params.push('%' + opts.q.replace(/[%_\\]/g, '\\$&') + '%')} or p.body ilike $${params.length})`);
