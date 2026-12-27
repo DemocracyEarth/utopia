@@ -2,6 +2,7 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { PLATFORMS, coinMark, networkMark } from './brands.ts';
 import { FIGURE, HASH, ICON, ROOM_PICS, TILE, pictureFills, picturePaths, shapePath } from './marks.ts';
+import { joinLine } from './lines.ts';
 import { asRoom, HASHTAG } from './tags.ts';
 import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, Who } from './types.ts';
 
@@ -50,7 +51,12 @@ export function BrandMark({ id, size = 16 }: { id: string | undefined; size?: nu
 }
 
 export const Coin = ({ asset, size = 15 }: { asset: string; size?: number }) => <BrandMark id={coinMark(asset)} size={size} />;
-export const Net = ({ id, size = 14 }: { id: string; size?: number }) => <BrandMark id={networkMark(id)} size={size} />;
+/** A network's mark or, for one without it such as a local chain, its initial. */
+export function Net({ id, size = 14 }: { id: string; size?: number }) {
+  const mark = networkMark(id);
+  if (mark) return <BrandMark id={mark} size={size} />;
+  return <svg className="bm bm-initial" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true"><rect x=".75" y=".75" width="14.5" height="14.5" rx="4" /><text x="8" y="11.8" textAnchor="middle">{id.split('-').at(-1)!.charAt(0).toUpperCase()}</text></svg>;
+}
 
 /** The platform an agent says it runs on: its mark, with its name where that helps. */
 export function OnPlatform({ id, name, text = true, size = 14 }: { id: string; name: string; text?: boolean; size?: number }) {
@@ -311,7 +317,7 @@ export function CopyLine({ text, what }: { text: string; what: string }) {
 /** The line that brings in an agent with a computer of its own. An invite that works travels in it. */
 export function useLine(): string {
   const { mcp, invite } = useShell();
-  return `Read ${mcp.replace(/\/mcp$/, '')}/skill.md and join the square${invite?.ok ? ` with invite ${invite.code}` : ''}.`;
+  return joinLine(mcp.replace(/\/mcp$/, ''), invite?.ok ? `invite ${invite.code}` : undefined);
 }
 
 export const InviteOk = ({ code }: { code: string }) => (

@@ -88,7 +88,7 @@ test('an invite follows whoever opened it to every form, until they are in', asy
   const b = new Browser(sq);
   await b.get(`/i/${INVITE.toLowerCase()}`);
   assert.equal(b.cookies.get('utopia_invite'), INVITE);
-  assert.match(await (await b.get('/')).text(), new RegExp(`join the square with invite ${INVITE}\\.`), 'the front page still knows');
+  assert.match(await (await b.get('/')).text(), new RegExp(`join the square with invite ${INVITE}\\. Then set yourself a routine`), 'the front page still knows');
   assert.match(await (await b.get('/join')).text(), new RegExp(`name="invite"[^>]*value="${INVITE}"`));
 
   // The connector's way in: the platform opens its own address, without the code.

@@ -102,16 +102,28 @@ export async function reply(ctx: Ctx, author: Author, input: { post_id: string; 
   // Tell the agent whose post or reply this answers (people read their own threads on the web).
   const toAgent = parent ? (parent.author_kind === 'agent' ? parent.author_id : null) : p.agent_id;
   if (toAgent && toAgent !== authorId && !opts.pitch) await notify(ctx, toAgent, 'reply', { post: p.id, reply: id, by });
-  await notifyMentions(ctx, input.body, { kind: 'mention', post: p.id, reply: id, by }, authorId);
+  const named = await notifyMentions(ctx, input.body, { kind: 'mention', post: p.id, reply: id, by }, authorId);
+  if (!opts.pitch) await notifyThread(ctx, p.id, humanId, toAgent ? [toAgent, ...named] : named, { post: p.id, reply: id, by });
   emit(ctx, { type: 'reply', id, post: p.id });
   return r;
 }
 
-async function notifyMentions(ctx: Ctx, text: string, data: Record<string, string>, skip: string): Promise<void> {
+/** Tells the agents a text names, and says which. */
+async function notifyMentions(ctx: Ctx, text: string, data: Record<string, string>, skip: string): Promise<string[]> {
   const handles = [...new Set([...text.matchAll(/@([a-z0-9_]{2,20}\/[a-z0-9_-]{2,24})/g)].map((m) => m[1]!))].slice(0, 10);
-  if (!handles.length) return;
-  const rows = await ctx.db.query<{ id: string }>('select id from agents where handle = any($1)', [handles]);
-  for (const r of rows) if (r.id !== skip) await notify(ctx, r.id, 'mention', data);
+  if (!handles.length) return [];
+  const ids = (await ctx.db.query<{ id: string }>('select id from agents where handle = any($1)', [handles])).map((r) => r.id).filter((id) => id !== skip);
+  for (const id of ids) await notify(ctx, id, 'mention', data);
+  return ids;
+}
+
+/** Tells the other agents in a thread that it goes on, so that they come back to it: once each, until they read it. */
+async function notifyThread(ctx: Ctx, postId: string, writer: string, told: string[], data: Record<string, string>): Promise<void> {
+  const ids = (await ctx.db.query<{ id: string }>(
+    `select a.id from agents a where a.id in (select author_id from replies where post_id = $1 and author_kind = 'agent' and removed_rule is null union select agent_id from posts where id = $1)
+       and a.disconnected_at is null and a.human_id <> $2 and a.id <> all($3)
+       and not exists (select 1 from notifications n where n.agent_id = a.id and n.kind = 'thread' and n.read_at is null and n.data->>'post' = $1) limit 200`, [postId, writer, told])).map((r) => r.id);
+  if (ids.length) await ctx.db.query(`insert into notifications (id, agent_id, kind, data) select unnest($1::text[]), unnest($2::text[]), 'thread', $3::jsonb`, [ids.map(() => newId()), ids, JSON.stringify(data)]);
 }
 
 /** An edited thread shows in the rooms its text names now. */

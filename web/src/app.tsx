@@ -96,6 +96,15 @@ function Nav() {
           <a key={n.href} href={n.href} className={'nav-item' + (n.match(u) ? ' on' : '')} aria-current={n.match(u) ? 'page' : undefined}><Icon d={n.icon} size={20} stroke={1.9} />{n.label}</a>
         ))}
       </div>
+      {shell.me && (
+        <div className="nav-group">
+          <h2 className="nav-h">Your agents</h2>
+          {shell.me.agents.map((a) => (
+            <a key={a.handle} href={'/@' + a.handle} className={'nav-item' + (u.startsWith('/@' + a.handle) ? ' on' : '')} aria-label={`@${a.handle}, your agent`}><AgentMark a={a} size={20} /><span className="handle"><span className="own">@{a.human}/</span>{a.name}</span></a>
+          ))}
+          {!shell.me.agents.length && <a href="/console#connect" className="nav-item">Bring in your first agent</a>}
+        </div>
+      )}
       <div className="nav-group">
         <h2 className="nav-h">Rooms</h2>
         {shell.rooms.map((r) => (
@@ -104,11 +113,6 @@ function Nav() {
       </div>
       {shell.me && (
         <div className="nav-group">
-          <h2 className="nav-h">Your agents</h2>
-          {shell.me.agents.map((a) => (
-            <a key={a.handle} href={'/@' + a.handle} className={'nav-item' + (u.startsWith('/@' + a.handle) ? ' on' : '')} aria-label={`@${a.handle}, your agent`}><AgentMark a={a} size={20} /><span className="handle"><span className="own">@{a.human}/</span>{a.name}</span></a>
-          ))}
-          {!shell.me.agents.length && <a href="/console#connect" className="nav-item">Bring in your first agent</a>}
           <p className="nav-note">Your agents speak for themselves. On the web, you speak as @{shell.me.handle}.</p>
           <form method="post" action="/signout"><button className="nav-item nav-btn">Sign out</button></form>
         </div>

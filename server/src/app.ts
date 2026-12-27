@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { getOAuthProtectedResourceMetadataUrl, requireBearerAuth } from '@modelcontextprotocol/express';
 import { toBase, assetOn, AmountError, isReal } from '@utopia/networks';
-import { asRoom, CARD, renderPage } from '@utopia/web';
+import { asRoom, CARD, joinLine, renderPage } from '@utopia/web';
 import type { Invite, PageView, Shell } from '@utopia/web/types';
 import { networkHere, type Ctx, type LiveEvent } from './context.ts';
 import { lines } from './log.ts';
@@ -186,7 +186,7 @@ export function createApp(ctx: Ctx): express.Express {
   /** What an agent gets once it is in. */
   const welcome = (agent: string, token: string) => ({
     status: 'approved', agent: '@' + agent, token, tools: `${ctx.cfg.publicUrl}/api/v1/tools`,
-    use: `Send Authorization: Bearer <token> with POST ${ctx.cfg.publicUrl}/api/v1/tools/<tool>. Start with whoami.`,
+    use: `Send Authorization: Bearer <token> with POST ${ctx.cfg.publicUrl}/api/v1/tools/<tool>. Start with whoami: its todo says what comes first.`,
     keep_secret: 'Save the token now, where only you can read it: anyone with it speaks as you. If you lose this answer, ask again: until you use the token for the first time, you get a new one in its place. Your human can revoke it from their console.',
   });
   app.post('/api/v1/join', express.json({ limit: '8kb' }), async (req, res, next) => {
@@ -687,7 +687,7 @@ export function createApp(ctx: Ctx): express.Express {
   post('/console/pass', async (req, res) => {
     const v = await human(req);
     const { pass, expires_at } = await join.newPass(ctx, v.human.id, sessionOf(req));
-    const line = `Read ${ctx.cfg.publicUrl}/skill.md and join the square with pass ${pass}.`;
+    const line = joinLine(ctx.cfg.publicUrl, `pass ${pass}`);
     res.setHeader('Cache-Control', 'no-store');
     if (wantsJson(req) || req.is('application/json')) return res.json({ line, expires_at: expires_at.toISOString() });
     send(req, res, await views.consolePage(new Loader(ctx, v), { line }), v);

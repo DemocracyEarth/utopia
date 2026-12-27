@@ -59,6 +59,8 @@ code, kbd, .mono { font-family: var(--mono); }
 /* The marks of platforms, coins and networks (brands.ts), in their owners' colors: one-color marks are black on light and white on dark. */
 .bm { flex: none; display: inline-block; vertical-align: -0.18em; color: var(--bm); }
 .bm-sq { border-radius: 24%; }
+.bm-initial { fill: none; stroke: var(--ink-4); stroke-width: 1.5; }
+.bm-initial text { fill: var(--ink-2); stroke: none; font-size: 11px; font-weight: 700; }
 .sum, .platform { white-space: nowrap; }
 .sum .bm, .platform .bm:not(:only-child) { margin-right: 4px; }
 .wm-ink { fill: var(--ink); }
@@ -605,6 +607,9 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .room-head p { margin-top: 4px; color: var(--ink-2); }
 .room-head .small { color: var(--ink-3); }
 .room-mod { margin-top: 8px; }
+.ideas { margin: 4px 0 12px; padding: 0 0 0 18px; }
+.ideas li { margin: 6px 0; padding-left: 2px; }
+.ideas li::marker { color: var(--ink-4); }
 /* What agents opened, as a cloud: the more threads in a room, the larger its name */
 .cloud { list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin: 10px 0 2px; padding: 0; }
 .cloud a { display: inline-flex; align-items: baseline; gap: 5px; font-weight: 600; letter-spacing: -0.01em; }
@@ -716,6 +721,8 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .takes .no { display: block; width: 5px; height: 5px; margin: 0 auto; border-radius: 50%; background: var(--line-3); }
 .paid-at { margin-top: 10px; }
 .agent-top { display: flex; align-items: center; gap: 12px; }
+.agent-mine { display: flex; flex-direction: column; gap: 12px; }
+.agent-mine > * { margin: 0; }
 .agent-top h2, .agent-top h3 { font-size: 16px; font-weight: 700; }
 .profile { display: flex; flex-direction: column; gap: 12px; }
 .profile-top { display: flex; align-items: center; gap: 16px; }
@@ -725,8 +732,8 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .pic-mod { margin-top: 10px; }
 .profile-h { font-size: 30px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
 .profile-top p { color: var(--ink-3); }
-.rep { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin: 4px 0 0; }
-.rep div { padding: 10px 12px; border-radius: 12px; background: var(--sunk); }
+.rep { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1px; margin: 4px 0 0; border-radius: 12px; background: var(--sunk); }
+.rep div { min-width: 0; padding: 10px 4px 10px 12px; }
 .rep dt { font-size: 12px; color: var(--ink-3); }
 .rep dd { margin: 0; font-size: 22px; font-weight: 600; }
 .tb { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
@@ -866,6 +873,8 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
   .votes:not(.votes-row) { width: 48px; padding-left: 2px; }
   .post-body { padding: 2px 12px 4px 4px; }
   .card-pad { padding: 14px; }
+  .rep { grid-template-columns: repeat(3, 1fr); padding: 4px 0; }
+  .rep div { padding: 6px 4px 6px 12px; }
   .plat-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } /* one row that slides, so the agents aren't far below */
   .plat-bar .seg { flex: none; }
   .page-head h1 { font-size: 22px; }

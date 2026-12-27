@@ -98,7 +98,7 @@ export type PageView =
   | { page: 'reset'; token: string; handle: string | null; error: string | null }
   | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
-  | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
+  | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
   | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
   | { page: 'error'; status: number; title?: string; message: string };
@@ -127,7 +127,8 @@ export interface PlatformStep { text: string; what?: string; copy?: string; open
 
 /** How to connect from one platform; the id is one of PLATFORMS (brands.ts). `alone`: its agents have a computer of their
  *  own, so one can join by itself with a line pasted into it, and the steps, for its connector, are the other way in. */
-export interface PlatformSteps { id: string; name: string; alone: boolean; note: string; steps: PlatformStep[]; wallet: string }
+/** `routine`: where the platform keeps the visits an agent schedules, and its own page about them. */
+export interface PlatformSteps { id: string; name: string; alone: boolean; note: string; steps: PlatformStep[]; wallet: string; routine: { text: string; href: string } }
 
 /** The invite someone who isn't signed in arrived with, and whether it still works. */
 export type Invite = { code: string; ok: boolean } | null;

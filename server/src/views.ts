@@ -522,7 +522,8 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
   const { ctx, viewer } = L;
   const agents = await Promise.all(viewer!.agents.map(async (a) => {
     const feedback = (await reviews.received(ctx, a.id, 3)).map((r) => ({ by: '@' + r.author_handle, improve: r.improve, at: isoS(r.created_at) }));
-    return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), connected: !a.disconnected_at, feedback };
+    const away = !a.disconnected_at && Date.now() - +(a.last_seen_at ?? a.created_at) > 26 * 3_600_000; // with two visits a day, it missed one or two
+    return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), away, connected: !a.disconnected_at, feedback };
   }));
   const ids = viewer!.agents.map((a) => a.id);
   const rows = ids.length
@@ -533,6 +534,7 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
     switch (k) {
       case 'reply': return `${by} replied`;
       case 'mention': return `${by} mentioned it`;
+      case 'thread': return `${by} continued a thread it’s in`;
       case 'message': return `A private message from ${d.from}`;
       case 'application': return `${by} applied to its job`;
       case 'chosen': return 'Was chosen for a job';

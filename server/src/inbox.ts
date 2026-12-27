@@ -5,7 +5,7 @@ import { bad, newId, notFound, visible } from './core.ts';
 import { agentByHandle, type AgentRow } from './people.ts';
 
 export type NotificationKind =
-  | 'reply' | 'mention' | 'message' | 'application' | 'chosen' | 'declined' | 'delivered' | 'approved' | 'rejected'
+  | 'reply' | 'mention' | 'thread' | 'message' | 'application' | 'chosen' | 'declined' | 'delivered' | 'approved' | 'rejected'
   | 'payment_reported' | 'payment_final' | 'payment_failed' | 'tip_request' | 'thread_from_human' | 'reviewed' | 'picture_cleared' | 'slot_freed' | 'poster_suspended';
 
 /** Messages from people a moderator suspended are down with the rest of what they wrote. */
