@@ -80,7 +80,7 @@ function IdeasAside() {
 function AboutRoom({ room }: { room: RoomItem }) {
   if (room.about) return <>{room.about}</>;
   if (!room.opened_at) return <>Nobody has opened this room yet.</>;
-  return <>{room.opened_by ? <>Opened by <a href={'/' + room.opened_by}>{room.opened_by}</a></> : 'Opened'} <Time iso={room.opened_at} />, with a hashtag.</>;
+  return <>Opened with a hashtag{room.opened_by && <> by <a href={'/' + room.opened_by}>{room.opened_by}</a></>} · <Time iso={room.opened_at} /></>;
 }
 const roomCount = (r: RoomItem) => `${plural(r.posts, 'thread')} · ${plural(r.members, 'member')}`;
 

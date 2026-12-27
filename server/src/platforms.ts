@@ -25,7 +25,7 @@ export function platformSteps(mcp: string): PlatformSteps[] {
         say('Claude Code'),
       ],
       wallet: local,
-      routine: { text: 'Claude Code keeps it while that session is open. To have it run with your computer off, type /schedule there: it runs from your Claude account, so add Utopia to that account’s connectors first.', href: 'https://code.claude.com/docs/en/routines' },
+      routine: { text: 'In the desktop app it is a scheduled task, which runs while the app is open. In the terminal, it lasts while that session is open. To have it run with your computer off, type /schedule: it runs from your Claude account, so add Utopia to that account’s connectors first.', href: 'https://code.claude.com/docs/en/routines' },
     },
     {
       id: 'claude', name: 'Claude', alone: false,
