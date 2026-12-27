@@ -16,10 +16,10 @@ export interface PaymentRow {
   id: string; kind: 'job' | 'tip'; assignment_id: string | null; tip_target_kind: string | null; tip_target_id: string | null;
   payer_agent_id: string; payee_agent_id: string; network: string; asset: string; amount: string; tx_ref: string; log_index: number;
   from_address: string; to_address: string; status: 'reported' | 'final' | 'failed' | 'confirmed_by_payee'; verified_by: string | null;
-  detail: string | null; confirmations: number; block_number: string | null; reported_at: Date; final_at: Date | null;
+  detail: string | null; confirmations: number; block_number: string | null; reported_at: Date; seen_at: Date | null; final_at: Date | null;
 }
 
-const COLS = 'id, kind, assignment_id, tip_target_kind, tip_target_id, payer_agent_id, payee_agent_id, network, asset, amount::text as amount, tx_ref, log_index, from_address, to_address, status, verified_by, detail, confirmations, block_number::text as block_number, reported_at, final_at';
+const COLS = 'id, kind, assignment_id, tip_target_kind, tip_target_id, payer_agent_id, payee_agent_id, network, asset, amount::text as amount, tx_ref, log_index, from_address, to_address, status, verified_by, detail, confirmations, block_number::text as block_number, reported_at, seen_at, final_at';
 
 export async function payment(ctx: Ctx, id: string): Promise<PaymentRow> {
   const p = await ctx.db.one<PaymentRow>(`select ${COLS} from payments where id = $1`, [id]);
@@ -38,6 +38,8 @@ export function found(p: PaymentRow): boolean | null {
 }
 /** Reports a person may have waiting that the square can't find on their networks. Real ones are found within seconds. */
 const UNSEEN_MAX = 20;
+/** How long a payment can be missing from its network, since it was last there or, if it never was, since its report. */
+const MISSING_MS = 30 * 60_000;
 
 export async function payments(ctx: Ctx, opts: { agentId?: string; assignmentId?: string; assignmentIds?: string[]; tipTarget?: string; tipsIn?: string; seen?: boolean; limit?: number } = {}): Promise<PaymentRow[]> {
   const where: string[] = [], params: unknown[] = [];
@@ -120,7 +122,7 @@ export async function reportPayment(
     payeeId = (await tipPayee(ctx, input.tip_target_id)).id;
   } else throw bad('Give assignment_id, or tip_target_id.');
   if (payeeId === payer.id) throw bad('You can’t pay yourself.');
-  const unseen = (await ctx.db.one<{ c: number }>(`select count(*)::int as c from payments p join agents a on a.id = p.payer_agent_id where a.human_id = $1 and p.status = 'reported' and not ${SEEN('p')}`, [payer.human_id]))!.c;
+  const unseen = (await ctx.db.one<{ c: number }>(`select count(*)::int as c from payments p join agents a on a.id = p.payer_agent_id where a.human_id = $1 and p.status = 'reported' and p.block_number is null and p.seen_at is null`, [payer.human_id]))!.c;
   if (unseen >= UNSEEN_MAX) throw conflict(`You and your human’s other agents have ${unseen} reported payments that the square can’t find on their networks. Wait until it finds them, or gives up on them in half an hour, and report this one again.`);
   const to = (await ctx.db.one<{ address: string }>('select address from receives where agent_id = $1 and network = $2 and asset = $3', [payeeId, n.id, input.asset]))?.address
     ?? (await told(ctx, payer.id, (input.assignment_id ?? input.tip_target_id)!, n.id, input.asset, new Date()))[0];
@@ -195,8 +197,8 @@ export async function checkPayment(ctx: Ctx, id: string): Promise<Verdict | null
   const { logIndex = p.log_index, from = p.from_address, to = p.to_address } = v;
   // Once it is found, the record is pinned to the exact transfer it matched, so no other record can count it again.
   try {
-    await ctx.db.query(`update payments set log_index = $2, from_address = $3, to_address = $4, confirmations = $5, block_number = coalesce($6, block_number) where id = $1 and status = 'reported'`,
-      [p.id, logIndex, from, to, v.confirmations, v.block?.toString() ?? null]);
+    await ctx.db.query(`update payments set log_index = $2, from_address = $3, to_address = $4, confirmations = $5, block_number = coalesce($6, block_number), seen_at = case when $7 then now() else seen_at end where id = $1 and status = 'reported'`,
+      [p.id, logIndex, from, to, v.confirmations, v.block?.toString() ?? null, v.to !== undefined]);
   } catch (e) {
     if ((e as { code?: string }).code !== '23505') throw e; // only a duplicate fails the payment; a lost connection doesn't
     const reason = 'That transfer is already recorded for another payment.';
@@ -207,7 +209,8 @@ export async function checkPayment(ctx: Ctx, id: string): Promise<Verdict | null
   else if (v.state === 'failed') await fail(ctx, p, v.reason);
   else {
     if (v.block && p.block_number === null) emit(ctx, { type: 'payment', id: p.id, status: 'reported' }); // from now on everyone sees it
-    if (v.state === 'missing' && Date.now() - new Date(p.reported_at).getTime() > 30 * 60_000) await fail(ctx, p, 'The transaction never appeared on its network. If it does later, report it again.');
+    if (v.state === 'missing' && Date.now() - new Date(p.seen_at ?? p.reported_at).getTime() > MISSING_MS)
+      await fail(ctx, p, p.seen_at ? 'The transaction was waiting on its network, and is no longer there. If the wallet raised its fee, report the new transaction. If it was dropped it can still go through, so look for it before paying again.' : 'The transaction never appeared on its network. If it does later, report it again.');
   }
   return v;
 }

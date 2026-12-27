@@ -176,8 +176,8 @@ export class Wallet {
     private readonly now: () => Date,
   ) {
     this.#mnemonic = mnemonic;
-    this.#chains = new Chains(mnemonic, networks, (n) => rpc[n.id] ?? rpcUrls(n));
     this.#records = new Records(home, recordKey(mnemonic), now);
+    this.#chains = new Chains(mnemonic, networks, (n) => rpc[n.id] ?? rpcUrls(n), (network) => this.#records.own(network));
   }
 
   close(): void {
@@ -321,10 +321,13 @@ export class Wallet {
       if (approval) await this.#records.putApproval({ ...approval, status: 'used', used: this.now().toISOString(), payment_id: id });
       await this.#records.logPayment({ ...record, at: this.now().toISOString(), status: 'submitting' }); // counts toward the caps from now on
       try {
-        const sent = await v.chain.send(v.asset, v.request.to, v.amount_base), twin = (await this.#records.payments()).find((p) => p.tx_ref === sent.tx_ref);
+        const sent = await v.chain.send(v.asset, v.request.to, v.amount_base), { tx_ref } = sent, same = (await this.#records.payments()).filter((p) => p.tx_ref === tx_ref);
         // On Solana and Tron, two equal payments made within a moment can be one and the same transaction.
-        if (twin) return { done: await finish({ status: 'failed', reason: `Nothing more was paid: ${v.net.name} takes this for payment ${twin.id}, which was just like it a moment ago. Try again in a minute.` }) };
-        await this.#records.logPayment({ id, tx_ref: sent.tx_ref });
+        const made = same.find((p) => p.status !== 'failed');
+        if (made) return { done: await finish({ status: 'failed', reason: `Nothing more was paid: this is the same transaction as payment ${made.id} (${tx_ref}). If you meant that one, don’t repeat it: wallet_payments says how it went. To pay the same again, wait a minute.` }) };
+        // So can one that failed and is tried again, on Bitcoin too. From now on it is this payment, whatever happens to it, and it counts once.
+        for (const p of same) await this.#records.logPayment({ id: p.id, maybe_sent: false });
+        await this.#records.logPayment({ id, tx_ref, coins: sent.coins });
         return { sent };
       } catch (e) {
         if (e instanceof NotSent) return { done: await finish({ status: 'failed', reason: `Nothing was sent: ${this.safeError(e.cause)}.` }) };
@@ -340,7 +343,7 @@ export class Wallet {
     const extra = { tx_ref, confirmed: s.confirmed, log_index: s.log_index, fee_base: s.fee_base?.toString() };
     if (!s.ok) return finish({ status: 'failed', reason: `The payment did not go through: ${s.reason ?? 'unknown error'}.`, tx_ref }, extra);
     if (step.sent.error && !s.confirmed) {
-      const reason = `Sending failed: ${this.safeError(step.sent.error)}. It may have gone out after all, so it counts toward today's caps: look for ${tx_ref} on ${v.net.name} before trying again.`;
+      const reason = `Sending failed: ${this.safeError(step.sent.error)}. It may have gone out after all, so it counts toward today's caps: look for ${tx_ref} on ${v.net.name} in two minutes, and pay again only if it isn’t there.`;
       return finish({ status: 'failed', reason, tx_ref }, { ...extra, maybe_sent: true });
     }
     const { network, asset, amount, amount_base, to } = v.request;
@@ -420,9 +423,9 @@ export class Wallet {
     }
   }
 
-  async payments(limit = 20): Promise<Omit<PaymentRecord, 'to_key'>[]> {
+  async payments(limit = 20): Promise<Omit<PaymentRecord, 'to_key' | 'coins'>[]> {
     const n = Math.max(1, Math.min(200, Math.floor(limit) || 20));
-    return (await this.#records.payments()).slice(-n).reverse().map(({ to_key: _, ...p }) => p);
+    return (await this.#records.payments()).slice(-n).reverse().map(({ to_key: _, coins: __, ...p }) => p);
   }
 
   // ---------- the human's side: the CLI calls these; the MCP server never exposes them ----------

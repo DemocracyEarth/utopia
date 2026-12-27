@@ -4,10 +4,12 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { Address, NETWORK, TEST_NETWORK } from '@scure/btc-signer';
+import { hex } from '@scure/base';
+import { Address, NETWORK, OutScript, RawTx, TEST_NETWORK } from '@scure/btc-signer';
+import { sha256x2 } from '@scure/btc-signer/utils.js';
 import { noBitcoin, startLocalBitcoin, type LocalBitcoin, type Tx } from '../../scripts/localchain/bitcoin.ts';
-import type { PayResult } from '../src/index.ts';
-import { tempWallet } from './helpers.ts';
+import { openWallet, type PayResult } from '../src/index.ts';
+import { PASS, tempWallet } from './helpers.ts';
 
 const NET = 'bitcoin-testnet4', format = Address(TEST_NETWORK), hash = (n: number, size = 20) => new Uint8Array(size).fill(n);
 /** An address of each kind that a payee can have. The taproot key is the first of BIP-340's test vectors. */
@@ -18,14 +20,16 @@ const TO = {
 
 type Payer = Awaited<ReturnType<typeof tempWallet>>;
 const opened: Payer[] = [];
-async function wallet(...servers: string[]): Promise<{ at: string; pay: (to: string, amount: string) => Promise<PayResult>; status: () => Promise<string | undefined>; w: Payer['w'] }> {
-  const t = await tempWallet({ networks: [NET], rpc: { [NET]: servers } });
+const order = (to: string, amount: string) => ({ network: NET, asset: 'BTC', to, amount, counterparty: '@kenji/cobalt', reference: 'job_1' });
+async function wallet(servers: string[], now?: () => Date) {
+  const t = await tempWallet({ networks: [NET], rpc: { [NET]: servers }, now });
   opened.push(t);
   await t.w.setCaps('BTC', { per_payment: '1', per_day: '9', per_counterparty: '9' });
   return {
-    w: t.w, at: await t.w.address(NET),
-    pay: (to, amount) => t.w.pay({ network: NET, asset: 'BTC', to, amount, counterparty: '@kenji/cobalt', reference: 'job_1' }),
+    w: t.w, home: t.home, at: await t.w.address(NET),
+    pay: (to: string, amount: string) => t.w.pay(order(to, amount)),
     status: async () => (await t.w.status()).networks[0]!.balances[0]?.balance,
+    spent: async () => (await t.w.status()).spent_today.BTC,
   };
 }
 const sent = (r: PayResult) => (assert.equal(r.status, 'sent', JSON.stringify(r)), (r as Extract<PayResult, { status: 'sent' }>).tx_ref);
@@ -42,7 +46,7 @@ after(async () => {
 });
 
 test('pays every kind of address the exact amount, and the change comes back to its own', { skip: noBitcoin }, async () => {
-  const { w, at, pay, status } = await wallet(btc.url);
+  const { w, at, pay, status } = await wallet([btc.url]);
   await btc.fund(at, 100_000);
   let left = 100_000;
   // One right after another: each spends the change of the one before, which no block has yet.
@@ -60,7 +64,7 @@ test('pays every kind of address the exact amount, and the change comes back to 
 });
 
 test('spends what others sent only once a block has it', { skip: noBitcoin }, async () => {
-  const { at, pay, status } = await wallet(btc.url);
+  const { at, pay, status } = await wallet([btc.url]);
   await btc.fund(at, 20_000, true);
   assert.equal(await status(), '0');
   refused(await pay(TO.P2WPKH, '0.0001'), /Not enough BTC on Bitcoin testnet4: the wallet has 0 BTC/);
@@ -83,13 +87,23 @@ async function server(answers: Record<string, unknown>): Promise<{ url: string; 
   await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
   return { url: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, asked, close: () => s.close() };
 }
-const coin = (value: number, n = 1, confirmed = true) => ({ txid: n.toString(16).padStart(64, '0'), vout: 0, value, status: { confirmed, block_height: 9 } });
+let made = 0;
+/** A coin of an address, as a server lists it, and the transaction that it comes from. */
+function coin(to: string, value: number, confirmed = true) {
+  const raw = RawTx.encode({ version: 2, segwitFlag: false, lockTime: ++made, inputs: [{ txid: hash(9, 32), index: 0, finalScriptSig: new Uint8Array(), sequence: 0 }], outputs: [{ amount: BigInt(value), script: OutScript.encode(format.decode(to)) }] });
+  return { raw: hex.encode(raw), txid: hex.encode(sha256x2(raw).reverse()), vout: 0, value, status: { confirmed, block_height: 9 } };
+}
+/** Makes a server list these as the coins of an address. */
+function list(answers: Record<string, unknown>, at: string, ...coins: ReturnType<typeof coin>[]) {
+  answers[`/address/${at}/utxo`] = coins.map(({ raw: _, ...c }) => c);
+  for (const c of coins) answers[`/tx/${c.txid}/hex`] = c.raw;
+}
 
 test('refuses what the network would, before anything goes out', async () => {
   const answers: Record<string, unknown> = { '/fee-estimates': { 1: 1.2 }, '/tx': () => assert.fail('it was sent') }, s = await server(answers);
-  const { w, at, pay } = await wallet(s.url), coins = `/address/${at}/utxo`;
+  const { w, at, pay } = await wallet([s.url]);
   try {
-    answers[coins] = [coin(50_000)];
+    list(answers, at, coin(at, 50_000));
     // Less than what it would cost to spend: each kind of address has its own least.
     for (const [kind, least] of [['P2WPKH', 295], ['P2TR', 330], ['P2WSH', 330], ['P2SH', 540], ['P2PKH', 546]] as const) refused(await pay(TO[kind], `0.00000${least - 1}`), new RegExp(`no payment under ${least} satoshis`));
     refused(await pay(TO.P2WPKH, '0.0005'), /Not enough BTC on Bitcoin testnet4 for the payment plus about 0\.00000282 BTC in fees: the wallet has 0\.0005 BTC/);
@@ -106,54 +120,98 @@ test('refuses what the network would, before anything goes out', async () => {
 
 test('one server that fails is not the end, and a payment that went out is never called a failure', async () => {
   const busy = await server({ '*': 429 }), answers: Record<string, unknown> = { '/fee-estimates': {} }, s = await server(answers);
-  const { w, at, pay } = await wallet(busy.url, s.url), coins = `/address/${at}/utxo`;
-  let went = 0;
+  const { w, home, at, pay, spent } = await wallet([busy.url, s.url]), other = await openWallet({ home, passphrase: PASS, networks: [NET], rpc: { [NET]: [s.url] } });
+  const went: string[] = [], takes = (raw: string) => (went.push(raw), 'ok');
   try {
-    answers[coins] = [coin(50_000), coin(50_000, 2)];
-    answers['/tx'] = () => (went++, 'ok');
+    list(answers, at, coin(at, 50_000), coin(at, 50_000));
+    answers['/tx'] = takes;
     const first = sent(await pay(TO.P2WPKH, '0.0001'));
-    assert.equal(busy.asked.length, 1, 'one that fails isn’t asked again while another answers');
-    // The server hasn't noticed yet that a coin is spent: the next payment takes the other, and then there is none.
-    assert.notEqual(sent(await pay(TO.P2WPKH, '0.0001')), first);
+    assert.deepEqual(busy.asked, [`GET /address/${at}/utxo`, 'POST /tx'], 'one that fails isn’t asked again while another answers, but a payment goes to all: none can keep it to itself');
+    // The server hasn't noticed yet that a coin is spent: the next payment takes the other, even from another session, and then there is none.
+    assert.notEqual(sent(await other.pay(order(TO.P2WPKH, '0.0001'))), first);
     refused(await pay(TO.P2WPKH, '0.0001'), /the wallet has 0 BTC/);
-    assert.equal(went, 2);
+    assert.deepEqual([went.length, await spent()], [2, '0.0002']);
 
     // It takes the payment and then fails to say so.
-    answers[coins] = [coin(50_000, 3)];
+    list(answers, at, coin(at, 50_000));
     answers['/tx'] = 504;
     answers['*'] = { txid: 'it has it' };
     sent(await pay(TO.P2WPKH, '0.0001'));
-    // Nobody says it has it: it failed, says what to look for and counts just in case. Paying again spends the same coin.
-    answers[coins] = [coin(50_000, 4)];
+    // Nobody says it has it: it failed, says what to look for and counts just in case. Tried again with the same coin, it is
+    // the same transaction: once it goes out it says so, and it counts once.
+    list(answers, at, coin(at, 50_000));
     answers['*'] = 404;
-    const r = await pay(TO.P2WPKH, '0.0001');
-    assert.ok(r.status === 'failed' && /^Sending failed: 127\.0\.0\.1:\d+ answered 504 busy\. It may have gone out after all/.test(r.reason) && r.reason.includes(r.tx_ref!), JSON.stringify(r));
-    assert.equal((await w.payments(1))[0]!.maybe_sent, true);
-    answers['/tx'] = 'ok';
-    sent(await pay(TO.P2WPKH, '0.0002'));
+    const lost = [await pay(TO.P2WPKH, '0.0001'), await pay(TO.P2WPKH, '0.0001')].map((r) => {
+      assert.ok(r.status === 'failed' && /^Sending failed: 127\.0\.0\.1:\d+ answered 504 busy\. It may have gone out after all/.test(r.reason) && r.reason.includes(r.tx_ref!), JSON.stringify(r));
+      return r.tx_ref;
+    });
+    assert.deepEqual([(await w.payments(1))[0]!.maybe_sent, await spent()], [true, '0.0004']);
+    answers['/tx'] = takes;
+    const late = sent(await pay(TO.P2WPKH, '0.0001'));
+    assert.deepEqual([lost, await spent()], [[late, late], '0.0004']);
     // What fails before that never went out.
     let rates = 0;
-    answers[coins] = [coin(50_000, 6)];
+    list(answers, at, coin(at, 50_000));
     answers['/fee-estimates'] = () => (rates++ ? 503 : {});
     const early = await pay(TO.P2WPKH, '0.0001');
     assert.ok(early.status === 'failed' && /^Nothing was sent: /.test(early.reason) && !early.tx_ref && !(await w.payments(1))[0]!.maybe_sent, JSON.stringify(early));
-    answers['/fee-estimates'] = {};
-
-    // Coins that wait for a block count only if every input of their transaction is this wallet's.
-    const from = (...who: string[]) => ({ txid: coin(0, 5).txid, vin: who.map((a) => ({ prevout: { scriptpubkey_address: a } })), vout: [] });
-    answers[coins] = [coin(50_000, 5, false)];
-    answers[`/address/${at}/txs/mempool`] = [from(at, TO.P2WPKH)];
-    refused(await pay(TO.P2WPKH, '0.0001'), /the wallet has 0 BTC/);
-    answers[`/address/${at}/txs/mempool`] = [from(at, at)];
-    answers['/tx'] = 'ok';
-    sent(await pay(TO.P2WPKH, '0.0001'));
   } finally {
+    other.close();
     busy.close();
     s.close();
   }
   // With no server set, it still has an address, and asks nobody.
-  const alone = await wallet();
+  const alone = await wallet([]);
   assert.match(alone.at, /^tb1q/);
   const r = await alone.pay(TO.P2WPKH, '0.0001');
   assert.ok(r.status === 'failed' && /No RPC is configured for Bitcoin testnet4: set UTOPIA_RPC_BITCOIN_TESTNET4/.test(r.reason), JSON.stringify(r));
+});
+
+test('no server can make a payment leave more than the limit in fees, by lying about what a coin is worth', async () => {
+  // A signature vouches for what its own coin is worth, not for the others. A lie about one coin the first time, and about the
+  // other the next, would leave somebody with a good signature of each: together, a payment that leaves the difference.
+  const answers: Record<string, unknown> = { '/fee-estimates': {}, '/tx': () => assert.fail('it was sent') }, s = await server(answers);
+  const { at, pay, spent } = await wallet([s.url]), a = coin(at, 500_000), b = coin(at, 300_000);
+  const no = async (why: RegExp) => {
+    const r = await pay(TO.P2WPKH, '0.0055');
+    assert.ok(r.status === 'failed' && !r.tx_ref && why.test(r.reason), JSON.stringify(r));
+  };
+  try {
+    for (const lie of [[a, { ...b, value: 100_000 }], [{ ...a, value: 300_000 }, b], [a, { ...b, value: 900_000 }]]) {
+      list(answers, at, ...lie);
+      await no(/^Nothing was sent: a server is wrong about what this wallet’s coins are worth: the payment would leave -?\d{6} satoshis in fees\.$/);
+    }
+    // Nor by giving another transaction for the one that a coin comes from.
+    list(answers, at, a, { ...b, value: 100_000 });
+    answers[`/tx/${b.txid}/hex`] = coin(at, 100_000).raw;
+    await no(/^Nothing was sent: a server gave the wrong transaction for one of this wallet’s coins\.$/);
+    assert.equal(await spent(), undefined);
+    list(answers, at, a, b);
+    answers['/tx'] = 'ok';
+    sent(await pay(TO.P2WPKH, '0.0055'));
+  } finally {
+    s.close();
+  }
+});
+
+test('a coin that waits for a block counts only if this wallet made it, and one that it spent is held for ten minutes', async () => {
+  let clock = Date.now(), raw = '';
+  const answers: Record<string, unknown> = { '/fee-estimates': {}, '/tx': (body: string) => ((raw = body), 'ok') }, s = await server(answers);
+  const { at, pay, status } = await wallet([s.url], () => new Date(clock)), start = coin(at, 50_000);
+  try {
+    list(answers, at, start, coin(at, 90_000, false));
+    assert.equal(await status(), '0.0005', 'without what somebody else sent');
+    const txid = sent(await pay(TO.P2WPKH, '0.0001')), value = Number(RawTx.decode(hex.decode(raw)).outputs[1]!.amount);
+    list(answers, at, start, { raw, txid, vout: 1, value, status: { confirmed: false, block_height: 0 } });
+    assert.equal(await status(), (value / 1e8).toFixed(8).replace(/0+$/, ''), 'only the change: the server hasn’t noticed that the first coin is spent');
+    assert.notEqual(sent(await pay(TO.P2WPKH, '0.0001')), txid);
+    refused(await pay(TO.P2WPKH, '0.0001'), /the wallet has 0 BTC/);
+    // The network can drop a payment that nobody mines. Its coins are the wallet's again.
+    clock += 9 * 60_000;
+    assert.equal(await status(), '0');
+    clock += 2 * 60_000;
+    assert.equal(await status(), ((50_000 + value) / 1e8).toFixed(8).replace(/0+$/, ''));
+  } finally {
+    s.close();
+  }
 });

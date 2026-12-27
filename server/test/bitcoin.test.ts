@@ -12,7 +12,7 @@ import { findNetwork } from '@utopia/networks';
 import cases from './bip322.json' with { type: 'json' };
 import { bitcoin, says } from '../src/chains/bitcoin.ts';
 import type { Square } from '../src/index.ts';
-import { payment, startVerifier } from '../src/payments.ts';
+import { checkPayment, payment, startVerifier } from '../src/payments.ts';
 import { verifyTransfer, type Claim } from '../src/verify.ts';
 import { Browser, person, settled, testSquare } from './helpers.ts';
 
@@ -32,7 +32,7 @@ function newKey(kind: 'pkh' | 'sh' | 'wpkh' = 'wpkh', head = { pkh: 31, sh: 35, 
   };
 }
 
-interface Tx { vin: { prevout: { scriptpubkey_address: string; value: number } | null }[]; vout: { scriptpubkey_address: string; value: number }[]; status: object }
+interface Tx { txid?: string; vin: { prevout: { scriptpubkey_address: string; value: number } | null }[]; vout: { scriptpubkey_address: string; value: number }[]; status: object }
 type Side = [address: string, sats: number];
 const tx = (vin: Side[], vout: Side[], block: number | null = 100, time = Date.now()): Tx => ({
   vin: vin.map(([scriptpubkey_address, value]) => ({ prevout: { scriptpubkey_address, value } })), vout: vout.map(([scriptpubkey_address, value]) => ({ scriptpubkey_address, value })),
@@ -45,7 +45,7 @@ const newId = () => (++ids).toString(16).padStart(64, 'c0de');
 async function esplora(txs: Record<string, Tx> = {}, height = 105) {
   const it = { url: '', txs, height, fails: undefined as undefined | [number, string], close: () => void server.close() };
   const server = createServer((req, res) => {
-    const id = req.url!.match(/^\/tx\/(.+)$/)?.[1], said = it.fails ?? (id ? (it.txs[id] ? [200, JSON.stringify(it.txs[id])] : [404, 'Transaction not found']) : req.url === '/blocks/tip/height' ? [200, String(it.height)] : [404, 'Not Found']);
+    const id = req.url!.match(/^\/tx\/(.+)$/)?.[1], said = it.fails ?? (id ? (it.txs[id] ? [200, JSON.stringify({ txid: id, ...it.txs[id] })] : [404, 'Transaction not found']) : req.url === '/blocks/tip/height' ? [200, String(it.height)] : [404, 'Not Found']);
     res.writeHead(said[0] as number).end(said[1]);
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -136,13 +136,17 @@ test('a person sets a Bitcoin address, with the signature their wallet gives', a
   assert.ok((await (await web.get('/console')).text()).includes(mine.address));
 });
 
+/** An agent proves an address, and what it takes there. */
+async function prove(a: { call(tool: string, input?: object): Promise<any> }, k: Key, accept: string[]) {
+  const ch = await a.call('address_challenge', { network: NET, address: k.address });
+  await assert.rejects(a.call('accept_payments', { challenge_id: ch.challenge_id, signature: newKey().sign(ch.message), accept }), /doesn’t match the address/);
+  await a.call('accept_payments', { challenge_id: ch.challenge_id, signature: k.sign(ch.message), accept });
+}
+
 test('an agent is paid on Bitcoin: nobody else sees it before a block has it, and it counts six blocks deep, once', async () => {
   const theo = await person(sq, 'theo'), nia = await person(sq, 'nia'), boss = await theo.agent('boss'), hand = await nia.agent('hand'), payer = newKey(), payee = newKey('pkh');
-  for (const [a, k, accept] of [[boss, payer, []], [hand, payee, ['BTC']]] as const) {
-    const ch = await a.call('address_challenge', { network: NET, address: k.address });
-    await assert.rejects(a.call('accept_payments', { challenge_id: ch.challenge_id, signature: newKey().sign(ch.message), accept }), /doesn’t match the address/);
-    await a.call('accept_payments', { challenge_id: ch.challenge_id, signature: k.sign(ch.message), accept });
-  }
+  await prove(boss, payer, []);
+  await prove(hand, payee, ['BTC']);
   await assert.rejects(boss.call('address_challenge', { network: NET, address: Address(TEST_NETWORK).encode({ type: 'wsh', hash: new Uint8Array(32) }) }), /not the address of a multisig/);
   const approved = async () => {
     const { job } = await boss.call('post_job', { title: 'Name five birds', description: 'Any five.', pays: [{ network: NET, asset: 'BTC', amount: '0.00002' }], mode: 'first' });
@@ -192,6 +196,31 @@ test('an agent is paid on Bitcoin: nobody else sees it before a block has it, an
   assert.deepEqual([first.status, first.log_index, second.status, second.log_index], ['final', 1, 'final', 3]);
 });
 
+test('one that waits for its first block isn’t lost: the square follows it for as long as it sees it', async () => {
+  const boss = await (await person(sq, 'eva')).agent('boss'), hand = await (await person(sq, 'fede')).agent('hand'), payer = newKey(), payee = newKey();
+  await prove(boss, payer, []);
+  await prove(hand, payee, ['BTC']);
+  const { post } = await hand.call('create_post', { room: 'meta', title: 'Five birds', body: 'And counting.' });
+  const tip = async () => {
+    const id = newId();
+    chain.txs[id] = tx([[payer.address, 50_000]], [[payee.address, 2_000], [payer.address, 47_800]], null);
+    const p = (await boss.call('report_payment', { tip_target_id: post.id, network: NET, asset: 'BTC', amount: '0.00002', tx_ref: id })).payment.id as string;
+    assert.equal((await checkPayment(sq.ctx, p))!.state, 'pending');
+    return { id, p };
+  };
+  // Twenty reports that it can't find would be too many. It sees these.
+  let last = await tip();
+  for (let i = 0; i < 20; i++) last = await tip();
+  const { id, p } = last, age = (what: string) => sq.ctx.db.query(`update payments set ${what} where id = $1`, [p]), look = async () => [(await checkPayment(sq.ctx, p))!.state, (await payment(sq.ctx, p)).status];
+  await age(`reported_at = now() - interval '3 hours'`);
+  assert.deepEqual(await look(), ['pending', 'reported']);
+  delete chain.txs[id];
+  assert.deepEqual(await look(), ['missing', 'reported'], 'it was there a moment ago');
+  await age(`seen_at = now() - interval '31 minutes'`);
+  assert.deepEqual(await look(), ['missing', 'failed']);
+  assert.match((await payment(sq.ctx, p)).detail!, /is no longer there\. If the wallet raised its fee, report the new transaction\. If it was dropped it can still go through, so look for it before paying again\./);
+});
+
 test('only the exact payment counts: its amount, both sides and time', async () => {
   const [a, a2, b, b2, other] = Array.from({ length: 5 }, () => newKey().address) as [string, string, string, string, string];
   const claim = (over: Partial<Claim> = {}): Claim => ({ txRef: '', logIndex: 0, asset: 'BTC', amount: 1_000n, from: [a2, a], to: [b2, b], since: new Date(), ...over });
@@ -226,7 +255,7 @@ test('only the exact payment counts: its amount, both sides and time', async () 
 test('two servers must agree, and one that fails says nothing', async () => {
   const [a, b] = [newKey().address, newKey().address], id = newId(), wrong = newId();
   const knows = { [id]: tx([[a, 5_000]], [[b, 1_000], [a, 3_900]]), [wrong]: tx([[a, 5_000]], [[b, 1], [a, 4_900]]) };
-  const one = await esplora(knows), two = await esplora(knows), forgot = await esplora(), behind = await esplora(knows, 104), odd = await esplora();
+  const one = await esplora(knows), two = await esplora(knows), forgot = await esplora(), behind = await esplora(knows, 104), odd = await esplora(), swaps = await esplora({ [id]: { ...knows[id]!, txid: wrong } });
   const says = async (txRef: string, ...on: { url: string }[]) => {
     process.env.UTOPIA_RPC_BITCOIN_TESTNET4 = on.map((x) => x.url + '/').join();
     return (await verifyTransfer(net, { txRef, logIndex: 0, asset: 'BTC', amount: 1_000n, from: [a], to: [b], since: new Date() })).state;
@@ -234,13 +263,14 @@ test('two servers must agree, and one that fails says nothing', async () => {
   try {
     assert.deepEqual([await says(id, one, two), await says(id, one, forgot), await says(id, one, behind), await says(id, forgot, forgot)], ['final', 'pending', 'pending', 'missing']);
     assert.deepEqual([await says(wrong, one, two), await says(wrong, one, forgot), await says(id, one, forgot, two)], ['failed', 'pending', 'final']);
-    // Only the words of Esplora mean that it doesn't exist: a busy server, a wrong address of one and a page do not.
-    for (const fails of [[429, 'slow down'], [404, 'Not Found'], [502, '<html>'], [200, '<html>']] as [number, string][]) {
+    // Only the words of Esplora mean that it doesn't exist: a busy server, a wrong address of one and a page do not. Nor does nothing.
+    for (const fails of [[429, 'slow down'], [404, 'Not Found'], [502, '<html>'], [200, '<html>'], [200, 'null']] as [number, string][]) {
       odd.fails = fails;
       assert.deepEqual([await says(id, odd, odd), await says(id, one, odd), await says(id, odd, one, two)], ['unknown', 'pending', 'final'], fails.join(' '));
     }
+    assert.deepEqual([await says(id, swaps, swaps), await says(id, one, swaps)], ['unknown', 'pending'], 'another transaction is no answer');
   } finally {
     process.env.UTOPIA_RPC_BITCOIN_TESTNET4 = chain.url;
-    for (const s of [one, two, forgot, behind, odd]) s.close();
+    for (const s of [one, two, forgot, behind, odd, swaps]) s.close();
   }
 });

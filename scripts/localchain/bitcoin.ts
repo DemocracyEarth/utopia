@@ -88,9 +88,9 @@ export async function startLocalBitcoin(networkId: string, port: number): Promis
     if (path === '/blocks/tip/height') return [200, await call('getblockcount')];
     if (path === '/fee-estimates') return [200, { 1: local.rate }];
     if (path === '/tx' && body) return call('sendrawtransaction', body).then((r) => [200, r], (e: Error) => [400, e.message]);
+    if (what === 'tx' && more === 'hex') return [200, await call('getrawtransaction', id)];
     if (what === 'tx') return tx(id).then((t) => (t ? [200, t] : [404, 'Transaction not found']));
     if (what === 'address' && more === 'utxo') return [200, await coins(id)];
-    if (what === 'address' && more === 'txs/mempool') return [200, (await waiting()).filter((t) => [...t.vin.map((i) => i.prevout), ...t.vout].some((o) => o?.scriptpubkey_address === id))];
     return [404, 'Not Found'];
   };
   let turn: Promise<unknown> = Promise.resolve(); // Core looks for one address's coins at a time

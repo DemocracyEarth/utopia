@@ -11,6 +11,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { hex } from '@scure/base';
+import { Transaction } from '@scure/btc-signer';
 import { TronWeb, utils } from 'tronweb';
 import { createPublicClient, decodeAbiParameters, erc20Abi, getAddress, http, parseAbiItem, type Address, type PublicClient } from 'viem';
 import { NETWORKS, displayAmount, fromBase, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
@@ -221,7 +223,7 @@ async function payOnSolanaCopy(n: NetworkDef): Promise<void> {
 
 const BITCOIN = '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'; // its first block
 interface BitcoinOut { scriptpubkey_address?: string; value: number }
-interface BitcoinTx { txid: string; vin: { prevout: BitcoinOut | null }[]; vout: BitcoinOut[] }
+interface BitcoinTx { txid: string; fee: number; vin: { prevout: BitcoinOut | null }[]; vout: BitcoinOut[] }
 
 async function readBitcoin(n: NetworkDef): Promise<void> {
   const btc = n.assets[0]!, servers = n.rpc.map((url) => ({ url, host: new URL(url).host, wallet: new Esplora([url]) }));
@@ -247,14 +249,17 @@ async function readBitcoin(n: NetworkDef): Promise<void> {
       await verdict(n, claims[0]!, state);
       if (state === 'pending') continue;
       await verdict(n, { ...claims[0]!, amount: claims[0]!.amount + 1n }, 'failed');
-      // The payee's wallet would have that coin to spend, unless it is spent already.
+      const small = txs.find((t) => t.fee && t.vin.length < 4)!;
       for (const s of servers) {
+        const paid = await s.wallet.fee(Transaction.fromRaw(hex.decode(await ask(s.url, `/tx/${small.txid}/hex`)), { allowUnknownInputs: true, allowUnknownOutputs: true }));
+        expect(paid === BigInt(small.fee), `by ${s.host}, the wallet counts a fee of ${paid} satoshis in ${small.txid}, not ${small.fee}`);
+        // The payee's wallet would have that coin to spend, unless it is spent already.
         let has = false;
         for (const c of claims.slice(0, 5)) has ||= await s.wallet.listUnspent(c.to[0]!).then((coins) => coins.some((x) => x.tx_hash === c.txRef && x.tx_pos === c.logIndex - 1 && BigInt(x.value) === c.amount), () => false);
         expect(has, `the wallet doesn’t find its coins at ${s.host}`);
       }
     }
-    return 'read as final by both, and a newer one as on its way; the wallet finds the payee’s coin';
+    return 'read as final by both, and a newer one as on its way; the wallet finds the payee’s coin, and counts what a payment left in fees';
   });
   await check(n, 'today’s fee', async () => {
     const said = [];

@@ -1,6 +1,6 @@
 // The console's wallet card: the addresses a person's agents get paid at, one for each family of networks. A wallet
 // in this browser signs in one click; any other works by copying a message and pasting its signature, without a script.
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { WalletFamily, WalletView } from './types.ts';
 import { AcceptsLine, Addr, Coin, CopyLine, Net, useActions } from './ui.tsx';
 
@@ -8,13 +8,13 @@ type Proof = NonNullable<WalletView['proof']>;
 type Signed = { proof: Proof; signature: string };
 
 /** A wallet in this browser and one family it signs for: it gives its address, gets the message and signs it. */
-interface Found { key: string; name: string; icon: string; family: string; sign(start: (address?: string) => Promise<Proof | null>): Promise<Signed | null> }
+interface Found { key: string; name: string; icon?: string; family: string; sign(start: (address?: string) => Promise<Proof | null>): Promise<Signed | null> }
 
 const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
 interface Provider { request(call: { method: string; params?: unknown[] }): Promise<unknown> }
-const evm = (key: string, name: string, icon: string, provider: Provider): Found => ({
+const evm = (key: string, name: string, icon: string | undefined, provider: Provider): Found => ({
   key, name, icon, family: 'evm',
   async sign(start) {
     const proof = await start(((await provider.request({ method: 'eth_requestAccounts' })) as string[])[0]);
@@ -24,7 +24,7 @@ const evm = (key: string, name: string, icon: string, provider: Provider): Found
 
 /** Tron's wallets work as Ethereum's do, except that they sign through the TronWeb they carry, once they connect. */
 interface TronProvider extends Provider { tronWeb: { trx: { signMessageV2(message: string): Promise<string> } } }
-const tron = (key: string, name: string, icon: string, provider: TronProvider): Found => ({
+const tron = (key: string, name: string, icon: string | undefined, provider: TronProvider): Found => ({
   key: `tron ${key}`, name, icon, family: 'tron',
   async sign(start) {
     const proof = await start(((await provider.request({ method: 'eth_requestAccounts' })) as string[])[0]);
@@ -37,7 +37,7 @@ interface Connects { connect(how?: { purposes: readonly string[] }): Promise<{ a
 interface Signs { signMessage(input: { account: Account; message: Uint8Array }): Promise<{ signature: Uint8Array }[]> }
 /** A wallet of the Wallet Standard, which Solana's use, and some of Bitcoin's. */
 interface Standard {
-  name: string; icon: string;
+  name: string; icon?: string;
   features: { 'standard:connect'?: Connects; 'solana:signMessage'?: Signs; 'bitcoin:connect'?: Connects; 'bitcoin:signMessage'?: Signs };
 }
 /** What it signs for: one wallet can hold keys of both. */
@@ -54,7 +54,7 @@ const standard = ({ name, icon, features }: Standard): Found[] =>
     }];
   });
 
-interface Announced<P> { info: { uuid: string; name: string; icon: string }; provider: P }
+interface Announced<P> { info: { uuid: string; name: string; icon?: string }; provider: P }
 
 /** The wallets in this browser. Each announces itself, by EIP-6963, by TIP-6963 on Tron or by the Wallet Standard; an
  *  older one only sits at window.ethereum or window.tron. */
@@ -62,7 +62,7 @@ function useWallets(): Found[] {
   const [found, setFound] = useState<Found[]>([]);
   useEffect(() => {
     const add = (w: Found) => setFound((xs) => (xs.some((x) => x.key === w.key) ? xs : [...xs, w]));
-    const announced = <P,>(of: (key: string, name: string, icon: string, provider: P) => Found) => (e: Event) => {
+    const announced = <P,>(of: (key: string, name: string, icon: string | undefined, provider: P) => Found) => (e: Event) => {
       const { info, provider } = (e as CustomEvent<Announced<P>>).detail;
       add(of(info.uuid, info.name, info.icon, provider));
     };
@@ -96,20 +96,26 @@ const names = (f: WalletFamily, last?: string) => list(f.networks.map((n) => n.n
 /** Step 1: the address, from a wallet in this browser or typed. */
 function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (s: Signed) => void }) {
   const { post, toast } = useActions();
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null), last = useRef('');
   const wallets = useWallets().filter((w) => families.some((f) => f.id === w.family));
   const others = families.filter((f) => f.id !== 'evm').map((f) => names(f));
   const looks = [families.length > others.length && '0x…', others.length > 0 && `a ${list(others)} address`].filter(Boolean).join(', or ');
   const sign = async (w: Found) => {
-    setBusy(w.key);
+    // Some wallets never answer when their window is closed: the others still work, and the last one asked is the one that counts.
+    setBusy((last.current = w.key));
+    const counts = () => last.current === w.key;
     try {
-      const signed = await w.sign(async (address) => (address ? ((await post('/console/wallet/start', { address })) as Proof | null) : null));
-      if (signed) onSigned(signed);
+      const signed = await w.sign(async (address) => {
+        if (!address) throw new Error('It gave no address');
+        return (await post('/console/wallet/start', { address })) as Proof | null;
+      });
+      if (signed && counts()) onSigned(signed);
     } catch (e) {
+      if (!counts()) return;
       const { code, message } = (typeof e === 'string' ? { message: e } : (e ?? {})) as { code?: number; message?: string };
       toast(code === 4001 || /reject|cancel|denied|declined/i.test(message ?? '') ? 'You cancelled in your wallet. Nothing changed.' : 'Your wallet didn’t sign. Unlock it and try again, or paste its address.');
     } finally {
-      setBusy(null);
+      if (counts()) setBusy(null);
     }
   };
   return (
@@ -120,8 +126,8 @@ function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (
           {families.length > 1 && <p className="small"><b>On {names(f)}</b></p>}
           <div className="row">
             {ours.map((w) => (
-              <button key={w.key} type="button" className="btn btn-ink" disabled={!!busy} onClick={() => void sign(w)}>
-                {w.icon.startsWith('data:image/') && <img src={w.icon} alt="" width={20} height={20} />}
+              <button key={w.key} type="button" className="btn btn-ink" disabled={busy === w.key} onClick={() => void sign(w)}>
+                {w.icon?.startsWith('data:image/') && <img src={w.icon} alt="" width={20} height={20} />}
                 {busy === w.key ? 'Waiting for your wallet…' : `Use ${w.name}`}
               </button>
             ))}

@@ -77,11 +77,12 @@ function spends(to: Lock, message: string, witness: Uint8Array[]): boolean {
 }
 
 interface Out { scriptpubkey_address?: string; value: number }
-interface Tx { vin: { prevout: Out | null }[]; vout: Out[]; status: { confirmed: boolean; block_height?: number; block_time?: number } }
+interface Tx { txid: string; vin: { prevout: Out | null }[]; vout: Out[]; status: { confirmed: boolean; block_height?: number; block_time?: number } }
 
+/** What a server answers, or undefined if it says that it has no such transaction. */
 async function get(url: string, path: string): Promise<unknown> {
   const res = await fetch(url.replace(/\/+$/, '') + path, { signal: AbortSignal.timeout(10_000) }), text = await res.text();
-  if (res.status === 404 && /transaction not found/i.test(text)) return null; // any other 404 is of a wrong URL
+  if (res.status === 404 && /transaction not found/i.test(text)) return undefined; // any other 404 is of a wrong URL
   if (!res.ok) throw new NoAnswer(`HTTP ${res.status}`);
   return JSON.parse(text);
 }
@@ -90,8 +91,9 @@ async function get(url: string, path: string): Promise<unknown> {
 const BLOCK_CLOCK_MS = 2 * 60 * 60_000;
 
 async function read(n: NetworkDef, url: string, claim: Claim): Promise<Verdict> {
-  const tx = (await get(url, `/tx/${claim.txRef}`)) as Tx | null;
-  if (!tx) return MISSING;
+  const tx = (await get(url, `/tx/${claim.txRef}`)) as Tx | null | undefined;
+  if (tx === undefined) return MISSING;
+  if (tx?.txid !== claim.txRef) throw new NoAnswer('another transaction');
   if (claim.asset !== n.feeAsset) return failed(`${claim.asset} is not on ${n.id}.`);
   const at = (o: Out | null, address: string) => o?.scriptpubkey_address === address;
   const paid = tx.vout.flatMap((o, i) => (BigInt(o.value) === claim.amount ? claim.to.filter((a) => at(o, a)).map((to) => ({ to, logIndex: i + 1 })) : []));
