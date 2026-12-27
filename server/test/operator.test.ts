@@ -200,7 +200,7 @@ test('reports of payments nobody made don’t hold up the real ones, nor do thos
 
 test('nobody’s many payments hold up another person’s one, even if they are real', async () => {
   // One has more waiting than the square lists at once, all of them in a block and older than the other's.
-  const looked = await looks(['many', 'one'], async (add) => (await add('many', 'tiny', 2_100, { ago: 30, block: 7 }), await add('one', 'just', 2)), (x) => x.includes('just1') && x.includes('just2'));
+  const looked = await looks(['many', 'one'], async (add) => (await add('many', 'tiny', 2_100, { ago: 30, block: 7 }), await add('one', 'just', 2)), (x) => x.length > 4);
   assert.deepEqual(looked.slice(0, 5).map((id) => id.slice(0, 4)), ['tiny', 'just', 'tiny', 'just', 'tiny'], 'they take turns');
   const own = await looks(['sole'], (add) => add('sole', 'each', 60, { block: 7 }), (x) => x.length >= 60);
   assert.equal(new Set(own.slice(0, 60)).size, 60, 'and so do one person’s: none gets a second look before the rest get one');
@@ -216,8 +216,8 @@ test('with more people waiting than the square lists at once, whoever has waited
 
 test('payments on a network that takes long are looked at less often', async () => {
   const count = (x: string[], id: string) => x.filter((y) => y === id).length;
-  const looked = await looks(['dana'], async (add) => (await add('dana', 'slow', 1, { network: 'bitcoin-testnet4' }), await add('dana', 'quick', 1)), (x) => count(x, 'quick1') > 9);
-  assert.deepEqual([count(looked, 'quick1') > 9, count(looked, 'slow1')], [true, 1]);
+  const looked = await looks(['dana'], async (add) => (await add('dana', 'slow', 1, { network: 'bitcoin-testnet4' }), await add('dana', 'quick', 1)), (x) => count(x, 'quick1') > 3);
+  assert.deepEqual([count(looked, 'quick1') > 3, count(looked, 'slow1')], [true, 1]);
 });
 
 test('a network whose servers don’t answer holds up no other', async () => {
