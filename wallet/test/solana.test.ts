@@ -7,8 +7,8 @@ import type { AddressInfo } from 'node:net';
 import { base58 } from '@scure/base';
 import { assetOn } from '@utopia/networks';
 import { newKey, noSolana, startLocalSolana, type LocalSolana } from '../../scripts/localchain/solana.ts';
-import type { PayResult } from '../src/index.ts';
-import { tempWallet } from './helpers.ts';
+import type { PayResult, Wallet } from '../src/index.ts';
+import { hurry, reopened, tempWallet } from './helpers.ts';
 
 const NET = 'solana-devnet', USDC = assetOn(NET, 'USDC').contract!, SOL = 10n ** 9n;
 let sol: LocalSolana, payer: Awaited<ReturnType<typeof tempWallet>>, from: string;
@@ -113,16 +113,10 @@ async function rich(t: TestContext, ...rpc: string[]) {
   const p = await tempWallet({ networks: [NET], rpc: { [NET]: rpc } });
   await p.w.setCaps('USDC', { per_payment: '50', per_day: '50', per_counterparty: '50' });
   sol.fund(await p.w.address(NET), SOL, { [USDC]: 100_000_000n });
-  const buy = (to: string, amount = '1') => p.w.pay({ network: NET, asset: 'USDC', to, amount, counterparty: '@kenji/cobalt', reference: 'job_3' });
+  const buy = (to: string, amount = '1', reference = 'job_3') => p.w.pay({ network: NET, asset: 'USDC', to, amount, counterparty: '@kenji/cobalt', reference });
   t.after(p.close);
   return { ...p, buy, spent: async () => (await p.w.status()).spent_today.USDC ?? '0' };
 }
-
-/** So as not to wait for real: what the wallet waits for lasts a twentieth. */
-const hurry = (t: TestContext) => {
-  const timeout = AbortSignal.timeout.bind(AbortSignal);
-  t.mock.method(AbortSignal, 'timeout', (ms: number) => timeout(ms / 20));
-};
 
 test('when a server fails, is busy, says nothing or answers with an error, the next one takes its place', { skip: noSolana }, async (t) => {
   let calls = 0;
@@ -143,7 +137,7 @@ test('a payment whose answer was lost is looked for, and says which it is if it 
   hurry(t);
   // It goes out, the connection drops before the wallet hears so, and the server fails when it first looks for it.
   let fails = 0;
-  const drops = await between(t, async (m, pass) => (m === 'sendTransaction' ? (await pass(), (fails = 2), null) : fails-- > 0 ? 503 : undefined));
+  const drops = await between(t, async (m, pass) => (m === 'sendTransaction' ? (await pass(), (fails = 1), null) : fails-- > 0 ? 503 : undefined));
   const p = await rich(t, drops.url), to = newKey().address, r = await p.buy(to);
   const found = (await sol.call('getSignaturesForAddress', [sol.account(to, USDC)])) as { signature: string }[];
   assert.deepEqual([sent(r), 'confirmed' in r && r.confirmed, await usdc(to), await p.spent()], [found[0]!.signature, true, '1000000', '1']);
@@ -152,9 +146,19 @@ test('a payment whose answer was lost is looked for, and says which it is if it 
   let down = false;
   const dies = await between(t, (m) => ((down ||= m === 'sendTransaction') ? 503 : undefined)), q = await rich(t, dies.url), v = await q.buy(to);
   assert.equal(v.status, 'failed');
-  assert.match(v.status === 'failed' ? v.reason : '', /^Sending failed: .*It may have gone out after all, so it counts toward today's caps: look for \w{80,90} on Solana devnet in five minutes, and pay again only if it isn’t there\.$/);
+  assert.match(v.status === 'failed' ? v.reason : '', /^Sending failed: .*It may have gone out, so it counts toward today's caps: look for \w{80,90} on Solana devnet in six minutes, and pay again, with another reference, only if it isn’t there\.$/);
   assert.ok(v.status === 'failed' && v.tx_ref && v.reason.includes(v.tx_ref));
   assert.equal(await q.spent(), '1');
+});
+
+test('its reference is on record before it goes out, for whoever opens the wallet if the process dies there', { skip: noSolana }, async (t) => {
+  hurry(t);
+  let next: Wallet | undefined, home = '';
+  const s = await between(t, async (m) => void (m === 'sendTransaction' && (next = await reopened(t, home, { networks: [NET], rpc: { [NET]: [sol.rpc] } }))));
+  const p = await rich(t, s.url), to = newKey().address;
+  home = p.home;
+  const tx = sent(await p.buy(to)), [left] = await next!.payments(1), again = await next!.pay({ network: NET, asset: 'USDC', to, amount: '1', counterparty: '@kenji/cobalt', reference: 'job_3' });
+  assert.deepEqual([left!.status, left!.tx_ref, again.status, 'tx_ref' in again && again.tx_ref, await usdc(to)], ['submitting', tx, 'failed', tx, '1000000']);
 });
 
 test('one that failed and goes out when it is tried again says so, and counts once', { skip: noSolana }, async (t) => {
@@ -165,12 +169,15 @@ test('one that failed and goes out when it is tried again says so, and counts on
   const p = await rich(t, s.url), to = newKey().address, seen: (string | undefined)[] = [];
   for (const status of ['failed', 'failed', 'sent']) {
     down = false;
-    const r = await p.buy(to);
+    const r = await p.buy(to, '1', `job_${seen.length}`);
     assert.equal(r.status, status, JSON.stringify(r));
     seen.push('tx_ref' in r ? r.tx_ref : undefined);
   }
   assert.ok(seen[0] && seen.every((x) => x === seen[0]), `it was the same transaction: ${seen}`);
   assert.deepEqual([await usdc(to), await p.spent()], ['1000000', '1']);
+  // What it says of the ones before is true from then on: they are that payment.
+  const [last, ...others] = await p.w.payments(3);
+  assert.ok(others.every((x) => !x.maybe_sent && x.reason?.startsWith('Tried again as payment pay_')) && others[0]!.reason!.includes(last!.id), JSON.stringify(others));
 });
 
 test('what fails before it goes out isn’t counted, and two that are the same transaction are one payment', { skip: noSolana }, async (t) => {
@@ -183,9 +190,8 @@ test('what fails before it goes out isn’t counted, and two that are the same t
   // A server that gives the same block to both, as those that remember their answers for a while do.
   sol.fund(to, SOL, { [USDC]: 0n });
   const same = await between(t, async (m, pass) => (m === 'getLatestBlockhash' ? (kept ||= await pass()) : undefined)), q = await rich(t, same.url);
-  const [first, second] = [await q.buy(to), await q.buy(to)];
-  sent(first);
-  assert.match(second.status === 'failed' ? second.reason : second.status, new RegExp(`^Nothing more was paid: this is the same transaction as payment pay_\\w+ \\(${sent(first)}\\)`));
-  assert.deepEqual([await usdc(to), await q.spent()], ['1000000', '1']);
+  const first = sent(await q.buy(to)), second = await q.buy(to, '1', 'job_4');
+  assert.match(second.status === 'failed' ? second.reason : second.status, new RegExp(`^Nothing more was paid: it is so equal to payment pay_\\w+, made a moment before, that both are one transaction \\(${first}\\)\\. Ask for it again in a minute\\.$`));
+  assert.deepEqual([await usdc(to), await q.spent(), same.asked.filter((m) => m === 'sendTransaction').length], ['1000000', '1', 1], 'it doesn’t even go out');
   sent(await q.buy(to, '1.1'));
 });

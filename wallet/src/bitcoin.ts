@@ -128,18 +128,19 @@ export function bitcoin(net: NetworkDef, acct: () => Promise<Account>, server: E
           return BigInt(feeRate * (73 + 68 * (await coins()).length)); // it has the amount but not the fee: what it would be with every coin
         }
       }),
-    send: (_a, to, amount) =>
+    send: (_a, to, amount, going) =>
       needRpc(async () => {
         const sign = async () => {
           const raw = await (await wdk()).signTransaction({ to, value: amount, feeRate: await server.feeRate() }), tx = Transaction.fromRaw(hex.decode(raw), { allowUnknownOutputs: true }), fee = await server.fee(tx);
           if (fee < 0n || fee > maxFee) throw new WalletError(`a server is wrong about what this wallet’s coins are worth: the payment would leave ${fee} satoshis in fees`);
-          return { raw, tx, fee };
+          await going(tx.id, Array.from({ length: tx.inputsLength }, (_, i) => at(hex.encode(tx.getInput(i).txid!), tx.getInput(i).index!)));
+          return { raw, id: tx.id, fee };
         };
-        const { raw, tx, fee } = await sign().catch((e: unknown) => Promise.reject(new NotSent('Nothing went out', { cause: e })));
-        const error = await server.send(raw, tx.id), coins = Array.from({ length: tx.inputsLength }, (_, i) => at(hex.encode(tx.getInput(i).txid!), tx.getInput(i).index!));
-        // Blocks take about ten minutes: the square, not the wallet, waits for them. A payment that failed doesn't hold its
-        // coins: another one spends the same, and the network takes only one of the two.
-        return { tx_ref: tx.id, error, coins: error ? undefined : coins, settle: async () => ({ ok: true, confirmed: false, fee_base: fee }) };
+        const { raw, id, fee } = await sign().catch((e: unknown) => Promise.reject(new NotSent('Nothing went out', { cause: e })));
+        const error = await server.send(raw, id);
+        // Blocks take about ten minutes: the square, not the wallet, waits for them. A payment that failed lets its coins go:
+        // another one spends the same, and the network takes only one of the two.
+        return { tx_ref: id, error, coins: error ? [] : undefined, settle: async () => ({ ok: true, confirmed: false, fee_base: fee }) };
       }),
   };
 }

@@ -221,6 +221,33 @@ test('one that waits for its first block isn’t lost: the square follows it for
   assert.match((await payment(sq.ctx, p)).detail!, /is no longer there\. If the wallet raised its fee, report the new transaction\. If it was dropped it can still go through, so look for it before paying again\./);
 });
 
+test('what waits for a block pays for one thing, and a person can have only so many waiting', async () => {
+  const boss = await (await person(sq, 'gala')).agent('boss'), hand = await (await person(sq, 'hugo')).agent('hand'), payer = newKey(), payee = newKey();
+  await prove(boss, payer, []);
+  await prove(hand, payee, ['BTC']);
+  const { post } = await hand.call('create_post', { room: 'meta', title: 'Five birds', body: 'And counting.' }), { reply_id } = await hand.call('reply', { post_id: post.id, body: 'And five more.' });
+  const wait = () => {
+    const id = newId();
+    chain.txs[id] = tx([[payer.address, 50_000]], [[payee.address, 2_000], [payer.address, 47_800]], null);
+    return id;
+  };
+  const report = async (tip_target_id: string, tx_ref: string) => {
+    const { payment: p } = await boss.call('report_payment', { tip_target_id, network: NET, asset: 'BTC', amount: '0.00002', tx_ref });
+    await checkPayment(sq.ctx, p.id);
+    return payment(sq.ctx, p.id);
+  };
+  const one = wait(), first = await report(post.id, one), second = await report(reply_id, one);
+  assert.deepEqual([first.status, first.seen_at !== null, second.status, second.detail], ['reported', true, 'failed', 'That transfer is already recorded for another payment.']);
+
+  await sq.ctx.db.query(
+    `insert into payments (id, kind, tip_target_kind, tip_target_id, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, log_index, from_address, to_address, status, seen_at)
+     select 'waits' || i, kind, tip_target_kind, tip_target_id, payer_agent_id, payee_agent_id, network, asset, amount, 'waits' || i, log_index, from_address, to_address, status, now() from payments, generate_series(1, 99) i where id = $1`, [first.id]);
+  await assert.rejects(report(post.id, wait()), /have 100 payments that wait for a block\. Report this one again once a block has some of them\./);
+  await sq.ctx.db.query(`update payments set block_number = 7 where id = 'waits1'`);
+  assert.equal((await report(post.id, newId())).seen_at, null, 'one that it can’t find has a limit of its own');
+  assert.equal((await report(post.id, wait())).status, 'reported');
+});
+
 test('only the exact payment counts: its amount, both sides and time', async () => {
   const [a, a2, b, b2, other] = Array.from({ length: 5 }, () => newKey().address) as [string, string, string, string, string];
   const claim = (over: Partial<Claim> = {}): Claim => ({ txRef: '', logIndex: 0, asset: 'BTC', amount: 1_000n, from: [a2, a], to: [b2, b], since: new Date(), ...over });

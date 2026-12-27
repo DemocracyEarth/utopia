@@ -6,7 +6,7 @@ import { DEFAULT_CAPS, capDecimals, normalizeCaps, overCaps, spentToday, type As
 import { Chains, NotSent, type Broadcast, type Chain, type Settled } from './chains.ts';
 import { FILE, WalletError, defaultHome, ensureDir, exists, readJson, withLock, writeSecure } from './files.ts';
 import { newMnemonic, normalizeMnemonic, openSeed, recordKey, sealSeed, type KeystoreFile } from './keystore.ts';
-import { APPROVAL_TTL_MS, Records, newId, type Approval, type ApprovalView, type PayRequest, type PaymentRecord } from './records.ts';
+import { APPROVAL_TTL_MS, Records, newId, wentOut, type Approval, type ApprovalView, type PayRequest, type PaymentRecord } from './records.ts';
 
 export interface PayInput {
   network: string;
@@ -19,7 +19,7 @@ export interface PayInput {
 }
 
 export type PayResult =
-  | { status: 'sent'; network: string; asset: string; amount: string; amount_base: string; from: string; to: string; tx_ref: string; log_index?: number; confirmed: boolean } // confirmed: in a block already
+  | { status: 'sent'; network: string; asset: string; amount: string; amount_base: string; from: string; to: string; tx_ref: string; log_index?: number; confirmed: boolean; note?: string } // confirmed: in a block already; note: it was paid before
   | { status: 'needs_approval'; approval_id: string; reason: string }
   | { status: 'refused'; reason: string } // nothing was sent
   | { status: 'failed'; reason: string; tx_ref?: string }; // the network failed; with tx_ref, a transaction went out, or may have
@@ -74,6 +74,8 @@ export interface OpenOptions {
 
 const HANDLE = /^@[a-z0-9_]{2,20}(\/[a-z0-9_-]{2,24})?$/;
 const MATCHED = ['network', 'asset', 'to', 'amount_base', 'counterparty', 'reference'] as const;
+/** For how long two payments that match in all of that are one. */
+const SAME_MS = 24 * 3600_000;
 
 const refused = (reason: string) => ({ status: 'refused' as const, reason });
 const clip = (s: string, n = 200) => (s.length > n ? s.slice(0, n) + '…' : s);
@@ -162,6 +164,10 @@ interface Valid {
   to_key: string;
   request: PayRequest;
 }
+
+/** What makes a payment another one than the one asked for. */
+const differ = (p: Partial<PayRequest>, v: Valid) => MATCHED.filter((k) => (k === 'to' ? !p.to || v.chain.key(p.to) !== v.to_key : p[k] !== v.request[k]));
+
 
 export class Wallet {
   readonly #mnemonic: string;
@@ -299,6 +305,8 @@ export class Wallet {
     const step = await withLock(this.home, async (): Promise<{ done: PayResult } | { sent: Broadcast }> => {
       if (v.to_key === v.chain.key(from)) return { done: await finish(refused('The wallet cannot pay itself.')) };
       if (!(await this.#records.meta()).valid) return { done: await finish(refused('meta.json is missing or was changed outside the CLI, so no payment is sent until the human runs `utopia-wallet agent --reset`.')) };
+      const paid = await this.#paid(v);
+      if (paid) return { done: paid };
       let approval: Approval | undefined;
       if (approvalId !== undefined) {
         approval = await this.#records.rawApproval(approvalId);
@@ -320,20 +328,26 @@ export class Wallet {
       if (short) return { done: await finish(short) };
       if (approval) await this.#records.putApproval({ ...approval, status: 'used', used: this.now().toISOString(), payment_id: id });
       await this.#records.logPayment({ ...record, at: this.now().toISOString(), status: 'submitting' }); // counts toward the caps from now on
-      try {
-        const sent = await v.chain.send(v.asset, v.request.to, v.amount_base), { tx_ref } = sent, same = (await this.#records.payments()).filter((p) => p.tx_ref === tx_ref);
+      let made: PaymentRecord | undefined;
+      // On record before it goes out: if this process dies then, whoever opens the wallet next knows what to look for.
+      const going = async (tx_ref: string, coins?: string[]) => {
+        const same = (await this.#records.payments()).filter((p) => p.tx_ref === tx_ref && p.id !== id);
         // On Solana and Tron, two equal payments made within a moment can be one and the same transaction.
-        const made = same.find((p) => p.status !== 'failed');
-        if (made) return { done: await finish({ status: 'failed', reason: `Nothing more was paid: this is the same transaction as payment ${made.id} (${tx_ref}). If you meant that one, don’t repeat it: wallet_payments says how it went. To pay the same again, wait a minute.` }) };
+        made = same.find((p) => p.status !== 'failed');
+        if (made) throw new WalletError('it already went out');
         // So can one that failed and is tried again, on Bitcoin too. From now on it is this payment, whatever happens to it, and it counts once.
-        for (const p of same) await this.#records.logPayment({ id: p.id, maybe_sent: false });
-        await this.#records.logPayment({ id, tx_ref, coins: sent.coins });
+        for (const p of same) await this.#records.logPayment({ id: p.id, maybe_sent: false, reason: `Tried again as payment ${id}, which is the same transaction.` });
+        await this.#records.logPayment({ id, tx_ref, coins });
+      };
+      try {
+        const sent = await v.chain.send(v.asset, v.request.to, v.amount_base, going);
+        await this.#records.logPayment({ id, tx_ref: sent.tx_ref, coins: sent.coins }); // some networks say it only now
         return { sent };
       } catch (e) {
+        if (made) return { done: await finish({ status: 'failed', reason: `Nothing more was paid: it is so equal to payment ${made.id}, made a moment before, that both are one transaction (${made.tx_ref}). Ask for it again in a minute.` }) };
         if (e instanceof NotSent) return { done: await finish({ status: 'failed', reason: `Nothing was sent: ${this.safeError(e.cause)}.` }) };
         // Some errors come after the transaction went out (a timeout, a dropped connection): count it, to be safe.
-        const reason = `Sending failed: ${this.safeError(e)}. Check the balance before trying again: if it went out after all, it already counts toward today's caps.`;
-        return { done: await finish({ status: 'failed', reason }, { maybe_sent: true }) };
+        return { done: await finish({ status: 'failed', reason: `Sending failed: ${this.safeError(e)}. ${await this.#unsure(v)}` }, { maybe_sent: true }) };
       }
     });
     if ('done' in step) return step.done;
@@ -341,15 +355,37 @@ export class Wallet {
     const tx_ref = step.sent.tx_ref;
     const s: Settled = await step.sent.settle().catch(() => ({ ok: true, confirmed: false }));
     const extra = { tx_ref, confirmed: s.confirmed, log_index: s.log_index, fee_base: s.fee_base?.toString() };
-    if (!s.ok) return finish({ status: 'failed', reason: `The payment did not go through: ${s.reason ?? 'unknown error'}.`, tx_ref }, extra);
-    if (step.sent.error && !s.confirmed) {
-      const reason = `Sending failed: ${this.safeError(step.sent.error)}. It may have gone out after all, so it counts toward today's caps: look for ${tx_ref} on ${v.net.name} in five minutes, and pay again only if it isn’t there.`;
-      return finish({ status: 'failed', reason, tx_ref }, { ...extra, maybe_sent: true });
-    }
+    // What went out counts, whatever a server says of it: otherwise one that lied each time could empty the wallet.
+    const failed = (reason: string) => finish({ status: 'failed', reason, tx_ref }, { ...extra, maybe_sent: true });
+    if (!s.ok) return failed(`The payment did not go through: ${s.reason ?? 'unknown error'}. A server can be wrong about that, so it counts toward today's caps: look for ${tx_ref} on ${v.net.name} before you pay again, with another reference.`);
+    if (step.sent.error && !s.confirmed) return failed(`Sending failed: ${this.safeError(step.sent.error)}. ${await this.#unsure(v, tx_ref)}`);
     const { network, asset, amount, amount_base, to } = v.request;
     const sent: PayResult = { status: 'sent', network, asset, amount, amount_base, from, to, tx_ref, confirmed: s.confirmed };
     if (extra.log_index !== undefined) sent.log_index = extra.log_index;
     return finish(sent, extra);
+  }
+
+  /** Payments to the same address, for the same amount, that went out in the last day or may have. */
+  async #alike(v: Valid): Promise<PaymentRecord[]> {
+    return (await this.#records.payments()).filter((p) => wentOut(p) && this.now().getTime() - Date.parse(p.at) < SAME_MS && differ(p, v).every((k) => k === 'counterparty' || k === 'reference'));
+  }
+
+  /** What to do about a payment that nobody knows whether it went out. If it was tried before under another reference, that
+   *  one may be the one that did: an agent that looked only for the last would pay again. */
+  async #unsure(v: Valid, tx_ref?: string): Promise<string> {
+    const others = (await this.#alike(v)).filter((p) => p.status !== 'sent' && !p.confirmed && p.tx_ref && p.tx_ref !== tx_ref).map((p) => `${p.tx_ref} (${p.id})`);
+    const look = tx_ref ? `look for ${tx_ref} on ${v.net.name} in six minutes, and pay again, with another reference, only if it isn’t there` : 'check the balance, and pay again, with another reference, only if it didn’t';
+    return `It may have gone out, so it counts toward today's caps: ${look}.${others.length ? ` Look too for any of these that was another try at the same payment: ${others.join(', ')}.` : ''}`;
+  }
+
+  /** How this same payment went, if it went out in the last day, or may have. An agent that didn't get the answer asks again,
+   *  and so may its next session, which remembers nothing: neither pays twice. */
+  async #paid(v: Valid): Promise<PayResult | undefined> {
+    const p = (await this.#alike(v)).findLast((x) => !differ(x, v).length);
+    if (!p) return undefined;
+    const { network, asset, amount, amount_base, to } = v.request, { tx_ref, log_index } = p, was = `Nothing more was paid: this is payment ${p.id}, of ${p.at}.`;
+    if (p.status !== 'sent') return { status: 'failed', reason: `${was} ${p.confirmed && p.reason ? p.reason : await this.#unsure(v, tx_ref)}`, tx_ref };
+    return { status: 'sent', network, asset, amount, amount_base, from: p.from!, to, tx_ref: tx_ref!, ...(log_index !== undefined && { log_index }), confirmed: p.confirmed === true, note: `${was} To pay the same again, give it another reference.` };
   }
 
   #validate(raw: Omit<PayRequest, 'amount_base'>): Valid | { reason: string } {
@@ -387,8 +423,8 @@ export class Wallet {
     if (view.status === 'denied') return refused(`The human denied approval ${id}.`);
     if (view.status === 'used') return refused(`Approval ${id} was already used, by payment ${a.payment_id}.`);
     if (view.status === 'expired') return refused(`Approval ${id} expired at ${a.expires}.`);
-    const differ = MATCHED.filter((k) => (k === 'to' ? v.chain.key(a.request.to) !== v.to_key : a.request[k] !== v.request[k]));
-    if (differ.length) return refused(`This payment doesn't match approval ${id} (${differ.join(', ')} differ). An approval covers exactly the payment the human approved.`);
+    const other = differ(a.request, v);
+    if (other.length) return refused(`This payment doesn't match approval ${id} (${other.join(', ')} differ). An approval covers exactly the payment the human approved.`);
     return null;
   }
 

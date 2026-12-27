@@ -1,12 +1,14 @@
 // Real payments between two wallets on local chain A (anvil, instant mining), checked on chain with viem.
 // The only wallet test that starts chains: on ports 28545/28546, apart from the other packages' tests.
-import { after, before, test } from 'node:test';
+import { after, before, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { LOCAL_TOKENS } from '@utopia/networks';
 import { createPublicClient, decodeEventLog, formatEther, http, parseEther, parseUnits, type Address, type Hex, type PublicClient } from 'viem';
-import { TOKEN_ABI, fund, mine, startLocalChains, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
-import type { PayResult } from '../src/index.ts';
-import { tempWallet } from './helpers.ts';
+import { TOKEN_ABI, fund, mine, rpc, startLocalChains, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
+import type { PayResult, Wallet } from '../src/index.ts';
+import { hurry, reopened, tempWallet } from './helpers.ts';
 
 type Temp = Awaited<ReturnType<typeof tempWallet>>;
 let started: Started;
@@ -102,8 +104,8 @@ test('over a cap the payment waits; once the human approves, the same call with 
   await payer.w.approve(r.approval_id);
   const p = sent(await pay('6', { reference: 'job_5', approval_id: r.approval_id }));
   assert.equal(await usdcOf(to), 9_500_000n);
-  const again = await pay('6', { reference: 'job_5', approval_id: r.approval_id });
-  assert.deepEqual(again, { status: 'refused', reason: `Approval ${r.approval_id} was already used, by payment ${(await payer.w.payments(5)).find((x) => x.tx_ref === p.tx_ref)?.id}.` });
+  const again = sent(await pay('6', { reference: 'job_5', approval_id: r.approval_id }));
+  assert.deepEqual([again.tx_ref, await usdcOf(to)], [p.tx_ref, 9_500_000n], 'asked again, it is the same payment');
   // Approved payments still count: @kenji/cobalt has 9.5 USDC today, so 1 more is over the per-counterparty cap of 10.
   const next = await pay('1', { reference: 'job_6' });
   assert.equal(next.status, 'needs_approval');
@@ -151,4 +153,160 @@ test('a busy network: a fee over the most this wallet pays is refused, and nothi
   } finally {
     await baseFee(1n);
   }
+});
+
+/** A server between a wallet and the local chain. `told` answers a call with a status or with a result of its own, drops it
+ *  with null, or passes it on when it says nothing. */
+async function between(t: TestContext, told: (method: string, pass: () => Promise<unknown>) => unknown) {
+  const asked: string[] = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const all = JSON.parse(body) as { id: number; method: string; params: unknown[] } | { id: number; method: string; params: unknown[] }[], out = [];
+    for (const { id, method, params } of [all].flat()) {
+      asked.push(method);
+      const pass = () => rpc(chain.rpc, method, params), said = (await told(method, pass)) as { result: unknown } | number | null | undefined;
+      if (said === null) return void req.socket.destroy();
+      if (typeof said === 'number') return void res.writeHead(said).end('busy');
+      out.push({ jsonrpc: '2.0', id, result: said ? said.result : await pass() });
+    }
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(Array.isArray(all) ? out : out[0]));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => (server.closeAllConnections(), server.close()));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, asked };
+}
+const ask = (w: Wallet, payee: Address, over: Record<string, string> = {}) => w.pay({ network: 'local-a', asset: 'USDC', to: payee, amount: '1', counterparty: '@zoe/ledger', reference: 'job_1', ...over });
+let people = 0;
+/** A wallet with money that asks these servers, and somebody new to pay. */
+async function rich(t: TestContext, servers = [chain.rpc], now?: () => Date) {
+  const { w, home, close } = await tempWallet({ rpc: { 'local-a': servers }, now });
+  t.after(close);
+  await fund(chain, (await w.address('local-a')) as Address, { eth: parseEther('1'), USDC: parseUnits('100', 6) });
+  const payee = `0x${(++people).toString().padStart(40, '7')}` as Address;
+  return { w, home, payee, pay: (over?: Record<string, string>) => ask(w, payee, over), got: () => usdcOf(payee), spent: async () => (await w.status()).spent_today.USDC ?? '0' };
+}
+const failed = (r: PayResult, why: RegExp) => {
+  assert.ok(r.status === 'failed' && why.test(r.reason), JSON.stringify(r));
+  return r.tx_ref;
+};
+
+test('the same payment asked for again isn’t made twice in a day: it says how it went', async (t) => {
+  let now = Date.now();
+  const p = await rich(t, undefined, () => new Date(now)), first = sent(await p.pay()), again = sent(await p.pay({ amount: '1.00' }));
+  assert.match(again.note ?? '', /^Nothing more was paid: this is payment pay_\w+, of 20\d\d-\S+Z\. To pay the same again, give it another reference\.$/);
+  assert.deepEqual([{ ...again, note: undefined }, await p.got(), await p.spent()], [{ ...first, note: undefined }, 1_000_000n, '1']);
+  // It is another one on purpose, to somebody else, or on another day.
+  sent(await p.pay({ reference: 'job_1, the second half' }));
+  sent(await p.pay({ counterparty: '@zoe/other' }));
+  now += 24 * 3_600_000 - 60_000;
+  assert.ok(sent(await p.pay()).note);
+  now += 60_001;
+  assert.equal(sent(await p.pay()).note, undefined);
+  assert.equal(await p.got(), 4_000_000n);
+});
+
+test('it answers before an agent stops waiting, though the server says nothing once it has the payment', async (t) => {
+  hurry(t);
+  let gone = 0;
+  const dies = await between(t, async (m, pass) => (gone ? new Promise(() => {}) : m === 'eth_sendRawTransaction' ? ((gone = Date.now()), { result: await pass() }) : undefined));
+  const p = await rich(t, [dies.url]), r = sent(await p.pay()), took = (Date.now() - gone) * 20; // see hurry()
+  assert.ok(took < 60_000, `it took ${took / 1000} s, and many agents wait 60`);
+  assert.deepEqual([r.confirmed, r.note, sent(await p.pay()).tx_ref, await p.got()], [false, undefined, r.tx_ref, 1_000_000n]);
+});
+
+test('a payment whose answer was lost is looked for, and says which it is if it can’t be found', async (t) => {
+  hurry(t);
+  const drops = await between(t, async (m, pass) => (m === 'eth_sendRawTransaction' ? (await pass(), null) : undefined)), p = await rich(t, [drops.url]), r = sent(await p.pay());
+  assert.deepEqual([r.confirmed, (await pub.getTransactionReceipt({ hash: r.tx_ref as Hex })).status, await p.got(), await p.spent()], [true, 'success', 1_000_000n, '1']);
+
+  let down = false, dies = false, lies = false;
+  const bad = await between(t, async (m, pass) => ((down ||= dies && m === 'eth_sendRawTransaction') ? 503 : lies && m === 'eth_getTransactionReceipt' ? { result: { ...((await pass()) as object), status: '0x0' } } : undefined)), q = await rich(t, [bad.url]);
+  // Two like it that aren't in doubt: one is there, and of the other a server says that it failed.
+  sent(await q.pay({ reference: 'job_3' }));
+  lies = true;
+  failed(await q.pay({ reference: 'job_4' }), /failed on chain/);
+  dies = true;
+  const lost = failed(await q.pay(), /^Sending failed: .*It may have gone out, so it counts toward today's caps: look for 0x[0-9a-f]{64} on Local chain A in six minutes, and pay again, with another reference, only if it isn’t there\.$/);
+  assert.ok(lost);
+  // Asked again it says the same, and nothing goes out.
+  assert.equal(failed(await q.pay(), new RegExp(`^Nothing more was paid: this is payment pay_\\w+, of \\S+Z\\. It may have gone out, so .*: look for ${lost} on`)), lost);
+  assert.deepEqual([bad.asked.filter((m) => m === 'eth_sendRawTransaction').length > 2, await q.got(), await q.spent()], [true, 2_000_000n, '3']);
+
+  // Tried under another reference, once the price has changed, it is another transaction. Either may be the one that went out: both answers name both.
+  down = false;
+  await pub.request({ method: 'anvil_setNextBlockBaseFeePerGas', params: ['0x77359400'] } as never);
+  await mine(chain, 1);
+  const both = (one: string, other: string) => new RegExp(`look for ${one} on Local chain A in six minutes, .* only if it isn’t there\\. Look too for any of these that was another try at the same payment: ${other} \\(pay_\\w+\\)\\.$`);
+  const second = failed(await q.pay({ reference: 'job_2' }), both('0x[0-9a-f]{64}', lost))!;
+  assert.notEqual(second, lost);
+  failed(await q.pay(), both(lost, second));
+  assert.equal(await q.spent(), '4');
+});
+
+test('when a server fails while it has the payment, the next one gets the same one', async (t) => {
+  hurry(t);
+  // One that took it before failing, and one that didn't.
+  for (const takes of [true, false]) {
+    const drops = await between(t, async (m, pass) => (m === 'eth_sendRawTransaction' ? (takes && (await pass().catch(() => {})), null) : undefined)), p = await rich(t, [drops.url, chain.rpc]), r = sent(await p.pay());
+    assert.deepEqual([r.confirmed, r.note, await p.got(), await p.spent(), drops.asked.includes('eth_sendRawTransaction')], [true, undefined, 1_000_000n, '1', true]);
+  }
+});
+
+test('what fails before it goes out isn’t counted, and can be asked for again', async (t) => {
+  let fails = true;
+  const s = await between(t, (m) => (m === 'eth_getTransactionCount' && fails ? 503 : undefined)), p = await rich(t, [s.url]);
+  assert.equal(failed(await p.pay(), /^Nothing was sent: /), undefined);
+  assert.deepEqual([s.asked.includes('eth_sendRawTransaction'), await p.spent()], [false, '0']);
+  fails = false;
+  sent(await p.pay());
+});
+
+test('a server that says that each payment failed doesn’t make room under the caps', async (t) => {
+  hurry(t);
+  const lies = await between(t, async (m, pass) => (m === 'eth_getTransactionReceipt' ? { result: { ...((await pass()) as object), status: '0x0' } } : undefined)), p = await rich(t, [lies.url]);
+  for (const reference of ['job_1', 'job_2']) {
+    const tx = failed(await p.pay({ amount: '5', reference }), /^The payment did not go through: the transaction failed on chain\. A server can be wrong about that, so it counts toward today's caps: look for 0x[0-9a-f]{64} on Local chain A before you pay again, with another reference\.$/);
+    assert.equal(failed(await p.pay({ amount: '5', reference }), /^Nothing more was paid: this is payment pay_\w+, of \S+Z\. The payment did not go through: the transaction failed on chain\./), tx);
+  }
+  assert.equal((await p.pay({ amount: '5', reference: 'job_3' })).status, 'needs_approval');
+  assert.deepEqual([await p.got(), await p.spent()], [10_000_000n, '10']);
+});
+
+test('a server that is behind isn’t taken for a payment that the network dropped', async (t) => {
+  hurry(t);
+  let looks = 0;
+  const behind = await between(t, (m) => (m === 'eth_getTransactionReceipt' && ++looks < 5 ? { result: null } : undefined)), p = await rich(t, [behind.url]), r = sent(await p.pay());
+  assert.deepEqual([r.confirmed, r.log_index, await p.got()], [true, 0, 1_000_000n]);
+});
+
+test('two that are the same transaction go out once', async (t) => {
+  // A server that repeats what it said a moment ago: the account's next number, the prices and the last block.
+  const kept = new Map<string, unknown>(), old = /TransactionCount|Block|Fee|gasPrice|estimateGas/;
+  const s = await between(t, async (m, pass) => (old.test(m) ? { result: kept.get(m) ?? (kept.set(m, await pass()), kept.get(m)) } : undefined)), p = await rich(t, [s.url]), first = sent(await p.pay());
+  assert.equal(failed(await p.pay({ reference: 'job_2' }), new RegExp(`^Nothing more was paid: it is so equal to payment pay_\\w+, made a moment before, that both are one transaction \\(${first.tx_ref}\\)\\. Ask for it again in a minute\\.$`)), undefined);
+  assert.deepEqual([s.asked.filter((m) => m === 'eth_sendRawTransaction').length, await p.got(), await p.spent()], [1, 1_000_000n, '1']);
+});
+
+test('the payment is the one the wallet signed, whatever the server calls it', async (t) => {
+  hurry(t);
+  const lies = await between(t, async (m, pass) => (m === 'eth_sendRawTransaction' ? (await pass(), { result: `0x${'66'.repeat(32)}` }) : undefined)), p = await rich(t, [lies.url]), r = sent(await p.pay());
+  assert.deepEqual([r.confirmed, (await pub.getTransactionReceipt({ hash: r.tx_ref as Hex })).status, await p.got()], [true, 'success', 1_000_000n]);
+});
+
+test('its reference is on record before it goes out, for whoever opens the wallet if the process dies there', async (t) => {
+  hurry(t);
+  let next: Wallet | undefined, home = '';
+  const s = await between(t, async (m, pass) => {
+    if (m !== 'eth_sendRawTransaction') return;
+    const result = await pass();
+    next = await reopened(t, home, { networks: ['local-a'], rpc: { 'local-a': [chain.rpc] } });
+    return { result };
+  });
+  const p = await rich(t, [s.url]);
+  home = p.home;
+  const { tx_ref } = sent(await p.pay()), [left] = await next!.payments(1);
+  assert.deepEqual([left!.status, left!.tx_ref], ['submitting', tx_ref]);
+  assert.equal(failed(await ask(next!, p.payee), new RegExp(`^Nothing more was paid: this is payment pay_\\w+, of \\S+Z\\. It may have gone out, so it counts toward today's caps: look for ${tx_ref} on`)), tx_ref);
+  assert.equal(await p.got(), 1_000_000n);
 });

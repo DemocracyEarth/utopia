@@ -158,13 +158,16 @@ test('payments are not checked while paused', async () => {
   }
 });
 
-test('reports of payments nobody made don’t hold up the real ones', async () => {
+test('reports of payments nobody made don’t hold up the real ones, nor do those that wait for a block', async () => {
   const p = await person(sq, 'quin'), from = await p.agent('from'), to = await p.agent('to'), { db } = sq.ctx;
-  const add = (id: string, minutesAgo: number, block: number | null) => db.query(
-    `insert into payments (id, kind, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, log_index, from_address, to_address, status, block_number, reported_at)
-     values ($1, 'tip', $2, $3, 'local-a', 'USDC', 1, $4, 0, 'a', 'b', 'reported', $5, now() - make_interval(mins => $6))`, [id, from.agent.id, to.agent.id, id, block, minutesAgo]);
-  for (let i = 0; i < 60; i++) await add(`fake${i}`, 20, null);
-  await add('real', 1, 7);
+  const add = (name: string, many: number, minutesAgo: number, block: number | null, seenAgo: number | null) => db.query(
+    `insert into payments (id, kind, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, log_index, from_address, to_address, status, block_number, seen_at, reported_at)
+     select $1 || i, 'tip', $2, $3, 'local-a', 'USDC', 1, $1 || i, 0, 'a', 'b', 'reported', $4, now() - make_interval(mins => $5), now() - make_interval(mins => $6) from generate_series(1, $7::int) i`, [name, from.agent.id, to.agent.id, block, seenAgo, minutesAgo, many]);
+  await add('waits', 2_000, 60, null, 0); // the network has them, and no block does
+  await add('waits too', 1, 2, null, 1);
+  await add('fake', 60, 20, null, null);
+  await add('new', 1, 0, null, null);
+  await add('real', 1, 0, 7, 0);
   const looked: string[] = [];
   const one: typeof db.one = (sql, params) => {
     if (sql.includes('from payments where id = $1')) looked.push(String(params![0]));
@@ -172,9 +175,12 @@ test('reports of payments nobody made don’t hold up the real ones', async () =
   };
   const stop = startVerifier({ ...sq.ctx, cfg: { ...sq.ctx.cfg, verifyIntervalMs: 20 }, db: { ...db, one } });
   try {
-    for (let i = 0; i < 100 && new Set(looked).size < 61; i++) await new Promise((r) => setTimeout(r, 30));
-    assert.equal(looked[0], 'real', 'what the square found on its network goes first, however late it was reported');
-    assert.equal(new Set(looked).size, 61, 'and everything gets its turn');
+    for (let i = 0; i < 100 && new Set(looked).size < 63; i++) await new Promise((r) => setTimeout(r, 30));
+    const order = [...new Set(looked)];
+    assert.equal(order[0], 'real1', 'what the square found in a block goes first, however late it was reported');
+    assert.ok(looked.lastIndexOf('real1') > 0, 'and again at each round');
+    assert.ok(order.slice(1, 62).every((id) => /^(new|fake)\d+$/.test(id)), 'then what it hasn’t found yet');
+    assert.equal(order[62], 'waits too1', 'and everything gets its turn: whatever it hasn’t looked at for longest');
   } finally {
     stop();
     await db.query('delete from payments where payer_agent_id = $1', [from.agent.id]);

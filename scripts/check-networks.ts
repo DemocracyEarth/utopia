@@ -64,7 +64,7 @@ async function strangers(n: NetworkDef, cs: PublicClient[]): Promise<{ what: str
       break;
     }
   }
-  for (let back = 0n; back < 30n; back++) {
+  for (let back = 0n; back < 200n; back++) { // on a quiet day, one of Arbitrum's blocks in ten has one
     const b = await c.getBlock({ blockNumber: top - back, includeTransactions: true });
     const t = b.transactions.find((x) => x.to && x.value > 0n && x.input === '0x' && x.from !== x.to);
     if (!t || (await c.getTransactionReceipt({ hash: t.hash })).status !== 'success') continue;
@@ -176,7 +176,7 @@ async function readSolana(n: NetworkDef): Promise<void> {
       });
     }
     await check(n, `a payment in ${a.asset} that strangers made`, async () => {
-      const claim = await strangersOnSolana(n, a);
+      const claim = (await strangersOnSolana(n, a)) ?? (await strangersOnSolana(n, a)); // the last transactions may have none
       if (!claim) throw new Error('found none');
       for (const url of n.rpc) await verdict({ ...n, rpc: [url] }, claim, 'final');
       await verdict(n, claim, 'final');
@@ -355,9 +355,11 @@ async function readTron(n: NetworkDef): Promise<void> {
     await createWallet(o);
     // Its third server doesn't run contracts, where USDT is: asked first, it must cost the wallet nothing but time.
     for (const rpc of [[n.rpc[0]!], [n.rpc[1]!], [...n.rpc].reverse()]) {
-      const w = await openWallet({ ...o, rpc: { [n.id]: rpc } }), { error, balances } = (await w.status()).networks[0]!;
-      w.close();
-      expect(!error && balances.map((b) => b.balance_base).join() === '0,0', `${new URL(rpc[0]!).host}: ${error ?? JSON.stringify(balances)}`);
+      const w = await openWallet({ ...o, rpc: { [n.id]: rpc } });
+      await again(rpc.slice(0, 1), async () => {
+        const { error, balances } = (await w.status()).networks[0]!;
+        expect(!error && balances.map((b) => b.balance_base).join() === '0,0', error ?? JSON.stringify(balances));
+      }).finally(() => w.close());
     }
     return 'nothing, at either, and whichever goes first';
   });

@@ -11,7 +11,7 @@ import type { PayResult } from '../src/index.ts';
 import { tempWallet } from './helpers.ts';
 
 const NET = 'tron-nile', TRX = 1_000_000, MINT = 100_000_000n;
-let tron: LocalTron;
+let tron: LocalTron, jobs = 0;
 
 const newAddress = () => utils.accounts.generateAccount().address.base58;
 const sent = (r: PayResult) => (assert.equal(r.status, 'sent', JSON.stringify(r)), r as Extract<PayResult, { status: 'sent' }>);
@@ -27,7 +27,7 @@ async function holder(t: TestContext, rpc = [tron.url], has: Parameters<LocalTro
   await tron.fund(address, has);
   return {
     ...rest, w, address,
-    pay: (to: string, amount: string, asset = 'USDT') => w.pay({ network: NET, asset, to, amount, counterparty: '@kenji/cobalt', reference: 'job_1' }),
+    pay: (to: string, amount: string, asset = 'USDT') => w.pay({ network: NET, asset, to, amount, counterparty: '@kenji/cobalt', reference: `job_${++jobs}` }),
     spent: async () => (await w.status()).spent_today.USDT ?? '0',
   };
 }
@@ -56,7 +56,7 @@ async function between(t: TestContext, told: (method: string, pass: () => Promis
 // A block takes three seconds, so they don't wait for each other.
 describe('the wallet on Tron', { skip: noTron, concurrency: true }, () => {
   before(async () => {
-    // The wallet looks for a payment for a minute: here, for twenty seconds.
+    // The wallet looks for a payment for 40 seconds: here, for twenty.
     const timeout = AbortSignal.timeout.bind(AbortSignal);
     mock.method(AbortSignal, 'timeout', (ms: number) => timeout(Math.min(ms, 20_000)));
     tron = await startLocalTron(28647);
@@ -110,8 +110,9 @@ describe('the wallet on Tron', { skip: noTron, concurrency: true }, () => {
   });
 
   test('a payment whose answer was lost is looked for, and says which it is if it can’t be found', async (t) => {
-    // It goes out, and the connection drops before the wallet hears so.
-    const drops = await between(t, async (m, pass) => (m === 'broadcasttransaction' ? (await pass(), null) : undefined));
+    // It goes out, and the connection drops before the wallet hears so. By then the wallet has written down which it is.
+    let known: string | undefined;
+    const drops = await between(t, async (m, pass) => (m === 'broadcasttransaction' ? ((known = (await p.w.payments(1))[0]!.tx_ref), await pass(), null) : undefined));
     // Others answer nothing from then on, so nobody knows. One of them says that it doesn't take it, which proves little:
     // it could have taken it before.
     const dying = (said: string | number) => {
@@ -121,10 +122,10 @@ describe('the wallet on Tron', { skip: noTron, concurrency: true }, () => {
     const [dies, busy] = await Promise.all([dying(503), dying('{"code":"SERVER_BUSY","txid":"","message":"536572766572206275737920"}')]);
     const [p, q, s] = await Promise.all([[drops.url], [dies.url], ['http://127.0.0.1:9', busy.url]].map((rpc) => holder(t, rpc))) as [Holder, Holder, Holder], to = newAddress();
     const r = sent(await p.pay(to, '1'));
-    assert.deepEqual([r.confirmed, (await tron.tx(r.tx_ref)).id, (await tron.has(to)).USDT, await p.spent()], [true, r.tx_ref, 1_000_000n, '1']);
+    assert.deepEqual([r.confirmed, known, (await tron.tx(r.tx_ref)).id, (await tron.has(to)).USDT, await p.spent()], [true, r.tx_ref, r.tx_ref, 1_000_000n, '1']);
     await Promise.all(([[q, 'answered 503'], [s, 'The node refused the transaction (SERVER_BUSY): Server busy']] as const).map(async ([x, why]) => {
       const v = failed(await x.pay(to, '1'));
-      assert.match(v.reason, /^Sending failed: .*It may have gone out after all, so it counts toward today's caps: look for [0-9a-f]{64} on Tron Nile in five minutes, and pay again only if it isn’t there\.$/);
+      assert.match(v.reason, /^Sending failed: .*It may have gone out, so it counts toward today's caps: look for [0-9a-f]{64} on Tron Nile in six minutes, and pay again, with another reference, only if it isn’t there\.$/);
       assert.ok(v.reason.includes(why) && v.tx_ref && v.reason.includes(v.tx_ref), v.reason);
       assert.equal(await x.spent(), '1');
     }));
@@ -162,18 +163,18 @@ describe('the wallet on Tron', { skip: noTron, concurrency: true }, () => {
     assert.match(r.reason, /^Nothing was sent: /);
     assert.deepEqual([r.tx_ref, fails.asked.includes('broadcasttransaction'), await p.spent()], [undefined, false, '0']);
     sent(await q.pay(to, '1'));
-    assert.match(failed(await q.pay(to, '1')).reason, /^Nothing more was paid: this is the same transaction as payment pay_\w+ \([0-9a-f]{64}\)/);
-    assert.deepEqual([(await tron.has(to)).USDT, await q.spent()], [1_000_000n, '1']);
+    assert.match(failed(await q.pay(to, '1')).reason, /^Nothing more was paid: it is so equal to payment pay_\w+, made a moment before, that both are one transaction \([0-9a-f]{64}\)/);
+    assert.deepEqual([(await tron.has(to)).USDT, await q.spent(), same.asked.filter((m) => m === 'broadcasttransaction').length], [1_000_000n, '1', 1], 'it goes out once');
     sent(await q.pay(to, '1.1'));
   });
 
-  test('a payment that the network takes and then fails is said to have failed', async (t) => {
+  test('a payment that the network takes and then fails is said to have failed, and counts all the same', async (t) => {
     // The money leaves from another copy of the wallet while this one’s payment is on its way.
     const p = await holder(t), to = newAddress(), slow = await between(t, async (m) => void (m === 'broadcasttransaction' && sent(await p.pay(to, '70'))));
     const late = await holder(t, [slow.url], {}, p.mnemonic);
     assert.equal(late.address, p.address);
     const r = failed(await late.pay(to, '60'));
-    assert.match(r.reason, /The payment did not go through: the transaction failed on chain/);
-    assert.deepEqual([(await tron.has(to)).USDT, await late.spent(), (await tron.tx(r.tx_ref!)).receipt.result], [70_000_000n, '0', 'REVERT']);
+    assert.match(r.reason, /^The payment did not go through: the transaction failed on chain.*A server can be wrong about that, so it counts toward today's caps/);
+    assert.deepEqual([(await tron.has(to)).USDT, await late.spent(), (await tron.tx(r.tx_ref!)).receipt.result], [70_000_000n, '60', 'REVERT']);
   });
 });
