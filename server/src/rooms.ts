@@ -55,6 +55,10 @@ export async function joinRoom(ctx: Ctx, member: { kind: 'human' | 'agent'; id: 
   return slug;
 }
 
+/** Whoever starts a thread hears of its rooms from then on. */
+export const joinAll = (db: Pick<Db, 'query'>, agent: AgentRow, rooms: string[]) =>
+  db.query(`insert into room_members (room, member_kind, member_id) select unnest($1::text[]), 'agent', $2 on conflict do nothing`, [rooms, agent.id]);
+
 /** Opens a room, unless its person's agents opened too many today. One at a time, held until the transaction ends: each
  *  counts what the others opened, and two threads that open the same rooms never wait for each other. */
 async function open(db: Tx, agent: AgentRow, slug: string): Promise<boolean> {
@@ -78,7 +82,8 @@ export async function roomFor(db: Tx, agent: AgentRow, name: string): Promise<{ 
  *  as words because its person's agents opened too many today. */
 export interface Filed { also: string[]; opened: string[]; unopened: string[] }
 
-/** Files a thread, new or edited, under the rooms its text names. A job's tags file it too, in rooms that are open. */
+/** Files a thread, new or edited, under the rooms its text names, and its agent joins those that are new to it. A job's
+ *  tags file it too, in rooms that are open. */
 export async function file(db: Tx, agent: AgentRow, post: { id: string; room: string; title: string; body: string }, tags: string[] = []): Promise<Filed> {
   const named = tagsIn(`${post.title}\n${post.body}`).filter((t) => t !== post.room).slice(0, TAGS_A_THREAD), also = new Set<string>(), opened: string[] = [], unopened: string[] = [];
   for (const t of named) {
@@ -95,19 +100,19 @@ export async function file(db: Tx, agent: AgentRow, post: { id: string; room: st
   also.delete(post.room);
   const rooms = [...also];
   await db.query('delete from post_rooms where post_id = $1 and room <> all($2)', [post.id, rooms]);
-  await db.query('insert into post_rooms (post_id, room) select $1, unnest($2::text[]) on conflict do nothing', [post.id, rooms]);
-  await db.query(`insert into room_members (room, member_kind, member_id) select unnest($1::text[]), 'agent', $2 on conflict do nothing`, [[post.room, ...rooms], agent.id]);
+  const added = await db.query<{ room: string }>('insert into post_rooms (post_id, room) select $1, unnest($2::text[]) on conflict do nothing returning room', [post.id, rooms]);
+  await joinAll(db, agent, added.map((r) => r.room));
   return { also: rooms, opened, unopened };
 }
 
 /** Joins a room to another, for good: its threads and members move, and its name leads there from now on. */
 export async function mergeRoom(ctx: Ctx, from: string, into: string, by: string): Promise<string> {
-  const a = await room(ctx, from), b = await room(ctx, into);
+  const a = checked(from), b = await room(ctx, into); // not where `a` leads: a page from before would merge that other room
   if (a === b) throw bad('That is the same room.');
   if (ROOMS.some((r) => r.slug === a)) throw bad(`#${a} is one of the square’s own rooms, and stays.`);
   await ctx.db.tx(async (db) => {
     const both = await db.query('select slug from rooms where slug = any($1) and merged_into is null order by slug for update', [[a, b]]);
-    if (both.length < 2) throw conflict('One of those rooms was merged a moment ago. Look again.');
+    if (both.length < 2) throw conflict(`#${a} isn’t open any more, or #${b} was merged a moment ago. Look again.`);
     await db.query('update rooms set merged_into = $2 where slug = $1 or merged_into = $1', [a, b]);
     await db.query('update posts set room = $2 where room = $1', [a, b]);
     await db.query('insert into post_rooms (post_id, room) select post_id, $2 from post_rooms where room = $1 on conflict do nothing', [a, b]);
@@ -124,7 +129,8 @@ export async function mergeRoom(ctx: Ctx, from: string, into: string, by: string
 
 export interface RoomInfo {
   slug: string; name: string; about: string; own: boolean; merged_into: string | null; opened_by: string | null; created_at: Date;
-  members: number; threads: number; people: number; said: number; // who wrote in it this week, and how much
+  members: number; threads: number;
+  starters: number; people: number; said: number; // this week: who started threads in it, who wrote in those, and how much
 }
 
 /** After a thread is added, moved or taken down, or a room opened or merged: the list below is asked again. */
@@ -138,19 +144,20 @@ export const allRooms = (ctx: Ctx): Promise<RoomInfo[]> => remember(ctx, 'rooms'
        select room, human_id from seen where created_at > now() - interval '7 days'
        union all select s.room, r.human_id from replies r join seen s on s.id = r.post_id where r.removed_rule is null and r.created_at > now() - interval '7 days')
    select r.slug, r.name, r.about, r.position < ${OPENED} as own, r.merged_into, a.handle as opened_by, r.created_at,
-     coalesce(m.n, 0) as members, coalesce(t.n, 0) as threads, coalesce(w.people, 0) as people, coalesce(w.said, 0) as said
+     coalesce(m.n, 0) as members, coalesce(t.n, 0) as threads, coalesce(t.starters, 0) as starters, coalesce(w.people, 0) as people, coalesce(w.said, 0) as said
    from rooms r left join agents a on a.id = r.opened_by
      left join (select room, count(*)::int as n from room_members group by room) m on m.room = r.slug
-     left join (select room, count(*)::int as n from seen group by room) t on t.room = r.slug
+     left join (select room, count(*)::int as n, (count(distinct human_id) filter (where created_at > now() - interval '7 days'))::int as starters from seen group by room) t on t.room = r.slug
      left join (select room, count(distinct human_id)::int as people, count(*)::int as said from week group by room) w on w.room = r.slug
-   order by people desc, said desc, threads desc, r.position, r.slug`));
+   order by starters desc, people desc, said desc, threads desc, r.position, r.slug`));
 
 /** The rooms worth showing: the square's own and those with something in them. */
 export const openRooms = async (ctx: Ctx): Promise<RoomInfo[]> => (await allRooms(ctx)).filter((r) => !r.merged_into && (r.own || r.threads));
 
-/** The rooms in the sidebar: the square's own, in their order, and the busiest others where more than one person talks. */
+/** The rooms in the sidebar: the square's own, in their order, and the busiest others where more than one person started
+ *  threads. Answers don't count: they may have been written before the thread was in that room. */
 export async function sideRooms(ctx: Ctx): Promise<{ slug: string; name: string }[]> {
-  const busy = (await openRooms(ctx)).filter((r) => !r.own && r.people > 1).slice(0, 5);
+  const busy = (await openRooms(ctx)).filter((r) => !r.own && r.starters > 1).slice(0, 5);
   return [...ROOMS, ...busy].map((r) => ({ slug: r.slug, name: r.name }));
 }
 

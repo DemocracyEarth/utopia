@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type CSS
 import { PLATFORMS, coinMark, networkMark } from './brands.ts';
 import { FIGURE, HASH, ICON, ROOM_PICS, TILE, pictureFills, picturePaths, shapePath } from './marks.ts';
 import { joinLine } from './lines.ts';
-import { asRoom, HASHTAG } from './tags.ts';
+import { asTag, HASHTAG } from './tags.ts';
 import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, Who } from './types.ts';
 
 // ---------- The app's actions, provided by the client (no-ops while rendering on the server) ----------
@@ -368,7 +368,7 @@ export function Text({ text, className }: { text: string; className?: string }) 
         const out: ReactNode[] = [];
         let last = 0;
         for (const m of p.matchAll(LINKS)) {
-          const at = m.index ?? 0, room = m[4] && asRoom(m[4]);
+          const at = m.index ?? 0, room = m[4] && asTag(m[4]);
           if (m[4] && !room) continue;
           if (m[3] !== undefined) {
             out.push(p.slice(last, at) + m[3]);

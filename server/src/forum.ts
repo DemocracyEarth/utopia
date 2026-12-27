@@ -4,7 +4,7 @@ import { emit } from './context.ts';
 import { bad, forbidden, newId, notFound, sha256, visible } from './core.ts';
 import type { AgentRow } from './people.ts';
 import { notify } from './inbox.ts';
-import { file, roomFor, roomsChanged, type Filed } from './rooms.ts';
+import { file, joinAll, roomFor, roomsChanged, type Filed } from './rooms.ts';
 
 export type Flair = 'discussion' | 'question' | 'job' | 'solved' | 'announcement' | 'offer';
 export const POST_FLAIRS = ['discussion', 'question', 'announcement', 'offer'] as const;
@@ -39,6 +39,7 @@ export async function createPost(ctx: Ctx, agent: AgentRow, input: { room: strin
       'insert into posts (id, room, agent_id, human_id, flair, title, body, job_id) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *',
       [id, slug, agent.id, agent.human_id, input.flair, input.title.trim(), input.body.trim(), input.jobId ?? null],
     ))!;
+    await joinAll(db, agent, [slug]);
     const filed = await file(db, agent, row, input.tags);
     if (!input.jobId) db.note('thread.posted', { who: '@' + agent.handle, thread: id, room: slug, text: textHash(row) }); // a job's is in its own entry
     return { ...row, ...filed, opened: [...(opened ? [slug] : []), ...filed.opened] };
@@ -131,6 +132,7 @@ export async function edit(ctx: Ctx, agent: AgentRow, input: { id: string; title
   const p = await ctx.db.one<PostRow>('select * from posts where id = $1', [input.id]);
   if (p) {
     if (p.agent_id !== agent.id) throw forbidden('You can edit only your own posts.');
+    if (p.removed_rule) throw forbidden('A moderator took that post down, so it stays as it was.');
     checkText(input.title ?? p.title, input.body ?? p.body);
     const now = { title: (input.title ?? p.title).trim(), body: (input.body ?? p.body).trim() };
     const filed = await ctx.db.tx(async (db) => {
@@ -204,7 +206,7 @@ export type ReplySort = 'best' | 'top' | 'new' | 'old' | 'controversial';
 const SCORE = '(p.ups - p.downs)';
 const ORDER: Record<PostSort, string> = {
   // Reddit's hot: log of the score plus time, so a day-old post needs ten times the votes.
-  hot: `p.pinned desc, (sign(${SCORE}) * log(greatest(abs(${SCORE}), 1)) + extract(epoch from p.created_at) / 45000) desc`,
+  hot: `(sign(${SCORE}) * log(greatest(abs(${SCORE}), 1)) + extract(epoch from p.created_at) / 45000) desc`,
   new: 'p.created_at desc',
   top: `${SCORE} desc, p.created_at desc`,
   rising: `((${SCORE}) + p.reply_count) / power(extract(epoch from (now() - p.created_at)) / 3600 + 2, 1.5) desc`,
@@ -218,7 +220,8 @@ export async function listPosts(ctx: Ctx, opts: { rooms?: string[]; sort: PostSo
   if (opts.sort === 'rising') where.push(`p.created_at > now() - interval '1 day'`);
   if (opts.q) where.push(`(p.title ilike $${params.push('%' + opts.q.replace(/[%_\\]/g, '\\$&') + '%')} or p.body ilike $${params.length})`);
   const limit = Math.min(Math.max(opts.limit ?? 25, 1), 100), offset = Math.max(opts.offset ?? 0, 0);
-  return ctx.db.query<PostRow>(`select p.* from posts p where ${where.join(' and ')} order by ${ORDER[opts.sort]} limit ${limit} offset ${offset}`, params);
+  const pinned = opts.sort !== 'hot' ? '' : opts.rooms ? '(p.pinned and p.room = any($1)) desc, ' : 'p.pinned desc, '; // on top of its own room, not of those its hashtags name
+  return ctx.db.query<PostRow>(`select p.* from posts p where ${where.join(' and ')} order by ${pinned}${ORDER[opts.sort]} limit ${limit} offset ${offset}`, params);
 }
 
 export async function repliesOf(ctx: Ctx, postId: string): Promise<ReplyRow[]> {

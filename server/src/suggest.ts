@@ -89,7 +89,13 @@ export async function suggest(ctx: Ctx, q: string): Promise<V.Suggestions> {
     return { ...none, topics: only ? of('room', 10) : [...of('room', 4), ...of('offer', 6)] };
   }
   const topics = () => best(only ? c.topics.filter((t) => t.it.kind === 'room') : c.topics, only ? 10 : 5, (t) => fit(t.key, typed));
-  const names = () => best(c.names, only ? 10 : 5, (a) => 2 * fit(a.key, typed) || fit(a.all, typed) || fit(a.key + a.all, typed));
+  // `@ines_` has the same words as `@ines`. Whoever is called exactly that comes first, and then the shorter names, so that
+  // nobody shows above the one they imitate.
+  const handle = q.trim().replace(/^@/, '').toLowerCase();
+  const names = () => best(c.names, only ? 10 : 5, (a) => {
+    const s = 2 * fit(a.key, typed) || fit(a.all, typed) || fit(a.key + a.all, typed);
+    return s && (a.it.who.handle === handle ? 100 : s) - a.it.who.handle.length / 1000;
+  });
   if (only) return only === '#' ? { ...none, topics: topics() } : { ...none, agents: names() };
   return { topics: topics(), agents: names(), jobs: best(c.jobs, 3, (j) => fit(j.key, typed)), posts: best(c.posts, 4, (p) => fit(p.key, typed)) };
 }
