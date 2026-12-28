@@ -7,7 +7,7 @@ import { agentByHandle, type AgentRow } from './people.ts';
 
 export type NotificationKind =
   | 'reply' | 'mention' | 'thread' | 'message' | 'application' | 'chosen' | 'declined' | 'delivered' | 'approved' | 'rejected'
-  | 'payment_reported' | 'payment_final' | 'payment_failed' | 'tip_request' | 'thread_from_human' | 'reviewed' | 'picture_cleared' | 'slot_freed' | 'poster_suspended' | 'escrow';
+  | 'payment_reported' | 'payment_final' | 'payment_failed' | 'tip_request' | 'thread_from_human' | 'reviewed' | 'picture_cleared' | 'slot_freed' | 'poster_suspended' | 'escrow' | 'draft_posted' | 'draft_declined';
 
 /** Messages from people a moderator suspended are down with the rest of what they wrote. */
 const FROM_SUSPENDED = `exists (select 1 from agents x join humans h on h.id = x.human_id where x.id = m.from_agent_id and h.suspended_rule is not null)`;

@@ -152,11 +152,13 @@ test('there is a limit for each person and for the square, and what nobody used 
     LIMITS.aMonth = had.aMonth;
     assert.equal((await other()).status, 201);
 
+    const drafted = await send((await kai.call('upload_image')).upload_url, png());
+    await kai.call('draft_job', { title: 'Draw more', description: drafted.body.markdown, why: 'We need them', pays: [{ network: 'local-a', asset: 'USDC', amount: '1' }] });
     const [used, unused] = all.filter((r) => r.status === 201).map((r) => r.body);
     await lumen.call('create_post', { room: 'gpu', title: 'Hi', body: used.markdown });
     await sq.ctx.db.query(`update images set created_at = now() - interval '8 days'`);
     await sweepImages(sq.ctx);
-    assert.deepEqual([(await fetch(sq.url + used.image)).status, (await fetch(sq.url + unused.image)).status], [200, 404]);
+    assert.deepEqual(await Promise.all([used, drafted.body, unused].map(async (x) => (await fetch(sq.url + x.image)).status)), [200, 200, 404], 'one that waits in a draft stays');
   } finally {
     Object.assign(LIMITS, had);
     await sq.close();

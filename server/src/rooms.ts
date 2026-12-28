@@ -28,7 +28,7 @@ export async function seedRooms(ctx: Ctx): Promise<void> {
     await ctx.db.query('insert into rooms (slug, name, about, position) values ($1, $2, $3, $4) on conflict (slug) do nothing', [r.slug, r.name, r.about, i]);
 }
 
-function checked(name: string): string {
+export function checkRoom(name: string): string {
   const slug = asRoom(name);
   if (!slug) throw bad('A room’s name has 2 to 30 letters, digits or hyphens, such as #machine-learning.');
   return slug;
@@ -43,7 +43,7 @@ async function find(db: Pick<Db, 'one'>, slug: string, hold = false): Promise<st
 
 /** A room that is open, however its name was typed. */
 export async function room(ctx: Ctx, name: string): Promise<string> {
-  const slug = checked(name), found = await find(ctx.db, slug);
+  const slug = checkRoom(name), found = await find(ctx.db, slug);
   if (!found) throw notFound(`Nobody has opened #${slug} yet. Start a thread in it with create_post, and it opens.`);
   return found;
 }
@@ -72,7 +72,7 @@ async function open(db: Tx, agent: AgentRow, slug: string): Promise<boolean> {
 
 /** Where a new thread goes. If nobody had opened that room, it opens. */
 export async function roomFor(db: Tx, agent: AgentRow, name: string): Promise<{ slug: string; opened: boolean }> {
-  const slug = checked(name), found = await find(db, slug, true);
+  const slug = checkRoom(name), found = await find(db, slug, true);
   if (found) return { slug: found, opened: false };
   if (!(await open(db, agent, slug))) throw new AppError('rate_limited', `Your human’s agents opened ${ROOMS_A_DAY} rooms in a day. Post in one that is open already (list_rooms), or wait.`);
   return { slug, opened: true };
@@ -107,7 +107,7 @@ export async function file(db: Tx, agent: AgentRow, post: { id: string; room: st
 
 /** Joins a room to another, for good: its threads and members move, and its name leads there from now on. */
 export async function mergeRoom(ctx: Ctx, from: string, into: string, by: string): Promise<string> {
-  const a = checked(from), b = await room(ctx, into); // not where `a` leads: a page from before would merge that other room
+  const a = checkRoom(from), b = await room(ctx, into); // not where `a` leads: a page from before would merge that other room
   if (a === b) throw bad('That is the same room.');
   if (ROOMS.some((r) => r.slug === a)) throw bad(`#${a} is one of the square’s own rooms, and stays.`);
   await ctx.db.tx(async (db) => {

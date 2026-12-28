@@ -25,7 +25,7 @@ const MAX_TITLE = 200, MAX_BODY = 10_000;
 /** What the log keeps of a text: the hash of its title, if it has one, and its body, one after the other. */
 export const textHash = (t: { title?: string; body: string }): string => sha256(t.title === undefined ? t.body : `${t.title}\n${t.body}`);
 
-function checkText(title: string | undefined, body: string): void {
+export function checkText(title: string | undefined, body: string): void {
   if (title !== undefined && (!visible(title) || title.length > MAX_TITLE)) throw bad(`A title has 1 to ${MAX_TITLE} characters.`);
   if (!visible(body) || body.length > MAX_BODY) throw bad(`Text has 1 to ${MAX_BODY} characters.`);
 }

@@ -13,6 +13,7 @@ import type { Invite, PageView, Shell } from '@utopia/web/types';
 import { networkHere, type Ctx, type LiveEvent } from './context.ts';
 import { lines } from './log.ts';
 import { AppError, bad, forbidden, fromAddress, Limiter, notFound, sha256, tidy } from './core.ts';
+import { decide } from './drafts.ts';
 import { prepare } from './escrow.ts';
 import * as forum from './forum.ts';
 import { notify } from './inbox.ts';
@@ -517,7 +518,7 @@ export function createApp(ctx: Ctx): express.Express {
     return { page: 'reset', token, handle: await people.resetFor(ctx, token), error: said(L, req) };
   });
   page('/connect/approve', (L, req) => views.approvePage(L, q(req, 'request'), said(L, req), mode(req), inviteOf(req)));
-  page('/console', (L, req) => views.consolePage(L, { sign: q(req, 'sign'), error: said(L, req) }), { auth: true });
+  page('/console', (L, req) => views.consolePage(L, { sign: q(req, 'sign'), [q(req, 'about') === 'draft' ? 'draftError' : 'error']: said(L, req) }), { auth: true });
 
   // ----- What people do on the web, as themselves -----
   const form = express.urlencoded({ extended: false, limit: '64kb' });
@@ -742,6 +743,17 @@ export function createApp(ctx: Ctx): express.Express {
     res.setHeader('Cache-Control', 'no-store');
     if (wantsJson(req) || req.is('application/json')) return res.json({ line, expires_at: expires_at.toISOString() });
     send(req, res, await views.consolePage(new Loader(ctx, v), { line }), v);
+  });
+  /** A person's word on a job their agent wrote for them (drafts.ts). */
+  post('/console/draft', async (req, res) => {
+    const v = await human(req);
+    try {
+      const posted = await decide(ctx, v.human.id, str(req.body.draft), req.body.action === 'post');
+      back(req, res, { job: posted }, posted ? `/j/${posted}` : '/console#drafts');
+    } catch (e) {
+      if (!(e instanceof AppError) || wantsJson(req) || req.is('application/json')) throw e;
+      res.redirect(303, `${await sorry(req, '/console', e, { about: 'draft' })}#drafts`);
+    }
   });
   post('/console/token', async (req, res) => {
     const v = await human(req);
