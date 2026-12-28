@@ -3,7 +3,7 @@ import { assetOn, explorerAddress, explorerTx, findNetwork, fromBase } from '@ut
 import { allEnds, feeOn, reviewEnds, totalOf } from '@utopia/networks/escrow';
 import type * as V from '@utopia/web/types';
 import { LOG_PARTS } from '@utopia/web/types';
-import { asRoom, drawMap, placeMarks, type MapInput, type Places } from '@utopia/web';
+import { asRoom, drawMap, excerpt, placeMarks, type MapInput, type Places } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { PLATFORMS } from './context.ts';
 import { iso, notFound, remember, shown, shownTitle } from './core.ts';
@@ -42,7 +42,6 @@ function totals(rows: { network: string; asset: string; amount: string }[]): { a
   }
   return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([asset, x]) => ({ asset, amount: amount(x.sum, x.network, asset) }));
 }
-const excerpt = (s: string, n = 280) => (s.length > n ? s.slice(0, n).trimEnd() + '…' : s);
 const isoS = (d: Date | string | null | undefined) => iso(d) ?? '';
 
 export function networkOptions(ctx: Ctx, networks = ctx.cfg.networks): V.NetworkOption[] {
