@@ -9,7 +9,7 @@ import { WalletCard } from '../src/wallet.tsx';
 
 const now = '0x12345678aaaaaaaaaaaaaaaaaaaaaaaaaa90abcd', like = '0x12345678bbbbbbbbbbbbbbbbbbbbbbbbbb90abcd';
 const view = (id: string, address: string): WalletView => ({
-  families: [{ id: 'evm', coins: ['USDC'], networks: [{ id: 'base', name: 'Base', assets: ['USDC'] }], set: { family: 'evm', address: now, proved: false, coins: ['USDC'], networks: ['base'] } }],
+  families: [{ id: 'evm', coins: ['USDC'], networks: [{ id: 'base', name: 'Base', assets: ['USDC'] }], set: { family: 'evm', address: now, proved: false, coins: ['USDC'], networks: ['base'], own: [], rest: false } }],
   proof: { id, family: 'evm', address, message: 'Sign me', said_by: 'ines/lumen' }, error: null, agents: [],
 }) as unknown as WalletView;
 
@@ -41,6 +41,16 @@ test('the form says what happens to what they leave out, and on the kinds of net
   assert.match(says({}), /Your agents are paid only in what you tick\.Is it an exchange’s/);
   const solana = { id: 'solana', coins: ['SOL'], networks: [{ id: 'solana', name: 'Solana', assets: ['SOL'] }], set: null };
   assert.match(says({ families: [...w.families, solana] }), /Your agents are paid only in what you tick\. On Solana, one already paid at its own wallet still is\./);
+});
+
+test('the card names only the networks they are paid on, and who is paid where once they remove their address', () => {
+  const evm = view('p1', like).families[0]!, networks = [...evm.networks, { id: 'polygon', name: 'Polygon', assets: ['USDC'] }], solana = { id: 'solana', coins: ['SOL'], networks: [{ id: 'solana', name: 'Solana', assets: ['SOL'] }], set: null };
+  const says = (set: object, other: object = solana) => draw({ ...view('p1', like), proof: null, families: [{ ...evm, networks, set: { ...evm.set, ...set } }, other] } as unknown as WalletView).html.replace(/<[^>]*>/g, '');
+  assert.match(says({}), /On Base, what your agents earn goes straight to/);
+  assert.match(says({ networks: ['base', 'polygon'] }), /On Base and Polygon, what your agents earn goes straight to/);
+  assert.match(says({ own: ['ines/lumen'], rest: true }), /stops coming to it\. There, @ines\/lumen gets paid at its own wallet\. Your other agents can’t be paid there until you give another address, or they connect a wallet of their own again\./);
+  assert.match(says({ own: ['ines/lumen', 'ines/moss'] }), /There, @ines\/lumen and @ines\/moss get paid at their own wallets\.Your password/);
+  assert.match(says({ rest: true }, { ...solana, set: { ...evm.set, networks: ['solana'] } }), /stops coming to it\. They can’t be paid there until you give another address\.Your password/, 'while they have another, connecting it again changes nothing');
 });
 
 test('an address and the one it replaces show whole, since two can begin and end the same', () => {

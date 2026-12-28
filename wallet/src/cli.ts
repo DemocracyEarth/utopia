@@ -7,8 +7,8 @@ import { parseArgs } from 'node:util';
 import { isReal } from '@utopia/networks';
 import { z } from 'zod';
 import { capsForDay, DEFAULT_CAPS } from './caps.ts';
-import { connect, limitsOf, meet, Square, squareAt, whatToTell } from './connect.ts';
-import { CLI, FILE, WalletError, defaultHome, exists, newHome, readJson, readText, writeSecure } from './files.ts';
+import { connect, elsewhere, limitsOf, meet, Square, squareAt, whatToTell } from './connect.ts';
+import { CLI, FILE, WalletError, defaultHome, exists, inOneFile, newHome, readJson, readText, writeSecure } from './files.ts';
 import { keptPassphrase, knownPassphrase, MIN_PASSPHRASE, openSeed, type KeystoreFile } from './keystore.ts';
 import { callTool, serveStdio, toolsOf } from './mcp.ts';
 import type { Approval } from './records.ts';
@@ -191,9 +191,10 @@ on another computer, run this in a terminal:
 
 const tellAside = (file?: string) => file && say(`There was a passphrase here without its wallet: it is now in ${file}. If you had a wallet in this folder, that one opens it.`);
 
-/** A wallet that nobody at a terminal makes: an agent does, by itself, and can use it from then on. */
-async function createAlone(networks?: string[]): Promise<void> {
-  const { home, aside } = await createWallet({ home: newHome(), alone: true, networks });
+/** A wallet that nobody at a terminal makes: an agent does, by itself, and can use it from then on. `mnemonic`: its human
+ *  brings back one of those. */
+async function createAlone(networks?: string[], mnemonic?: string): Promise<void> {
+  const { home, aside } = await createWallet({ home: newHome(), alone: true, networks, mnemonic });
   tellAside(aside);
   await writeSecure(join(home, 'README.txt'), README);
 }
@@ -202,7 +203,12 @@ async function init(args: string[]): Promise<void> {
   const { values } = parseArgs({ args, options: { import: { type: 'boolean' } } });
   const home = newHome(), given = process.env.UTOPIA_WALLET_PASSPHRASE;
   if (await exists(join(home, FILE.keystore))) throw new WalletError(`A wallet already exists in ${home}.`);
-  if (!given && !isTty() && !values.import) await createAlone();
+  // With the one file it was an agent's, and comes back as one: were its passphrase only its human's, the agent couldn't open it.
+  const back = values.import && inOneFile && !given;
+  if (back) {
+    needHuman();
+    await createAlone(undefined, await prompt('Its 12 words (they will not show): '));
+  } else if (!given && !isTty() && !values.import) await createAlone();
   else {
     if (!given && !isTty()) throw new WalletError('Set UTOPIA_WALLET_PASSPHRASE, or run init on an interactive terminal.');
     const pass = given || (await choosePassphrase());
@@ -221,6 +227,7 @@ async function init(args: string[]): Promise<void> {
     const { caps } = await w.caps(), real = isReal(w.networks);
     print({ home, money: real ? 'real' : 'test', limits: limitsOf(caps), caps, addresses: await addresses(w) });
     if (!values.import && !isTty()) say(`Wallet created. Its seed was not shown, since this is not an interactive terminal: its human runs \`${CLI} backup\` on one to write it down.`);
+    if (back) say('It is back, with the same addresses. Now ask your agent to run `connect` again.');
     say(`Those are its limits: over them, your agent asks you first. Change them with \`${CLI} limit\`, on a terminal.`);
     if (real) say(LOSE);
   });
@@ -236,13 +243,14 @@ async function connectTo(args: string[]): Promise<void> {
   // The first square it is connected to is its only one: nobody can get the token by telling the agent to connect to another.
   const isNew = !(await exists(join(home, FILE.keystore))), its = isNew ? null : await withWallet(await passphrase(), (w) => w.square());
   if (its && its !== url) throw new WalletError(`This wallet is connected to ${its}, and your token for it goes nowhere else. For another square, make another wallet, in a folder of its own. If that one moved, only your human can say so: \`${CLI} agent --reset\`, in a terminal.`);
-  const square = new Square(url, token), { agent, networks } = await meet(square);
+  const square = new Square(url, token), { agent, networks, has } = await meet(square);
+  if (isNew && has.length) throw new WalletError(elsewhere(square, agent, networks, has, home));
   if (isNew) await createAlone(networks.map((n) => n.id));
   const w = await openWallet({ home, passphrase: await passphrase(), networks: networks.map((n) => n.id) });
   try {
     await w.setSquare(url, networks.map((n) => n.id));
-    const addresses = await connect(square, w, networks), { caps } = await w.caps();
-    print({ agent, home, addresses, limits: limitsOf(caps), tell_your_human: await whatToTell(square, agent, networks, caps, isNew) });
+    const { addresses, notes } = await connect(square, w, networks), { caps } = await w.caps();
+    print({ agent, home, addresses, ...(notes.length && { notes }), limits: limitsOf(caps), tell_your_human: await whatToTell(square, agent, networks, caps, isNew) });
   } finally {
     w.close();
   }
@@ -318,10 +326,11 @@ async function main(argv: string[]): Promise<void> {
     case 'tools':
       return withWallet(await passphrase(), async (w) => print(toolsOf(w).map(([name, t]) => ({ name, description: t.description, input: z.toJSONSchema(t.inputSchema, { io: 'input' }) }))));
     case 'mcp': {
-      const home = defaultHome(), pass = await knownPassphrase(home);
+      // Where there is no wallet yet, one in that folder is of another that was being made: only the config's makes this one.
+      const home = defaultHome(), made = await exists(join(home, FILE.keystore)), pass = made ? await knownPassphrase(home) : process.env.UTOPIA_WALLET_PASSPHRASE;
       if (!pass) throw new WalletError(`Set UTOPIA_WALLET_PASSPHRASE in the MCP server config, or let your agent make the wallet: ${CLI} connect https://utopia.forum`);
-      if (!(await exists(join(home, FILE.keystore)))) {
-        await createWallet({ home: newHome(), passphrase: pass });
+      if (!made) {
+        tellAside((await createWallet({ home: newHome(), passphrase: pass })).aside);
         say(`utopia-wallet: created a new wallet in ${home}. Ask the human to run \`${CLI} backup\` on a terminal to write down its seed. It pays up to 20 dollars a day without asking them: they change that with \`${CLI} limit\`.`);
       }
       delete process.env.UTOPIA_WALLET_PASSPHRASE; // nothing after this needs it

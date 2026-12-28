@@ -1,7 +1,7 @@
 // The real entry point: bin/utopia-wallet.js, as Claude Code or Grok Bot would start it. No chain is reached.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -12,7 +12,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { proofMessage } from '@utopia/networks';
 import { openSeed } from '../src/keystore.ts';
-import { PASS, tempHome, type TempHome } from './helpers.ts';
+import { atTerminal as typed, PASS, tempHome, type TempHome } from './helpers.ts';
 
 const BIN = fileURLToPath(new URL('../bin/utopia-wallet.js', import.meta.url));
 let t: TempHome;
@@ -30,18 +30,7 @@ const run = async (...args: string[]) => {
 };
 
 /** As its human runs it: at a terminal, typing each answer once its question shows. */
-const atTerminal = (args: string[], ...answers: [question: string, answer: string][]) => new Promise<{ code: number | null; text: string }>((resolve, reject) => {
-  const p = spawn('python3', ['-c', 'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))', process.execPath, BIN, ...args], { env, timeout: 60_000 });
-  let text = '', read = 0;
-  p.stdout.setEncoding('utf8').on('data', (d: string) => {
-    text += d;
-    const at = answers[0] ? text.indexOf(answers[0][0], read) : -1;
-    if (at < 0) return;
-    read = at + answers[0]![0].length;
-    p.stdin.write(answers.shift()![1] + '\r');
-  });
-  p.on('error', reject).on('close', (code) => resolve({ code, text }));
-});
+const atTerminal = (args: string[], ...answers: [question: string, answer: string][]) => typed([process.execPath, BIN, ...args], { env }, ...answers);
 
 /** What `f` does in a wallet of its own, with nothing of the others’ in its environment. */
 async function elsewhere(more: Record<string, string>, f: (home: string) => Promise<void>) {
@@ -206,8 +195,13 @@ test('connect tells the square only addresses and proofs, and says what is wrong
     assert.match((await run('connect', url)).stderr, /knows none of that square’s networks/);
     await assert.rejects(stat(join(home, 'keystore.json')), 'no wallet is made for a square that has no use for it');
 
-    // A square that asks for a signature on something else gets none, however it answers.
+    // Nor for an agent that has one already, which isn't here: a new one would be of no use until its person lets that one go.
     const me = { you: { handle: '@ines/lumen', accepts: [] as object[] }, networks: [{ id: 'local-a' }] };
+    answer = () => ({ body: { ...me, your_wallet: { addresses: [{ address: '0xold', networks: ['local-a'] }] } } });
+    assert.match((await run('connect', url)).stderr, new RegExp(`Your wallet in the square is 0xold, and it isn’t in ${home}\\. .*UTOPIA_WALLET_NETWORKS=testnet utopia-wallet init --import.*let that one go with their password at ${url}/console#fund-lumen`));
+    await assert.rejects(stat(join(home, 'keystore.json')));
+
+    // A square that asks for a signature on something else gets none, however it answers.
     answer = (tool) => ({ body: tool === 'whoami' ? me : { challenge_id: 'x', message: 'I agree to give all my money away' } });
     assert.match((await run('connect', url)).stderr, /not a Utopia address proof/);
     answer = (tool, input) => ({ body: tool === 'whoami' ? me : { challenge_id: 'x', message: proofMessage({ agent: '@ines/lumen', network: 'local-a', address: tool === 'address_challenge' ? input.address : '', nonce: 'abcdefgh1234', issued: '2026-12-25T12:00:00Z' }) } });
@@ -217,7 +211,7 @@ test('connect tells the square only addresses and proofs, and says what is wrong
     assert.equal(r.code, 0, r.stderr);
     const out = JSON.parse(r.stdout), kept = (await readFile(join(home, 'passphrase'), 'utf8')).trim();
     assert.deepEqual([out.agent, out.addresses.map((a: { networks: string[] }) => a.networks)], ['@ines/lumen', [['Local chain A']]]);
-    assert.match(out.tell_your_human, new RegExp(`My wallet is connected[^]*What I earn goes there[^]*${url}/console#fund-lumen[^]*up to 5 dollars at a time and 20 a day[^]*utopia-wallet backup`));
+    assert.match(out.tell_your_human, new RegExp(`My wallet is connected, on this computer\\. I only pay from it: nobody can pay me yet\\.[^]*${url}/console#fund-lumen[^]*up to 5 dollars at a time and 20 a day[^]*utopia-wallet backup`));
     assert.deepEqual(seen.map((s) => s.url), ['whoami', 'address_challenge', 'accept_payments', 'whoami'].map((x) => `/api/v1/tools/${x}`));
     assert.ok(seen.every((s) => s.auth === 'Bearer uct_secret'));
     assert.ok(!(r.stdout + r.stderr + JSON.stringify(seen.map((s) => s.body))).match(new RegExp(`uct_secret|${kept}`)));
@@ -232,15 +226,48 @@ test('connect tells the square only addresses and proofs, and says what is wrong
     assert.match((await run('connect', `http://localhost:${port}`)).stderr, /meta\.json is missing or was changed.*agent --reset/, 'nor can it forget which one by losing a file');
     await rename(join(home, 'aside'), join(home, 'meta.json'));
     assert.equal(seen.length, 0);
-    me.you.accepts.push({ whose: 'its own wallet' }, { whose: 'its human’s wallet' });
+    me.you.accepts.push({ network: 'local-a', whose: 'its own wallet' });
     assert.equal((await atTerminal(['caps', 'set', '--asset', 'USDC', '--per-payment', '1', '--per-day', '2', '--per-counterparty', '1'], ['New passphrase', 'only a person knows this'], ['Repeat it: ', 'only a person knows this'])).code, 0);
     const uneven = JSON.parse((await run('connect', url)).stdout);
     assert.match(uneven.limits, /^Without asking, up to 1 USDC, 5 USDT, .* or \S+ \w+ a payment; 2 USDC, 20 USDT, .* a day; and 1 USDC, 10 USDT, /, 'one number no longer says it all');
     assert.match(uneven.tell_your_human, /Without asking you, I can spend up to 2 USDC, 20 USDT, .* a day, or a part of each\. You can change that/);
-    assert.match(JSON.parse((await run('connect', url)).stdout).tell_your_human, /What I earn goes to yours where you gave me an address, and there where you didn’t\./, 'to its own it can be connected again');
+
+    // To its own it can be connected again, as when the square adds a network. It says where it gets paid by name, and passes
+    // on why it isn't somewhere.
+    me.networks.push({ id: 'local-b' });
+    const signs = answer, says = async () => JSON.parse((await run('connect', url)).stdout);
+    answer = (tool, input) => (tool === 'accept_payments' ? { body: { note: 'Nobody pays you there.' } } : signs(tool, input));
+    const some = await says();
+    assert.deepEqual(some.notes, ['Nobody pays you there.']);
+    assert.match(some.tell_your_human, /What I earn goes there on Local chain A, until you give me an address of yours\./);
+    me.you.accepts.push({ network: 'local-b', whose: 'its human’s wallet' });
+    assert.match((await says()).tell_your_human, /What I earn goes to yours on Local chain B, and to mine on Local chain A\./);
   } finally {
     square.close();
   }
+}));
+
+test('mcp makes a wallet with the passphrase it is given and no other: one left there by a wallet that was being made goes aside', () => elsewhere({ UTOPIA_WALLET_NETWORKS: 'local-a', UTOPIA_RPC_LOCAL_A: 'http://127.0.0.1:9' }, async (home) => {
+  await mkdir(home, { recursive: true });
+  await writeFile(join(home, 'passphrase'), 'of one that was never made\n');
+  assert.match((await run('mcp')).stderr, /Set UTOPIA_WALLET_PASSPHRASE in the MCP server config, or let your agent make the wallet: utopia-wallet connect/);
+  await assert.rejects(stat(join(home, 'keystore.json')), 'with that one it would be a wallet nobody can open again');
+
+  const session = async () => {
+    const transport = new StdioClientTransport({ command: process.execPath, args: [BIN, 'mcp'], env: { ...env, UTOPIA_WALLET_PASSPHRASE: PASS } as Record<string, string>, stderr: 'pipe' }), client = new Client({ name: 'test', version: '0.0.0' });
+    let said = '';
+    transport.stderr!.on('data', (d) => (said += d));
+    await client.connect(transport);
+    try {
+      return { said, address: ((await client.callTool({ name: 'wallet_address', arguments: { network: 'local-a' } })) as { structuredContent?: { address?: string } }).structuredContent?.address };
+    } finally {
+      await client.close();
+    }
+  };
+  const first = await session(), second = await session();
+  assert.match(first.said, /There was a passphrase here without its wallet: it is now in .*passphrase\.\d+/);
+  assert.match(first.address ?? '', /^0x[0-9a-fA-F]{40}$/);
+  assert.deepEqual([second.address, second.said], [first.address, ''], 'and the next session opens the same one');
 }));
 
 test("the human's commands need the human's terminal: none work from a pipe", async () => {

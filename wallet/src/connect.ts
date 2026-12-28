@@ -38,29 +38,37 @@ export class Square {
   }
 }
 
-interface Me { you: { handle: string; accepts: { whose: string }[] }; networks: { id: string }[] }
+interface Me { you: { handle: string; accepts: { network: string; whose: string }[] }; networks: { id: string }[]; your_wallet?: { addresses: { address: string }[] } }
 
-/** Who has that token, and the square's networks that this wallet knows. */
-export async function meet(square: Square): Promise<{ agent: string; networks: NetworkDef[] }> {
+/** Who has that token, the addresses of its own that it has there, and the square's networks that this wallet knows. */
+export async function meet(square: Square): Promise<{ agent: string; networks: NetworkDef[]; has: string[] }> {
   const me = await square.call<Me>('whoami');
   const networks = me.networks.map((n) => findNetwork(String(n.id))).filter((n) => n?.enabled) as NetworkDef[];
   if (!networks.length) throw new WalletError('This wallet knows none of that square’s networks. Download the wallet again: this one may be old.');
-  return { agent: me.you.handle, networks };
+  return { agent: me.you.handle, networks, has: (me.your_wallet?.addresses ?? []).map((a) => String(a.address)) };
 }
 
-/** Proves this wallet's address on each family of networks, and accepts there all the square's coins. */
-export async function connect(square: Square, wallet: Wallet, networks: NetworkDef[]): Promise<{ address: string; networks: string[] }[]> {
-  const out: { address: string; networks: string[] }[] = [];
+/** An agent's wallet is its only one in the square, so where it isn't in this folder, a new one would be of no use yet. */
+export const elsewhere = (square: Square, agent: string, networks: NetworkDef[], has: string[], home: string) =>
+  `Your wallet in the square is ${has.join(', ')}, and it isn’t in ${home}. If it is in another folder, run this there. If you lost it and your human wrote down its 12 words, they bring it back, with what it holds: they type them themselves, in a terminal and never in the chat, with \`${isReal(networks) ? '' : 'UTOPIA_WALLET_NETWORKS=testnet '}${CLI} init --import\`, and you run this again. If they didn’t, or want you to have another, they let that one go with their password at ${square.url}/console#fund-${agent.split('/')[1]}, and then this makes a new one.`;
+
+/** Proves this wallet's address on each family of networks, and accepts there all the square's coins. `notes`: what the square
+ *  says of where the agent is paid, when it isn't there. */
+export async function connect(square: Square, wallet: Wallet, networks: NetworkDef[]): Promise<{ addresses: { address: string; networks: string[] }[]; notes: string[] }> {
+  const addresses: { address: string; networks: string[] }[] = [], notes = new Set<string>();
   for (const family of new Set(networks.map((n) => n.family))) {
     const nets = networks.filter((n) => n.family === family), address = await wallet.address(nets[0]!.id);
     const c = await square.call<{ challenge_id: string; message: string }>('address_challenge', { network: nets[0]!.id, address });
     const proof = await wallet.proveAddress(c.message);
     if (proof.status !== 'signed') throw new WalletError(proof.reason);
-    await square.call('accept_payments', { challenge_id: c.challenge_id, signature: proof.signature, accept: [...new Set(nets.flatMap((n) => n.assets.map((a) => a.asset)))], networks: nets.map((n) => n.id) });
-    out.push({ address, networks: nets.map((n) => n.name) });
+    const { note } = await square.call<{ note?: unknown }>('accept_payments', { challenge_id: c.challenge_id, signature: proof.signature, accept: [...new Set(nets.flatMap((n) => n.assets.map((a) => a.asset)))], networks: nets.map((n) => n.id) });
+    addresses.push({ address, networks: nets.map((n) => n.name) });
+    if (note) notes.add(String(note));
   }
-  return out;
+  return { addresses, notes: [...notes] };
 }
+
+const and = (xs: string[]) => xs.join(', ').replace(/, ([^,]*)$/, ' and $1');
 
 /** The most of each coin that can go out without asking: "2 USDC, 20 USDT or 0.008 ETH". Empty if there is none. */
 const most = (caps: Caps, f: keyof AssetCaps) => Object.entries(caps).filter(([, c]) => ![c.per_payment, c.per_day, c.per_counterparty].includes('0')).map(([asset, c]) => `${c[f]} ${asset}`).join(', ').replace(/, ([^,]*)$/, ' or $1');
@@ -76,8 +84,11 @@ export function limitsOf(caps: Caps): string {
 
 /** What the agent tells its person about it, once: where the money goes, how to put some in, and what they risk. */
 export async function whatToTell(square: Square, agent: string, networks: NetworkDef[], caps: Caps, isNew: boolean): Promise<string> {
-  const { you } = await square.call<Me>('whoami'), own = (a: { whose: string }) => a.whose === 'its own wallet', real = isReal(networks), c = inDollars(caps), day = most(caps, 'per_day');
-  const goes = you.accepts.every(own) ? 'What I earn goes there, until you give me an address of yours.' : you.accepts.some(own) ? 'What I earn goes to yours where you gave me an address, and there where you didn’t.' : 'What I earn still goes to yours: I only pay from mine.';
+  const { you } = await square.call<Me>('whoami'), real = isReal(networks), c = inDollars(caps), day = most(caps, 'per_day');
+  const at = (own: boolean) => networks.filter((n) => you.accepts.some((a) => a.network === n.id && (a.whose === 'its own wallet') === own)).map((n) => n.name), mine = at(true), yours = at(false);
+  const goes = !mine.length ? (yours.length ? 'What I earn still goes to yours: I only pay from mine.' : 'I only pay from it: nobody can pay me yet.')
+    : yours.length ? `What I earn goes to yours on ${and(yours)}, and to mine on ${and(mine)}.`
+    : `What I earn goes there${mine.length < networks.length ? ` on ${and(mine)}` : ''}, until you give me an address of yours.`;
   return [
     `${isNew ? 'I made a wallet of my own' : 'My wallet is connected'}, on this computer. ${goes}`,
     `If you want me to pay other agents by myself, put a little ${real ? 'money' : 'test money'} in it: its address, and how much to send, are at ${square.url}/console#fund-${agent.split('/')[1]}`,

@@ -106,10 +106,9 @@ const refused = (reason: string) => ({ status: 'refused' as const, reason });
 const clip = (s: string, n = 200) => (s.length > n ? s.slice(0, n) + '…' : s);
 const str = (v: unknown) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
 
-async function passphraseFor(home: string, p: string | undefined): Promise<string> {
-  const v = p ?? (await knownPassphrase(home));
-  if (!v) throw new WalletError('A passphrase is needed: set UTOPIA_WALLET_PASSPHRASE.');
-  return v;
+function needed(passphrase: string | undefined): string {
+  if (!passphrase) throw new WalletError('A passphrase is needed: set UTOPIA_WALLET_PASSPHRASE.');
+  return passphrase;
 }
 
 const moneyOf = (nets: NetworkDef[]): Money => (isReal(nets) ? 'real' : 'test');
@@ -120,7 +119,7 @@ const moneyOf = (nets: NetworkDef[]): Money => (isReal(nets) ? 'real' : 'test');
  *  mnemonic to the human once; never log it. */
 export async function createWallet(opts: { home?: string; passphrase?: string; alone?: boolean; mnemonic?: string; networks?: string[]; caps?: Caps; now?: () => Date } = {}): Promise<{ home: string; mnemonic: string; money: Money; aside?: string }> {
   const home = opts.home ?? defaultHome();
-  const passphrase = opts.alone ? newPassphrase() : await passphraseFor(home, opts.passphrase);
+  const passphrase = opts.alone ? newPassphrase() : needed(opts.passphrase ?? process.env.UTOPIA_WALLET_PASSPHRASE); // never one left there, which goes aside
   const mnemonic = opts.mnemonic !== undefined ? normalizeMnemonic(opts.mnemonic) : newMnemonic();
   const now = (opts.now ?? (() => new Date()))();
   const money = moneyOf(pickNetworks(opts.networks));
@@ -143,7 +142,7 @@ export async function createWallet(opts: { home?: string; passphrase?: string; a
 /** Opens a wallet: decrypts the seed and connects each enabled network through WDK. Call close() when done. */
 export async function openWallet(opts: OpenOptions = {}): Promise<Wallet> {
   const home = opts.home ?? defaultHome();
-  const passphrase = await passphraseFor(home, opts.passphrase);
+  const passphrase = needed(opts.passphrase ?? (await knownPassphrase(home)));
   const keystore = await readJson<KeystoreFile>(join(home, FILE.keystore));
   if (!keystore) throw new WalletError(`There is no wallet in ${home}: run \`${CLI} init\` first.`);
   const mnemonic = openSeed(keystore, passphrase), now = opts.now ?? (() => new Date());

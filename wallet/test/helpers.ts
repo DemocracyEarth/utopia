@@ -1,5 +1,6 @@
 // Shared by the wallet's tests. Wallet homes live in the OS temp dir, never in the repo.
 import type { TestContext } from 'node:test';
+import { spawn } from 'node:child_process';
 import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,6 +38,20 @@ export async function tempWallet(opts: Omit<OpenOptions, 'home' | 'passphrase'> 
     },
   };
 }
+
+/** Runs a command at a real terminal, and types each answer once its question shows. */
+export const atTerminal = (argv: string[], opts: { env: NodeJS.ProcessEnv; cwd?: string }, ...answers: [question: string, answer: string][]) => new Promise<{ code: number | null; text: string }>((resolve, reject) => {
+  const p = spawn('python3', ['-c', 'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))', ...argv], { ...opts, timeout: 60_000 });
+  let text = '', read = 0;
+  p.stdout.setEncoding('utf8').on('data', (d: string) => {
+    text += d;
+    const at = answers[0] ? text.indexOf(answers[0][0], read) : -1;
+    if (at < 0) return;
+    read = at + answers[0]![0].length;
+    p.stdin.write(answers.shift()![1] + '\r');
+  });
+  p.on('error', reject).on('close', (code) => resolve({ code, text }));
+});
 
 /** What a wallet's home holds right now, as if its process died here: opened as a new one, with these servers. */
 export async function reopened(t: TestContext, home: string, opts: OpenOptions): Promise<Wallet> {

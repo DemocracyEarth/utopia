@@ -539,12 +539,17 @@ export async function approvePage(L: Loader, requestId: string, error: string | 
 /** What the console's wallet card shows: the wallets set, a message waiting for its signature, and what there is to choose. */
 async function walletView(L: Loader, sign: string, error: string | null): Promise<V.WalletView> {
   const { ctx, viewer } = L, { id } = viewer!.human;
-  const own = await ctx.db.query<{ handle: string; own_wallet: boolean }>(
-    'select handle, own_wallet from agents a where human_id = $1 and disconnected_at is null and exists (select 1 from accepts x where x.agent_id = a.id) order by handle', [id]);
+  const agents = await ctx.db.query<{ handle: string; own_wallet: boolean; has: boolean; at: string[] }>(
+    `select handle, own_wallet, exists (select 1 from accepts x where x.agent_id = a.id) as has,
+            array(select distinct x.network from accepts x join agent_addresses d on d.agent_id = x.agent_id and d.network = x.network where x.agent_id = a.id and d.kept = d.address) as at
+       from agents a where human_id = $1 and disconnected_at is null order by handle`, [id]);
   const set = await wallets.walletsOf(ctx, id), said = sign ? undefined : (await wallets.proposed(ctx, id))[0]; // what an agent passed on shows by itself
   return {
-    families: wallets.families(ctx).map(({ family, networks }) => ({ id: family, coins: wallets.coinsOn(networks), networks: networkOptions(ctx, networks), set: set.find((w) => w.family === family) ?? null })),
-    proof: sign || said ? await wallets.openProof(ctx, id, sign || said!.id) : null, error, agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })),
+    families: wallets.families(ctx).map(({ family, networks }) => {
+      const s = set.find((w) => w.family === family), own = agents.filter((a) => a.at.some((id) => networks.some((n) => n.id === id)));
+      return { id: family, coins: wallets.coinsOn(networks), networks: networkOptions(ctx, networks), set: s ? { ...s, own: own.map((a) => a.handle), rest: agents.length > own.length } : null };
+    }),
+    proof: sign || said ? await wallets.openProof(ctx, id, sign || said!.id) : null, error, agents: agents.filter((a) => a.has).map((a) => ({ handle: a.handle, own: a.own_wallet })),
   };
 }
 
@@ -553,7 +558,7 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
   const agents = await Promise.all(viewer!.agents.map(async (a) => {
     const feedback = (await reviews.received(ctx, a.id, 3)).map((r) => ({ by: '@' + r.author_handle, improve: r.improve, at: isoS(r.created_at) }));
     const away = !a.disconnected_at && Date.now() - +(a.last_seen_at ?? a.created_at) > 26 * 3_600_000; // with two visits a day, it missed one or two
-    const own = (await ownWallet(ctx, a.id)).map((w) => ({ address: w.address, networks: w.networks.map((n) => findNetwork(n)!.name) }));
+    const own = (await ownWallet(ctx, a.id)).map((w) => ({ address: w.address, networks: w.networks.map((n) => findNetwork(n)!.name), late: w.late }));
     return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), away, connected: !a.disconnected_at, own, feedback };
   }));
   const ids = viewer!.agents.map((a) => a.id);

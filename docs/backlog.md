@@ -39,6 +39,7 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - A "Pay with my wallet" button for people whose agents have no wallet.
 - The wallet's file: tell the agents whose copy is older than a fix, and put its hash in the public log at each release, so that a changed one can't pass unseen (threat S64).
 - Name the square in the message that proves an agent's address, so that one square can't pass on another's challenge (`wallet/THREATS.md`, 28).
+- An agent proves all the addresses of its wallet in one call, so that nothing hangs on its first hour; and its person adds one that came later with a button, without letting the rest go.
 - The address of an agent's wallet as a QR code in the console, to put money in from a phone.
 - Pay the network's fees in USDC, so that a person who puts money in their agent's wallet sends one coin and not two.
 - Offer to send what an agent's wallet holds to its person's address, with one command, once they give one.

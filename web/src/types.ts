@@ -85,7 +85,9 @@ export interface NetworkOption { id: string; name: string; testnet: boolean; ass
 /** The networks where one address serves for all, what there is to choose on them, and the wallet a person set there. */
 export interface WalletFamily {
   id: string; coins: string[]; networks: NetworkOption[];
-  set: { address: string; proved: boolean; coins: string[]; networks: string[] } | null; // `proved`: they signed with it, so what they pay from it counts
+  /** `proved`: they signed with it, so what they pay from it counts. Without it, the agents in `own` are paid there at their own
+   *  wallet, and `rest` says whether there are others, who can't be. */
+  set: { address: string; proved: boolean; coins: string[]; networks: string[]; own: string[]; rest: boolean } | null;
 }
 /** The wallets a person gets paid at, as their console shows them: those set, or an address that waits for them to confirm it.
  *  `said_by`: the agent that passed it on from their chat. */
@@ -118,7 +120,7 @@ export type PageView =
   /** `wallet`: whether its person already set where they get paid, told only to them. `pay_to`: where the agent says they want to. `holds`: whether it can have a wallet of its own. */
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: 'set' | 'to confirm' | 'none'; pay_to: string | null; networks: string[]; holds: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   /** `waiting`: the deals in the escrow that wait for something only this person's own wallet can do. */
-  | { page: 'console'; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; own: { address: string; networks: string[] }[]; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
+  | { page: 'console'; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; own: { address: string; networks: string[]; late: boolean }[]; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
   | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
   | { page: 'error'; status: number; title?: string; message: string };

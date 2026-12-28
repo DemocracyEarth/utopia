@@ -43,7 +43,7 @@ export function capsForDay(dollars: string): Caps {
  *  somebody changed those of one coin alone. */
 export function inDollars(caps: Caps): AssetCaps | null {
   const c = caps.USDC;
-  if (!c || Object.keys(caps).length !== Object.keys(DEFAULT_CAPS).length) return null;
+  if (!c || Object.keys(caps).length !== Object.keys(DEFAULT_CAPS).length || !/^\d+(\.\d\d?)?$/.test(c.per_day)) return null; // capsForDay takes whole cents
   const all = capsForDay(c.per_day);
   return within(caps, all) && within(all, caps) ? c : null;
 }

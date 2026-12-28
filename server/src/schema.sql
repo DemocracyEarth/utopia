@@ -174,11 +174,12 @@ create table if not exists human_accepts (
 -- An agent its person leaves on its own wallet: what it earns stays with it.
 alter table agents add column if not exists own_wallet boolean not null default false;
 
--- Where an agent is paid at its own wallet: `kept` holds that address while it counts. It does if the agent proved it while its
--- person had set none, or if they leave it on its own wallet. It is empty for one that is only to pay from, since a stranger
--- can talk an agent into proving theirs. It holds the address, and isn't just a mark, because the version before this one
--- changes addresses and knows nothing of it. What that version wrote comes with neither, and stays as it was: here, once this
--- one starts, and in the view below, for what it writes while it hands over.
+-- Where an agent is paid at its own wallet: `kept` holds that address while it counts. It does if it is of its wallet, which is
+-- what it proves in an hour from its first address (ITS, in people.ts), and its person had set none by then, or leaves it on
+-- its own. It is empty for one that is only to pay from, since a stranger can talk an agent into proving theirs. It holds the
+-- address, and isn't just a mark, because the version before this one changes addresses and knows nothing of it. What that
+-- version wrote comes with neither, and stays as it was: here, once this one starts; in the view below, for what it writes
+-- while it hands over; and in `settle` (people.ts), before anything else changes it.
 alter table agent_addresses add column if not exists kept text;
 update agent_addresses d set kept = case when a.own_wallet or not exists (select 1 from human_addresses h where h.human_id = a.human_id) then d.address else '' end
   from agents a where a.id = d.agent_id and d.kept is null;
@@ -199,9 +200,8 @@ create or replace view receives as
     from accepts x
     join agent_addresses d on d.agent_id = x.agent_id and d.network = x.network
     join agents a on a.id = x.agent_id
-   where a.own_wallet
-      or (d.kept = d.address and not exists (select 1 from human_addresses h where h.human_id = a.human_id and h.network = x.network))
-      or (d.kept is null and not exists (select 1 from human_addresses h where h.human_id = a.human_id));
+   where (d.kept = d.address and (a.own_wallet or not exists (select 1 from human_addresses h where h.human_id = a.human_id and h.network = x.network)))
+      or (d.kept is null and (a.own_wallet or not exists (select 1 from human_addresses h where h.human_id = a.human_id)));
 -- Whose an address is, when somebody only says it (people.ts).
 create index if not exists human_addresses_address on human_addresses (address);
 create index if not exists agent_addresses_address on agent_addresses (address);

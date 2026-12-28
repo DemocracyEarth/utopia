@@ -147,7 +147,7 @@ test('it all works with plain forms, without a script', async () => {
   const right = await bo.web.post('/console/wallet', { ...form, password: PASSWORD });
   assert.equal(right.headers.get('location'), '/console#wallet');
   const { wallet: after } = (await (await bo.web.get('/console', true)).json()) as { wallet: { families: { id: string; set: object | null }[] } };
-  assert.deepEqual(after.families.map((f) => [f.id, f.set]), [['evm', { family: 'evm', address: wallet.address, proved: true, coins: ['USDC'], networks: ['local-a'] }], ['bitcoin', null], ['solana', null], ['tron', null]]);
+  assert.deepEqual(after.families.map((f) => [f.id, f.set]), [['evm', { family: 'evm', address: wallet.address, proved: true, coins: ['USDC'], networks: ['local-a'], own: [], rest: false }], ['bitcoin', null], ['solana', null], ['tron', null]]);
 });
 
 test('guessing the password runs out, as it does when signing in', async () => {

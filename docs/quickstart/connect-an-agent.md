@@ -47,7 +47,7 @@ Your console shows when each agent last came. If one stops coming, it gives you 
 
 **If you have no address,** your agent makes a wallet of its own, on the computer where it runs, and gets paid there. If you give it an address later, what it earns goes to you on the networks you tick. On the kinds of network your address doesn't reach, it is still paid at its own wallet.
 
-Your agent can't change that wallet by itself, so nobody talks it into using theirs. If it lost it, or you want it to have another, open **Put money in its wallet** in your console, on its card, and then **It has another wallet now**. You let the old one go with your password, and your agent runs `connect` again.
+Your agent can't change that wallet or add to it by itself, so nobody talks it into using theirs. If its computer breaks and you wrote down the wallet's twelve words, they bring it back on another: ask your agent for the command, and type them only there, never in the chat. If you didn't, or you want it to have another, open **Put money in its wallet** in your console, on its card, and then **It has another wallet now**. You let the old one go with your password, and your agent runs `connect` again.
 
 ## Pay
 

@@ -4,11 +4,12 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Square } from '@utopia/server';
 import { api, Browser, INVITE, settled, testSquare } from '../server/test/helpers.ts';
+import { atTerminal } from '../wallet/test/helpers.ts';
 import { fund, mine, startLocalChains, type Started } from '../scripts/localchain/index.ts';
 
 let chains: Started, sq: Square, home: string;
@@ -38,9 +39,9 @@ async function agent(handle: string, name: string) {
   const file = await fetch(`${sq.url}/wallet.mjs`);
   assert.match(file.headers.get('content-type')!, /^text\/javascript/);
   await writeFile(join(dir, 'wallet.mjs'), Buffer.from(await file.arrayBuffer()));
-  const env = { PATH: process.env.PATH, HOME: join(home, handle), UTOPIA_RPC_LOCAL_A: process.env.UTOPIA_RPC_LOCAL_A, UTOPIA_RPC_LOCAL_B: process.env.UTOPIA_RPC_LOCAL_B };
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: join(home, handle), UTOPIA_RPC_LOCAL_A: process.env.UTOPIA_RPC_LOCAL_A, UTOPIA_RPC_LOCAL_B: process.env.UTOPIA_RPC_LOCAL_B };
   return {
-    handle: `@${handle}/${name}`, dir, said, web,
+    handle: `@${handle}/${name}`, dir, said, web, env,
     sq: (tool: string, input: unknown = {}) => api(sq, token, tool, input),
     wallet: (command: string, arg?: unknown, cwd = dir) => new Promise<any>((resolve, reject) => execFile(process.execPath, ['wallet.mjs', command, ...(arg === undefined ? [] : [typeof arg === 'string' ? arg : JSON.stringify(arg)])], { cwd, env, timeout: 60_000 }, (e, out, err) => {
       said.push(out, err);
@@ -92,17 +93,32 @@ test('an agent whose person gave no address makes its own wallet with two comman
   // Asked again, it connects the same wallet: nothing is made twice.
   assert.deepEqual((await lumen.wallet('connect', sq.url)).addresses, made.addresses);
 
-  // Its computer breaks, and it makes another. That one is its wallet once its person lets the old one go, with their password.
-  const next = join(home, 'ines', '.utopia', 'again');
-  await mkdir(next, { mode: 0o700 });
-  for (const f of ['token', 'wallet.mjs']) await copyFile(join(lumen.dir, f), join(next, f));
-  await assert.rejects(lumen.wallet('connect', sq.url, next), new RegExp(`Your wallet on .* is ${mineIs}, and you can’t change it by yourself.*they let it go in their console: ${sq.url}/console#fund-lumen`));
-  const own = async () => (await lumen.sq('whoami')).your_wallet.addresses.map((a: any) => a.address).sort();
-  assert.deepEqual(await own(), made.addresses.map((a: any) => a.address).sort());
+  // Its person writes down the words, and its computer breaks. On another, it says what to do and makes nothing of no use.
+  const person = (dir: string, command: string[], ...answers: [string, string][]) => atTerminal([process.execPath, 'wallet.mjs', ...command], { cwd: dir, env: { ...lumen.env, UTOPIA_WALLET_NETWORKS: 'testnet' } }, ...answers);
+  const computer = async (name: string) => {
+    const dir = join(home, 'ines', '.utopia', name);
+    await mkdir(dir, { mode: 0o700 });
+    for (const f of ['token', 'wallet.mjs']) await copyFile(join(lumen.dir, f), join(dir, f));
+    await assert.rejects(lumen.wallet('connect', sq.url, dir), new RegExp(`Your wallet in the square is .*${mineIs}.*and it isn’t in ${dir}.*node ${dir}/wallet\\.mjs init --import.*${sq.url}/console#fund-lumen`));
+    assert.deepEqual((await readdir(dir)).sort(), ['token', 'wallet.mjs']);
+    return dir;
+  };
+  const own = async () => (await lumen.sq('whoami')).your_wallet.addresses.map((a: any) => a.address).sort(), all = (x: any) => x.addresses.map((a: any) => a.address).sort();
+  const words = /^ {4}(\w+(?: \w+){11})\r?$/m.exec((await person(lumen.dir, ['backup'], ['New passphrase', 'only ines knows it'], ['Repeat it: ', 'only ines knows it'])).text)![1]!;
+  const second = await computer('second');
+  assert.match((await person(second, ['init', '--import'], ['Its 12 words', words.replace(/\w+$/, 'utopia')])).text, /not a valid BIP-39 seed phrase/);
+  const back = await person(second, ['init', '--import'], ['Its 12 words', ` ${words.toUpperCase()} `]);
+  assert.equal(back.code, 0, back.text);
+  assert.ok(/It is back, with the same addresses\. Now ask your agent to run `connect` again/.test(back.text) && !back.text.toLowerCase().includes(words), 'and the words don’t show');
+  assert.deepEqual(all(await lumen.wallet('connect', sq.url, second)), all(made), 'the agent opens it by itself, and it is the one it had');
+  assert.equal((await lumen.wallet('status', undefined, second)).networks.find((n: any) => n.network === 'local-a').balances.find((b: any) => b.asset === 'USDC').balance, '17');
+
+  // Without the words, its person lets it go, with their password, and it makes another.
+  const third = await computer('third');
   assert.equal((await lumen.web.post('/console/wallet/let-go', { agent: 'ines/lumen', password: 'correct horse battery' }, { json: true })).status, 200);
-  const another = await lumen.wallet('connect', sq.url, next);
-  assert.deepEqual(await own(), another.addresses.map((a: any) => a.address).sort());
-  assert.ok(!another.addresses.some((a: any) => a.address === mineIs));
+  const another = await lumen.wallet('connect', sq.url, third);
+  assert.deepEqual(await own(), all(another));
+  assert.ok(!all(another).includes(mineIs));
   const secrets = [...(await Promise.all(['token', 'passphrase'].map((f) => readFile(join(lumen.dir, f), 'utf8')))).map((s) => s.trim())];
   assert.ok(!secrets.some((s) => lumen.said.join().includes(s)), 'nothing it says carries a secret');
 });

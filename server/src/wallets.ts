@@ -9,7 +9,7 @@ import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
 import { bad, conflict, newId } from './core.ts';
 import type { Db } from './db.ts';
-import { humanHandle, isAnothers, noLonger, signedFor, stillIn, type AgentRow, type HumanRow } from './people.ts';
+import { humanHandle, isAnothers, ITS, noLonger, settle, signedFor, stillIn, type AgentRow, type HumanRow } from './people.ts';
 
 const MINUTES = 15;
 /** What an agent passed on waits longer: its person may see their chat only later. */
@@ -160,9 +160,10 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
     // Honored once, even if the same signature arrives twice at the same time.
     if (p && !(await db.one('update address_challenges set used_at = now() where id = $1 and used_at is null returning id', [p.id]))) throw bad('That message was already used. Start again.');
     if (p) await forget(db, humanId, p.family); // they decided: what an agent said before no longer waits
-    // The agents they leave on their own wallet, or did until now, are paid at what they have there, also once this changes.
+    // The agents they leave on their own wallet from now on are paid at all of it, also once this changes.
     await db.query('select 1 from agents where human_id = $1 order by id for update', [humanId]);
-    await db.query('update agent_addresses d set kept = d.address from agents a where a.id = d.agent_id and a.human_id = $1 and (a.own_wallet or a.handle = any($2))', [humanId, input.own]);
+    await settle(db, humanId);
+    await db.query(`update agent_addresses d set kept = d.address from agents a where a.id = d.agent_id and a.human_id = $1 and not a.own_wallet and a.handle = any($2) and ${ITS}`, [humanId, input.own]);
     if (proved) await signedFor(db, address, humanId);
     // The address on every network of the family, since the person may pay from any; the coins only where they want them.
     for (const n of nets) {
@@ -174,7 +175,8 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
     }
     await db.query('delete from human_accepts where human_id = $1 and network = any($2)', [humanId, nets.map((n) => n.id)]);
     for (const t of takes) await db.query('insert into human_accepts (human_id, network, asset) values ($1, $2, $3)', [humanId, t.network, t.asset]);
-    await db.query(`update agents set own_wallet = handle = any($2), let_go = '{}' where human_id = $1`, [humanId, input.own]);
+    // On this kind of network they said what they want: one they let go of there no longer waits for the next.
+    await db.query('update agents set own_wallet = handle = any($2), let_go = array(select unnest(let_go) except select unnest($3::text[])) where human_id = $1', [humanId, input.own, NETWORKS.filter((n) => n.family === family).map((n) => n.id)]);
     db.note('wallet.set', { who: '@' + who, networks: [...new Set(takes.map((t) => t.network))], coins: [...new Set(takes.map((t) => t.asset))] });
   });
 }
@@ -186,6 +188,7 @@ export async function removeWallet(ctx: Ctx, humanId: string, family: string, se
   const who = await humanHandle(ctx, humanId);
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
+    await settle(db, humanId);
     const had = await db.query<{ network: string }>('delete from human_addresses where human_id = $1 and network = any($2) returning network', [humanId, ids]); // in the order setWallet writes them
     await noLonger(db, humanId, who!, had.map((h) => h.network));
   });

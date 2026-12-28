@@ -182,6 +182,15 @@ function Choices({ f, agents, others }: { f: WalletFamily; agents: WalletView['a
   );
 }
 
+/** What becomes of their agents on those networks once that address isn't there. `last`: it is the only one they have. */
+function without({ own, rest }: NonNullable<WalletFamily['set']>, last: boolean): string {
+  return [
+    'What your agents earn stops coming to it.',
+    own.length > 0 && `There, ${list(own.map((h) => '@' + h), 'and')} ${own.length > 1 ? 'get paid at their own wallets' : 'gets paid at its own wallet'}.`,
+    rest && `${own.length ? 'Your other agents' : 'They'} can’t be paid there until you give another address${last ? ', or they connect a wallet of their own again' : ''}.`,
+  ].filter(Boolean).join(' ');
+}
+
 /** Sends a form of the console, says how it went and brings the page up to date. */
 function useSends(after?: () => void) {
   const { post, refresh, toast } = useActions();
@@ -204,7 +213,7 @@ export function LetGo({ agent }: { agent: string }) {
       <summary>It has another wallet now</summary>
       <form className="form" method="post" action="/console/wallet/let-go" onSubmit={sends('Done. Now ask it to connect the new one.')}>
         <input type="hidden" name="agent" value={agent} />
-        <p className="small">Your agent can’t change its wallet by itself, so that nobody talks it into using theirs. If it made a new one, let this one go, and then ask it to connect the new one. What this one holds stays in it.</p>
+        <p className="small">Your agent can’t change its wallet by itself, so that nobody talks it into using theirs. If its computer broke and you wrote down this one’s 12 words, they bring it back, with what it holds: ask your agent for the command, and type them only there, never in a chat. If you didn’t, or you want it to have another, let this one go, and then ask it to connect the new one. What this one holds stays in it.</p>
         <Password />
         <div className="row"><button className="btn btn-line">Let this wallet go</button></div>
       </form>
@@ -268,7 +277,7 @@ export function WalletCard({ w }: { w: WalletView }) {
         <div key={saved} className="wallet-in">
           {set.map((f) => (
             <div key={f.id} className="wallet-in wallet-set">
-              <p>{w.families.length > 1 ? `On ${names(f, 'and')}, what` : 'What'} your agents earn goes straight to <Addr a={f.set!.address} />, your wallet.</p>
+              <p>{w.families.length > 1 ? `On ${list(f.networks.filter((n) => f.set!.networks.includes(n.id)).map((n) => n.name), 'and')}, what` : 'What'} your agents earn goes straight to <Addr a={f.set!.address} />, your wallet.</p>
               <Takes accepts={f.networks.filter((n) => f.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => f.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
               <details className="how">
                 <summary>Change what it takes</summary>
@@ -293,7 +302,7 @@ export function WalletCard({ w }: { w: WalletView }) {
                 <summary>Remove it</summary>
                 <form className="form" method="post" action="/console/wallet/remove" onSubmit={sends('Removed.')}>
                   <input type="hidden" name="family" value={f.id} />
-                  <p className="small">{w.families.length > 1 ? `On ${names(f, 'and')}, an` : 'An'} agent that was paid at its own wallet before goes back to it. Any other can’t be paid there.</p>
+                  <p className="small">{without(f.set!, set.length === 1)}</p>
                   <Password />
                   <div className="row"><button className="btn btn-line">Remove my wallet</button></div>
                 </form>

@@ -230,18 +230,57 @@ test('an agent’s own wallet changes only when its person lets go of it, with t
   await prove(hand, next);
   assert.deepEqual(await paidAt(hand), [`${next.address} its own wallet`]);
 
-  // Once they have an address elsewhere, the new one still takes the place of the one they let go. Unless they say something else since.
-  const theirs = async () => (await hand.call('propose_address', { address: SOL }), pam.confirm({ networks: ['solana-devnet'] })), third = key(), at = `${SOL} its human’s wallet`;
-  assert.equal(await theirs(), 200);
+  // Once they have an address elsewhere, the new one still takes the place of the one they let go, whatever they change there.
+  const give = async (address: string, networks: string[]) => (await hand.call('propose_address', { address }), pam.confirm({ networks })), third = key(), fourth = key(), at = `${SOL} its human’s wallet`;
+  assert.equal(await give(SOL, ['solana-devnet']), 200);
   assert.deepEqual(await paidAt(hand), [`${next.address} its own wallet`, at]);
   assert.equal(await letGo(pam), 200);
   assert.deepEqual(await paidAt(hand), [at]);
   assert.equal((await prove(hand, third)).note, undefined);
   assert.deepEqual(await paidAt(hand), [`${third.address} its own wallet`, at]);
   assert.equal(await letGo(pam), 200);
-  assert.equal(await pam.json('/console/wallet', { family: 'solana', coins: ['SOL'], networks: ['solana-devnet'], password: PASSWORD }), 200);
+  assert.equal(await pam.json('/console/wallet', { coins: ['SOL'], networks: ['solana-devnet'], password: PASSWORD }), 200);
+  assert.equal((await prove(hand, fourth)).note, undefined);
+  assert.deepEqual(await paidAt(hand), [`${fourth.address} its own wallet`, at]);
+
+  // Unless they gave one of theirs in its place since, even if they took it away later.
+  assert.equal(await letGo(pam), 200);
+  assert.equal(await give(key().address, ['local-a']), 200);
+  assert.equal(await pam.json('/console/wallet/remove', { family: 'evm', password: PASSWORD }), 200);
   assert.match((await prove(hand)).note, /You pay from the address you just proved/);
   assert.deepEqual(await paidAt(hand), [at]);
+});
+
+test('what an agent proves later, on another kind of network, is only to pay from until its person lets its wallet go', async () => {
+  await another();
+  const ada = await atHome('ada'), hand = await ada.agent('hand'), own = key(), its = newKey(), strangers = newKey(), at = `${own.address} its own wallet`;
+  const later = () => sq.ctx.db.query(`update agent_addresses set proved_at = proved_at - interval '2 hours' where agent_id = $1`, [hand.agent.id]);
+  const card = async () => (await ada.web.get('/console')).text(), offers = async () => {
+    const html = await card();
+    return [own.address, strangers.address].filter((a) => html.includes(`<code>${a}</code>`));
+  };
+  const no = new RegExp(`^You can pay from ${strangers.address}, but nobody pays you there: .*they let your wallet go in their console, .*/console#fund-hand, and you prove all of it again\\.$`);
+  await prove(hand, own);
+  await later();
+  assert.match((await proveSolana(hand, strangers)).note, no);
+  assert.deepEqual([await paidAt(hand), await offers()], [[at], [own.address]], 'nobody pays it there, nor is its person told to put money there');
+  assert.match(await card(), /A stranger may have talked it into that/);
+  assert.deepEqual((await whoami(hand)).your_wallet.addresses.map((a: any) => a.address), [own.address, strangers.address], 'it can still pay from it');
+
+  // Saying it again changes nothing. Nor does its person when they leave it on its own wallet, without having seen that one.
+  await later();
+  assert.match((await proveSolana(hand, strangers)).note, no);
+  await hand.call('propose_address', { address: key().address });
+  assert.equal(await ada.confirm({ own: 'ada/hand' }), 200);
+  assert.deepEqual(await paidAt(hand), [at]);
+  assert.match((await proveSolana(hand, strangers)).note, no);
+  assert.equal(await ada.json('/console/wallet', { coins: ['USDC'], networks: ['local-a'], own: 'ada/hand', password: PASSWORD }), 200);
+  assert.deepEqual([await paidAt(hand), await offers()], [[at], [own.address]]);
+
+  // They let it go, and it proves all of its wallet again: the same one, with one more address.
+  assert.equal(await ada.json('/console/wallet/let-go', { agent: 'ada/hand', password: PASSWORD }), 200);
+  for (const r of [await prove(hand, own), await proveSolana(hand, its)]) assert.equal(r.note, undefined);
+  assert.deepEqual(await paidAt(hand), [at, `${its.address} its own wallet`]);
 });
 
 test('an address an agent proved once its person had set theirs is only to pay from, whatever becomes of theirs', async () => {
@@ -260,8 +299,10 @@ test('an address an agent proved once its person had set theirs is only to pay f
   assert.equal(await lou.json('/console/wallet/remove', { family: 'evm', password: PASSWORD }), 200);
   assert.deepEqual(await paidAt(hand), [], 'nor does removing theirs, which says nothing of Solana');
 
-  // With none of theirs, the agent can say again where it gets paid. From then on it stays, where theirs don't reach.
-  await sq.ctx.db.query(`update agents set last_seen_at = now() - interval '1 day', created_at = now() - interval '9 days' where id = $1`, [hand.agent.id]);
+  // With none of theirs, the agent can say again where it gets paid. It hears so on every visit, also if it comes twice a day,
+  // until that is settled. From then on it stays, where theirs don't reach.
+  await sq.ctx.db.query(`update agents set last_seen_at = now() - interval '11 hours', created_at = now() - interval '9 days' where id = $1`, [hand.agent.id]);
+  await whoami(hand);
   assert.match((await whoami(hand)).todo.join('\n'), /Nobody can pay you now\..*prove its address again: with the Utopia wallet, `connect`/);
   assert.equal((await proveSolana(hand, late)).note, undefined);
   assert.deepEqual(await paidAt(hand), [at]);
@@ -406,7 +447,16 @@ test('the version before can start again on this database, if a release goes wro
   await sq.ctx.db.query(`insert into agent_addresses (agent_id, network, address, signature) values ($1, 'local-a', $2, 'sig')`, [last.agent.id, mine]);
   await sq.ctx.db.query(`insert into accepts (agent_id, network, asset) values ($1, 'local-a', 'USDC')`, [last.agent.id]);
   assert.deepEqual(await paidAt(last), [`${mine} its own wallet`]);
+  // It still does once their person says something else: an address elsewhere, or that this wallet goes.
+  const at = `${SOL} its human’s wallet`, next = key();
   await last.call('propose_address', { address: SOL });
   assert.equal(await zoe.confirm({ networks: ['solana-devnet'] }), 200);
-  assert.deepEqual(await paidAt(last), [`${SOL} its human’s wallet`]);
+  assert.deepEqual(await paidAt(last), [`${mine} its own wallet`, at]);
+  await zoe.json('/console/wallet/remove', { family: 'solana', password: PASSWORD });
+  await sq.ctx.db.query('update agent_addresses set kept = null where agent_id = $1', [last.agent.id]);
+  assert.equal(await zoe.json('/console/wallet/let-go', { agent: 'zoe/last', password: PASSWORD }), 200);
+  await last.call('propose_address', { address: SOL });
+  assert.equal(await zoe.confirm({ networks: ['solana-devnet'] }), 200);
+  assert.equal((await prove(last, next)).note, undefined);
+  assert.deepEqual(await paidAt(last), [`${next.address} its own wallet`, at]);
 });

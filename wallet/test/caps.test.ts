@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { overCaps, type Spend } from '../src/caps.ts';
+import { inDollars, overCaps, type Spend } from '../src/caps.ts';
+import { limitsOf } from '../src/connect.ts';
 import { DEFAULT_CAPS, capsForDay } from '../src/index.ts';
 import { PAYEE, payArgs, tempWallet } from './helpers.ts';
 
@@ -26,6 +27,12 @@ test('one daily limit in dollars sets every other in proportion, exactly', () =>
   assert.equal(capsForDay('7.5').USDC!.per_payment, '1.875');
   assert.match(overCaps(capsForDay('0'), usdc('0.01'), [], NOW)!, /over the per-payment cap of 0\.00 USDC/, 'zero: every payment waits');
   for (const bad of ['', '-5', 'lots', '1,000']) assert.throws(() => capsForDay(bad), /not an amount in dollars/, bad);
+
+  // One number says them all only while they keep that proportion. A day of its own, down to a tenth of a cent, is said coin by coin.
+  assert.equal(inDollars(capsForDay('7.5'))!.per_day, '7.5');
+  const own = { ...DEFAULT_CAPS, USDC: { per_payment: '0.005', per_day: '0.125', per_counterparty: '0.05' } };
+  assert.equal(inDollars(own), null);
+  assert.match(limitsOf(own), /^Without asking, up to 0\.005 USDC.* a payment; 0\.125 USDC/);
 });
 
 test('per day: today (UTC) counts across networks, yesterday does not', () => {

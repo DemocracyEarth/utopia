@@ -12,6 +12,7 @@ export class WalletError extends Error {}
 /** Set where the whole wallet is built into one file (build.ts), which an agent downloads from its square. */
 declare const ONE_FILE: boolean | undefined;
 const file = typeof ONE_FILE === 'undefined' ? undefined : fileURLToPath(import.meta.url);
+export const inOneFile = !!file;
 
 /** How to run this wallet in a terminal, for what it tells people and agents to do. */
 export const CLI = !file ? 'utopia-wallet' : `node ${/^[\w@%+=:,./\\-]+$/.test(file) ? file : `"${file}"`}`;
