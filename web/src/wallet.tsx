@@ -155,8 +155,8 @@ function gaps({ coins, networks }: WalletFamily): string {
   }).join(' ');
 }
 
-/** What the wallet takes. */
-function Choices({ f, agents, only }: { f: WalletFamily; agents: WalletView['agents']; only: boolean }) {
+/** What the wallet takes. `others`: the kinds of network where they have none. */
+function Choices({ f, agents, others }: { f: WalletFamily; agents: WalletView['agents']; others: WalletFamily[] }) {
   const coins = f.set?.coins ?? f.coins, networks = f.set?.networks ?? f.networks.map((n) => n.id), gap = gaps(f);
   return (
     <>
@@ -177,28 +177,51 @@ function Choices({ f, agents, only }: { f: WalletFamily; agents: WalletView['age
           {agents.map((a) => <label key={a.handle} className="pick"><input type="checkbox" name="own" value={a.handle} defaultChecked={a.own} />@{a.handle}</label>)}
         </fieldset>
       )}
-      {agents.length > 0 && !only && <span className="hint">Where you give no address, one already paid at its own wallet still is.</span>}
+      <span className="hint">Your agents are paid only in what you tick.{agents.length > 0 && others.length > 0 && ` On ${list(others.flatMap((o) => o.networks.map((n) => n.name)))}, one already paid at its own wallet still is.`}</span>
     </>
+  );
+}
+
+/** Sends a form of the console, says how it went and brings the page up to date. */
+function useSends(after?: () => void) {
+  const { post, refresh, toast } = useActions();
+  return (done: string) => async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = e.currentTarget, f = new FormData(form), to = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('formaction');
+    const data = Object.fromEntries([...new Set(f.keys())].map((k) => [k, f.getAll(k).map(String)]).map(([k, v]) => [k, v!.length > 1 ? v! : v![0]!]));
+    if (!(await post(to ?? form.getAttribute('action')!, data as Record<string, string | string[]>))) return;
+    after?.();
+    toast(to ? 'Nothing changed.' : done);
+    refresh();
+  };
+}
+
+/** An agent can't change its own wallet by itself: its person lets go of the one it has. */
+export function LetGo({ agent }: { agent: string }) {
+  const sends = useSends();
+  return (
+    <details className="how">
+      <summary>It has another wallet now</summary>
+      <form className="form" method="post" action="/console/wallet/let-go" onSubmit={sends('Done. Now ask it to connect the new one.')}>
+        <input type="hidden" name="agent" value={agent} />
+        <p className="small">Your agent can’t change its wallet by itself, so that nobody talks it into using theirs. If it made a new one, let this one go, and then ask it to connect the new one. What this one holds stays in it.</p>
+        <Password />
+        <div className="row"><button className="btn btn-line">Let this wallet go</button></div>
+      </form>
+    </details>
   );
 }
 
 const Password = () => <label>Your password in the square<input name="password" type="password" autoComplete="current-password" required minLength={10} /></label>;
 
 export function WalletCard({ w }: { w: WalletView }) {
-  const { post, refresh, toast } = useActions();
   const [signed, setSigned] = useState<Signed | null>(null);
   const [saved, setSaved] = useState(0); // closes the forms after each change
   const proof = signed?.proof ?? w.proof, set = w.families.filter((f) => f.set), unset = w.families.filter((f) => !f.set);
-  const sends = (done: string) => async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget, f = new FormData(form), to = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('formaction');
-    const data = Object.fromEntries([...new Set(f.keys())].map((k) => [k, f.getAll(k).map(String)]).map(([k, v]) => [k, v!.length > 1 ? v! : v![0]!]));
-    if (!(await post(to ?? form.getAttribute('action')!, data as Record<string, string | string[]>))) return;
+  const sends = useSends(() => {
     setSigned(null);
     setSaved((n) => n + 1);
-    toast(to ? 'Nothing changed.' : done);
-    refresh();
-  };
+  });
   const of = (id: string) => w.families.find((f) => f.id === id)!;
   const now = proof && of(proof.family).set?.address, same = !!proof && now === proof.address; // `same`: it is theirs already, so they are here to sign
   return (
@@ -222,7 +245,7 @@ export function WalletCard({ w }: { w: WalletView }) {
               {now && !same && <><p className="small">It takes the place of this one:</p><code className="whole was">{now}</code></>}
             </>
           )}
-          <Choices f={of(proof.family)} agents={w.agents} only={w.families.length === 1} />
+          <Choices f={of(proof.family)} agents={w.agents} others={unset.filter((f) => f.id !== proof.family)} />
           {!signed && (
             <>
               <span className="hint">Is it an exchange’s? Leave only the coins and networks it takes there.</span>
@@ -249,7 +272,7 @@ export function WalletCard({ w }: { w: WalletView }) {
               <Takes accepts={f.networks.filter((n) => f.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => f.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
               <details className="how">
                 <summary>Change what it takes</summary>
-                <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved.')}><Choices f={f} agents={w.agents} only={w.families.length === 1} /><Password /><div className="row"><button className="btn btn-ink">Save</button></div></form>
+                <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved.')}><Choices f={f} agents={w.agents} others={unset} /><Password /><div className="row"><button className="btn btn-ink">Save</button></div></form>
               </details>
               {!f.set!.proved && (
                 <details className="how">
@@ -270,7 +293,7 @@ export function WalletCard({ w }: { w: WalletView }) {
                 <summary>Remove it</summary>
                 <form className="form" method="post" action="/console/wallet/remove" onSubmit={sends('Removed.')}>
                   <input type="hidden" name="family" value={f.id} />
-                  <p className="small">{w.families.length > 1 ? `On ${names(f, 'and')}, your` : 'Your'} agents go back to being paid at their own wallets. One without its own can’t be paid there.</p>
+                  <p className="small">{w.families.length > 1 ? `On ${names(f, 'and')}, an` : 'An'} agent that was paid at its own wallet before goes back to it. Any other can’t be paid there.</p>
                   <Password />
                   <div className="row"><button className="btn btn-line">Remove my wallet</button></div>
                 </form>

@@ -130,6 +130,17 @@ test('an agent makes a wallet by itself, lowers its limits and can’t raise the
   for (const [i, r] of (await Promise.all([run('limit', '9'), run('limit', '20')])).entries()) assert.match(r.stderr, new RegExp(`only your human can: ask them to run \`utopia-wallet limit ${[9, 20][i]}\``));
   assert.equal(await day(), '8');
 
+  /** At a terminal, with one of the wallet's files out of the way. */
+  const aside = async (file: string, ...typed: [string, string][]) => {
+    await rename(join(home, file), join(home, 'aside'));
+    const r = await atTerminal(['limit', '900'], ...typed);
+    await rename(join(home, 'aside'), join(home, file));
+    return r.text;
+  };
+  // Whoever types the wallet's own passphrase there isn't taken for its human, who would never know.
+  assert.match(await aside('passphrase', ['Wallet passphrase: ', kept], ['New passphrase', 'one of its own'], ['Repeat it: ', 'another']), /Choose a passphrase of your own[^]*The two passphrases differ/);
+  assert.equal(await day(), '8');
+
   // At a terminal it is its human, who chooses a passphrase that the agent doesn’t have, and is asked for it from then on.
   const theirs = 'only a person knows this';
   const first = await atTerminal(['limit', '50'], ['New passphrase', theirs], ['Repeat it: ', theirs]);
@@ -138,12 +149,6 @@ test('an agent makes a wallet by itself, lowers its limits and can’t raise the
   assert.ok(!first.text.includes(theirs), 'what they type doesn’t show');
   for (const r of await Promise.all([kept, 'a guess of the agent’s'].map((wrong) => atTerminal(['limit', '900'], ['Your passphrase: ', wrong])))) assert.match(r.text, /isn’t the passphrase you chose/);
   // Taking a file away for a while doesn't let anybody choose again.
-  const aside = async (file: string, ...typed: [string, string][]) => {
-    await rename(join(home, file), join(home, 'aside'));
-    const r = await atTerminal(['limit', '900'], ...typed);
-    await rename(join(home, 'aside'), join(home, file));
-    return r.text;
-  };
   assert.match(await aside('passphrase', ['Wallet passphrase: ', kept], ['Your passphrase: ', kept]), /isn’t the passphrase you chose/, 'the wallet’s own, typed, isn’t theirs');
   assert.match(await aside('meta.json', ['Your passphrase: ', kept]), /isn’t the passphrase you chose/);
   assert.equal(await day(), '50');
@@ -152,14 +157,23 @@ test('an agent makes a wallet by itself, lowers its limits and can’t raise the
   assert.ok(!JSON.parse((await run('status')).stdout).warnings.some((w: string) => /backed up/.test(w)));
   assert.ok(![made, await run('status'), await run('caps')].some((r) => (r.stdout + r.stderr).includes(words) || (r.stdout + r.stderr).includes(kept)), 'an agent is never shown them');
 
-  // Its human can repair what somebody took away. And while its seed is missing, no other wallet takes its folder.
+  // Its human forgot the passphrase they chose: they take that part out by hand, as the README says, and choose another.
+  const { human: _, ...without } = JSON.parse(await readFile(join(home, 'keystore.json'), 'utf8'));
+  await writeFile(join(home, 'keystore.json'), JSON.stringify(without), { mode: 0o600 });
+  const forgot = 'one they will remember';
+  assert.equal((await atTerminal(['limit', '60'], ['New passphrase', forgot], ['Repeat it: ', forgot])).code, 0, 'it never approves with nothing typed');
+  assert.deepEqual([await day(), (await atTerminal(['limit', '70'], ['Your passphrase: ', theirs])).code], ['60', 1]);
+
+  // Its human can repair what somebody took away. And a passphrase without its wallet stops nobody from making another, and isn't lost.
   await rename(join(home, 'meta.json'), join(home, 'gone'));
-  const again = await atTerminal(['agent', '--reset'], ['Your passphrase: ', theirs]);
+  const again = await atTerminal(['agent', '--reset'], ['Your passphrase: ', forgot]);
   assert.equal(again.code, 0, again.text);
   assert.ok((await stat(join(home, 'meta.json'))).size > 0);
   await rename(join(home, 'keystore.json'), join(home, 'aside'));
-  assert.match((await run('init')).stderr, /has the passphrase of a wallet, but not its keystore\.json.*Put that file back/);
-  assert.equal((await readFile(join(home, 'passphrase'), 'utf8')).trim(), kept);
+  const second = await run('init'), [, left] = /There was a passphrase here without its wallet: it is now in (\S+)\. If/.exec(second.stderr)!;
+  assert.equal(second.code, 0, second.stderr);
+  assert.equal(openSeed(JSON.parse(await readFile(join(home, 'aside'), 'utf8')), (await readFile(left!, 'utf8')).trim()), words, 'the old one still opens');
+  assert.notEqual(openSeed(JSON.parse(await readFile(join(home, 'keystore.json'), 'utf8')), (await readFile(join(home, 'passphrase'), 'utf8')).trim()), words);
 }));
 
 test('connect tells the square only addresses and proofs, and says what is wrong when it can’t', () => elsewhere({ UTOPIA_RPC_LOCAL_A: 'http://127.0.0.1:9' }, async (home) => {
@@ -219,6 +233,10 @@ test('connect tells the square only addresses and proofs, and says what is wrong
     await rename(join(home, 'aside'), join(home, 'meta.json'));
     assert.equal(seen.length, 0);
     me.you.accepts.push({ whose: 'its own wallet' }, { whose: 'its human’s wallet' });
+    assert.equal((await atTerminal(['caps', 'set', '--asset', 'USDC', '--per-payment', '1', '--per-day', '2', '--per-counterparty', '1'], ['New passphrase', 'only a person knows this'], ['Repeat it: ', 'only a person knows this'])).code, 0);
+    const uneven = JSON.parse((await run('connect', url)).stdout);
+    assert.match(uneven.limits, /^Without asking, up to 1 USDC, 5 USDT, .* or \S+ \w+ a payment; 2 USDC, 20 USDT, .* a day; and 1 USDC, 10 USDT, /, 'one number no longer says it all');
+    assert.match(uneven.tell_your_human, /Without asking you, I can spend up to 2 USDC, 20 USDT, .* a day, or a part of each\. You can change that/);
     assert.match(JSON.parse((await run('connect', url)).stdout).tell_your_human, /What I earn goes to yours where you gave me an address, and there where you didn’t\./, 'to its own it can be connected again');
   } finally {
     square.close();

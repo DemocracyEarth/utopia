@@ -52,7 +52,12 @@ test('the day is one for all the coins: what goes out in one leaves less of the 
   // Coins with no cap, or one of zero, wait for the human each time, and take nothing from the rest.
   const { ETH: _, ...noEth } = DEFAULT_CAPS, lots = [spend({ asset: 'ETH', amount_base: '9000000000000000000', ...to(6) })];
   assert.equal(overCaps(noEth, pay('USDC', 5_000_000n, 1), lots, NOW), null);
-  assert.equal(overCaps({ ...DEFAULT_CAPS, ETH: { per_payment: '0', per_day: '0', per_counterparty: '0' } }, pay('USDC', 5_000_000n, 1), lots, NOW), null);
+  const none = { per_payment: '0', per_day: '0', per_counterparty: '0' }, approved = lots.map((s) => ({ ...s, approved: true }));
+  assert.equal(overCaps({ ...DEFAULT_CAPS, ETH: none }, pay('USDC', 5_000_000n, 1), approved, NOW), null);
+  // What went out by itself before its human stopped that coin keeps its part of the day: the others don't get it back.
+  const four = [1, 2, 3, 4].map((n) => spend({ amount_base: '5000000', ...to(n) }));
+  assert.match(overCaps({ ...DEFAULT_CAPS, USDC: none }, pay('USDT', 5_000_000n, 5), four, NOW)!, /over the daily cap, which all the coins share: 5\.00 USDT of 20\.00 USDT and 20\.00 USDC of 0\.00 USDC/);
+  assert.match(overCaps({ ...DEFAULT_CAPS, USDC: none, ETH: none }, pay('USDT', 5_000_000n, 5), [four[0]!, spend({ asset: 'ETH', amount_base: '1', ...to(6) })], NOW)!, /over the daily cap/, 'with two of them stopped too');
   assert.match(overCaps({ ...DEFAULT_CAPS, ETH: { per_payment: '1', per_day: '0', per_counterparty: '0' } }, pay('ETH', 1n, 1), theirs, NOW)!, /over the daily cap/);
 });
 

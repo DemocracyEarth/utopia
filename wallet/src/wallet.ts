@@ -2,6 +2,7 @@
 // its human set, and a payment over them waits for the human's approval (GENESIS §3, principle 7).
 import { displayAmount, findNetwork, fromBase, isReal, parseProofMessage, pickNetworks as pick, rpcUrls, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
 import { allEnds, dealId, ESCROW_ABI, HOLD_GAS, holdToSign, moveTx, readDeal, reviewEnds, totalOf, type Move } from '@utopia/networks/escrow';
+import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { decodeErrorResult, decodeFunctionResult, encodeFunctionData, type Hex } from 'viem';
 import { DEFAULT_CAPS, capDecimals, normalizeCaps, overCaps, spentToday, within, type AssetCaps, type Caps } from './caps.ts';
@@ -115,24 +116,27 @@ const moneyOf = (nets: NetworkDef[]): Money => (isReal(nets) ? 'real' : 'test');
 
 /** Creates a wallet in its home: a new BIP-39 seed (or the one given), encrypted. Its networks say whether it is for
  *  real money or for test coins, and that never changes. `alone`: an agent makes it by itself, with a passphrase nobody
- *  chose, which stays in a file beside it. Show the mnemonic to the human once; never log it. */
-export async function createWallet(opts: { home?: string; passphrase?: string; alone?: boolean; mnemonic?: string; networks?: string[]; caps?: Caps; now?: () => Date } = {}): Promise<{ home: string; mnemonic: string; money: Money }> {
+ *  chose, which stays in a file beside it. `aside`: where it put a passphrase that was there without its wallet. Show the
+ *  mnemonic to the human once; never log it. */
+export async function createWallet(opts: { home?: string; passphrase?: string; alone?: boolean; mnemonic?: string; networks?: string[]; caps?: Caps; now?: () => Date } = {}): Promise<{ home: string; mnemonic: string; money: Money; aside?: string }> {
   const home = opts.home ?? defaultHome();
   const passphrase = opts.alone ? newPassphrase() : await passphraseFor(home, opts.passphrase);
   const mnemonic = opts.mnemonic !== undefined ? normalizeMnemonic(opts.mnemonic) : newMnemonic();
   const now = (opts.now ?? (() => new Date()))();
   const money = moneyOf(pickNetworks(opts.networks));
-  const keystore = sealSeed(mnemonic, passphrase, now); // validates both before anything is written
+  const keystore: KeystoreFile = { ...sealSeed(mnemonic, passphrase, now), ...(opts.alone && { human: null }) }; // validates both before anything is written
   await ensureDir(home);
   return withLock(home, async () => {
     if (await exists(join(home, FILE.keystore))) throw new WalletError(`A wallet already exists in ${home}.`);
-    if (await exists(join(home, FILE.passphrase))) throw new WalletError(`${home} has the passphrase of a wallet, but not its ${FILE.keystore}. A new wallet would take its place, and nobody could open the old one again. Put that file back, or make the new one in another folder.`);
+    // One left without its keystore: of a wallet that was being made when this stopped, or of one whose file somebody moved.
+    const left = join(home, FILE.passphrase), aside = (await exists(left)) ? `${left}.${now.toISOString().replace(/\D/g, '')}` : undefined;
+    if (aside) await rename(left, aside);
     const records = new Records(home, recordKey(mnemonic), () => now);
     await records.saveCaps(opts.caps ?? DEFAULT_CAPS);
     await records.saveMeta({ version: 1, created: now.toISOString(), backed_up: opts.mnemonic !== undefined, money });
     if (opts.alone) await writeSecure(join(home, FILE.passphrase), passphrase + '\n');
     await writeSecure(join(home, FILE.keystore), JSON.stringify(keystore, null, 2) + '\n'); // last: the wallet exists once this does
-    return { home, mnemonic, money };
+    return { home, mnemonic, money, aside };
   });
 }
 
@@ -740,11 +744,12 @@ export class Wallet {
     return this.#updateMeta({ square, networks });
   }
 
-  /** Tells the passphrase its human chose from any other; null while they have chosen none. It is kept with the seed: were
-   *  it in a file of its own, whoever took that one away for a while could choose again. */
-  async human(): Promise<((passphrase: string) => boolean) | null> {
+  /** Tells the passphrase its human chose from any other; null while they have chosen none, in a wallet that an agent made;
+   *  undefined in one of theirs, which that same passphrase opens. It is kept with the seed: were it in a file of its own,
+   *  whoever took that one away for a while could choose again. */
+  async human(): Promise<((passphrase: string) => boolean) | null | undefined> {
     const box = (await this.#keystore()).human;
-    return box ? (p) => opens(box, p) : null;
+    return box ? (p) => opens(box, p) : box;
   }
 
   setHuman(passphrase: string): Promise<void> {

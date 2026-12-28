@@ -16,7 +16,7 @@ export interface KeystoreFile {
   version: 1;
   created: string;
   box: EncryptedPayload; // scrypt + AES-256-GCM, as @tetherto/wdk-utils encrypt() returns it
-  human?: EncryptedPayload; // of the passphrase its human chose, where the wallet's own is in a file (boxFor)
+  human?: EncryptedPayload | null; // where an agent made it: of the passphrase that its human chose (boxFor), or null while they haven't
 }
 
 export function newMnemonic(): string {

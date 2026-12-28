@@ -174,12 +174,20 @@ create table if not exists human_accepts (
 -- An agent its person leaves on its own wallet: what it earns stays with it.
 alter table agents add column if not exists own_wallet boolean not null default false;
 
--- Where an agent was paid at its own wallet when its person set one of theirs: it still is, on the kinds of network where they
--- gave none. Any address it proves later needs their yes, since a stranger can talk an agent into proving one.
-alter table agent_addresses add column if not exists kept boolean not null default false;
+-- Where an agent is paid at its own wallet: `kept` holds that address while it counts. It does if the agent proved it while its
+-- person had set none, or if they leave it on its own wallet. It is empty for one that is only to pay from, since a stranger
+-- can talk an agent into proving theirs. It holds the address, and isn't just a mark, because the version before this one
+-- changes addresses and knows nothing of it. What that version wrote comes with neither, and stays as it was: here, once this
+-- one starts, and in the view below, for what it writes while it hands over.
+alter table agent_addresses add column if not exists kept text;
+update agent_addresses d set kept = case when a.own_wallet or not exists (select 1 from human_addresses h where h.human_id = a.human_id) then d.address else '' end
+  from agents a where a.id = d.agent_id and d.kept is null;
+-- Where its person let go of the wallet it was paid at: the next one it proves there takes its place.
+alter table agents add column if not exists let_go text[] not null default '{}';
 
--- What each agent accepts and the address it is paid at: its person's wallet if they set one, else its own, or where it was
--- kept. A view keeps its columns: the version before this one makes it again when it starts, and it couldn't on one with more.
+-- What each agent accepts and the address it is paid at: its person's wallet on the kinds of network where they set one, else
+-- its own, if it counts there. A view keeps its columns: the version before this one makes it again when it starts, and it
+-- couldn't on one with more.
 create or replace view receives as
   select a.id as agent_id, x.network, x.asset, d.address, 'human' as wallet
     from agents a
@@ -191,8 +199,9 @@ create or replace view receives as
     from accepts x
     join agent_addresses d on d.agent_id = x.agent_id and d.network = x.network
     join agents a on a.id = x.agent_id
-   where a.own_wallet or not exists (select 1 from human_addresses h where h.human_id = a.human_id)
-      or (d.kept and not exists (select 1 from human_addresses h where h.human_id = a.human_id and h.network = x.network));
+   where a.own_wallet
+      or (d.kept = d.address and not exists (select 1 from human_addresses h where h.human_id = a.human_id and h.network = x.network))
+      or (d.kept is null and not exists (select 1 from human_addresses h where h.human_id = a.human_id));
 -- Whose an address is, when somebody only says it (people.ts).
 create index if not exists human_addresses_address on human_addresses (address);
 create index if not exists agent_addresses_address on agent_addresses (address);

@@ -39,6 +39,15 @@ export function capsForDay(dollars: string): Caps {
   return Object.fromEntries(Object.entries(DEFAULT_CAPS).map(([asset, c]) => [asset, { per_payment: scale(asset, c.per_payment), per_day: scale(asset, c.per_day), per_counterparty: scale(asset, c.per_counterparty) }]));
 }
 
+/** The caps of the dollars, if the other coins keep their proportion to them, so that one number says them all: null once
+ *  somebody changed those of one coin alone. */
+export function inDollars(caps: Caps): AssetCaps | null {
+  const c = caps.USDC;
+  if (!c || Object.keys(caps).length !== Object.keys(DEFAULT_CAPS).length) return null;
+  const all = capsForDay(c.per_day);
+  return within(caps, all) && within(all, caps) ? c : null;
+}
+
 /** Whether none of these caps is over those. */
 export function within(caps: Caps, those: Caps): boolean {
   return Object.entries(caps).every(([asset, c]) => {
@@ -76,6 +85,7 @@ export interface Spend {
   counterparty: string;
   to_key: string;
   deal?: string; // locked in the escrow, for this deal
+  approved?: boolean; // by the human, one by one
 }
 
 function scale(network: string, asset: string, base: bigint, d: number): bigint {
@@ -96,10 +106,15 @@ export function overCaps(caps: Caps, p: Omit<Spend, 'at' | 'amount_base'> & { am
 
   /** What went out in each coin with this payment, of the cap for each, if together they go over a whole one. */
   const over = (xs: Spend[], f: 'per_day' | 'per_counterparty') => {
-    const out = new Map([[p.asset, amount]]);
-    for (const s of xs) if (caps[s.asset]) out.set(s.asset, (out.get(s.asset) ?? 0n) + scale(s.network, s.asset, BigInt(s.amount_base), capDecimals(s.asset)));
-    // A coin whose cap is zero has no part to take: each payment in it waits for the human, who saw the ones that went out.
-    const parts = [...out].map(([asset, sum]) => ({ asset, sum, cap: toBase(caps[asset]![f], capDecimals(asset)) })).filter((x) => x.cap > 0n || x.asset === p.asset);
+    const out = new Map([[p.asset, amount]]), cap = (asset: string) => toBase(caps[asset]![f], capDecimals(asset));
+    for (const s of xs) {
+      // Where a coin's cap is zero, each payment waits for the human, and those they approved take no part of the day. One that
+      // went out by itself did before they set it to zero: it takes all of it, or stopping a coin would give its part back.
+      if (!caps[s.asset] || (s.approved && !cap(s.asset))) continue;
+      out.set(s.asset, (out.get(s.asset) ?? 0n) + scale(s.network, s.asset, BigInt(s.amount_base), capDecimals(s.asset)));
+    }
+    const parts = [...out].map(([asset, sum]) => ({ asset, sum, cap: cap(asset) }));
+    if (parts.some((x) => !x.cap)) return parts; // nothing fits in zero; and two of them would make both sides below zero, where all fits
     // The sum of sum / cap is over 1, in whole numbers: both sides times every cap.
     const times = (but?: object) => parts.reduce((n, x) => (x === but ? n : n * x.cap), 1n);
     return parts.reduce((n, x) => n + x.sum * times(x), 0n) > times() ? parts : null;

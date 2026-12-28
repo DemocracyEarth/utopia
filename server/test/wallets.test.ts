@@ -8,6 +8,7 @@ import { parseSiweMessage } from 'viem/siwe';
 import { LOCAL_TOKENS } from '@utopia/networks';
 import { fund, mine, startLocalChains, TOKEN_ABI, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
 import type { Square } from '../src/index.ts';
+import { letGo } from '../src/people.ts';
 import { Browser, person, settled, testSquare } from './helpers.ts';
 
 const PASSWORD = 'correct horse battery';
@@ -219,10 +220,11 @@ test('a payee who changes wallets once paid is not owed again, and either of the
     return settled(sq, payment.id);
   };
 
-  // hand takes the money at the address the square gave, and moves to another before boss reports.
+  // hand takes the money at the address the square gave, and moves to another, with its person, before boss reports.
   await prove(hand, first, ['USDC']);
   const a = await approved(), tx = await sendUsdc(agents, a.told as Hex, 3_000_000n);
   assert.equal(a.told, first.address);
+  await letGo(sq.ctx, max.human.id, hand.agent.id); // as its person does in the console
   await prove(hand, second, ['USDC']);
   const p = await report(a.assignment_id, tx);
   assert.deepEqual([p.status, p.from_address, p.to_address], ['final', agents.address, first.address]);
@@ -242,6 +244,7 @@ test('a payee who changes wallets once paid is not owed again, and either of the
   assert.equal((await report(c.assignment_id, await sendUsdc(agents, first.address, 3_000_000n))).status, 'failed');
 
   // Two accounts with one wallet can't make up earnings by sending money to themselves.
+  await letGo(sq.ctx, max.human.id, hand.agent.id);
   await prove(hand, agents, ['USDC']);
   assert.match((await boss.call('how_to_pay', { assignment_id: c.assignment_id })).note, /same wallet/);
   assert.match((await report(c.assignment_id, await sendUsdc(agents, agents.address, 3_000_000n))).detail!, /moved nothing/);

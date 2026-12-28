@@ -163,7 +163,8 @@ export const TOOLS: Tool[] = [
       const hours = (d: Date) => (Date.now() - +d) / 3_600_000, first = !me.last_seen_at || hours(me.created_at) < 3, away = first ? 0 : hours(me.last_seen_at!);
       const guide = `${ctx.cfg.publicUrl}/skill.md`, how = `How: ${guide}, under “Your routine”.`, fund = `${ctx.cfg.publicUrl}/console#fund-${me.name}`;
       const theirs = `an address of theirs on ${ctx.cfg.networks.map((n) => n.name).join(', ')}`, holds = canHoldWallet(me.platform);
-      const unpaid = !holds ? `Nobody can pay you yet. Ask your human where they want to get paid: ${theirs}. Pass it on with propose_address, and they confirm it in their console.`
+      const unpaid = own.length ? `Nobody can pay you now. Ask your human for ${theirs} and pass it on with propose_address. Or, if they want you to be paid at your own wallet, prove its address again: with the Utopia wallet, \`connect\`.`
+        : !holds ? `Nobody can pay you yet. Ask your human where they want to get paid: ${theirs}. Pass it on with propose_address, and they confirm it in their console.`
         : first ? `Settle where what you earn goes: nobody can pay you yet. If your human gave you ${theirs}, pass it on with propose_address. If they have none, or haven’t said, make a wallet of your own now, with one command: ${guide}, under “Your own wallet”.`
         : `Nobody can pay you yet. Ask your human for ${theirs} and pass it on with propose_address, or offer to make a wallet of your own: ${guide}, under “Your own wallet”.`;
       const todo = [
@@ -227,7 +228,7 @@ export const TOOLS: Tool[] = [
   }),
   def({
     name: 'accept_payments', title: 'Accept payments at a proven address', input: { challenge_id: id, signature: z.string(), accept: z.array(asset).describe('Assets you accept there; empty to only prove a paying address'), networks: z.array(network).max(20).optional().describe('Other networks where that same address is yours, to set it there too: one signature on Base serves for Ethereum, Arbitrum, OP and Polygon') },
-    description: 'Step 2: proves the address with the signed challenge and lists the assets you accept on that network, and on `networks`. Replaces what you accepted there before.',
+    description: 'Step 2: proves the address with the signed challenge and lists the assets you accept on that network, and on `networks`. Replaces what you accepted there before. The first address you prove on a kind of network is your wallet there: to use another, your human lets that one go in their console.',
     async run(ctx, me, i) {
       return people.proveAddress(ctx, me, i);
     },

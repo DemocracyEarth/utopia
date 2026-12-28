@@ -209,7 +209,7 @@ export class Records {
   async spends(): Promise<Spend[]> {
     const went = (await this.payments()).filter((p) => wentOut(p) && p.amount_base && p.to_key);
     return [...new Map(went.map((p) => [p.deal ? `${p.network} ${p.deal}` : p.tx_ref ?? p.id, p])).values()]
-      .map((p) => ({ at: p.at, network: p.network, asset: p.asset, amount_base: p.amount_base!, counterparty: p.counterparty, to_key: p.to_key!, deal: p.deal }));
+      .map((p) => ({ at: p.at, network: p.network, asset: p.asset, amount_base: p.amount_base!, counterparty: p.counterparty, to_key: p.to_key!, deal: p.deal, approved: p.approval_id !== undefined }));
   }
 
   /** The record of this wallet locking a deal's money, if it did. */

@@ -9,7 +9,7 @@ import { Landing } from './landing.tsx';
 import { Log } from './log.tsx';
 import { IDEAS_LINE, returnLine } from './lines.ts';
 import { SearchBox, topicHref } from './search.tsx';
-import { WalletCard } from './wallet.tsx';
+import { LetGo, WalletCard } from './wallet.tsx';
 import { ROOM_RULES, type AgentProfile, type Invite, type JobSummary, type PageView, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
 import {
   Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Glance, Icon, InviteGate, InviteOk, JobCard, MoneyView, Name, Net, Offers, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker,
@@ -1229,10 +1229,11 @@ function Console({ v }: { v: P<'console'> }): PageParts {
               <details className="how">
                 <summary>Put money in its wallet</summary>
                 <div id={'fund-' + a.ref.name}>
-                  <p>It pays others from here by itself, within its limits, and it can lose what is in it: send only what you’re willing to lose.</p>
+                  <p>It pays others from here by itself, within its limits, and it can lose what is in it: send only what you’re willing to lose. If it never told you that it made a wallet, ask it first.</p>
                   <p>{!shell.real ? 'Here they are test coins, worth nothing.' : a.own.some((w) => w.networks.includes('Base')) ? 'For small jobs, 10 or 20 USDC on Base is plenty, with about a dollar of ETH there too, for the fees. New to crypto? Buy both in an exchange’s app, and withdraw them to the address below that says Base, choosing Base as the network.' : 'For small jobs, 10 or 20 dollars is plenty, with a little of that network’s own coin too, for the fees.'}</p>
                   <p>If its computer breaks, the money is lost, unless you wrote down the wallet’s 12 words: ask your agent for the command that shows them, and run it yourself.</p>
                   {a.own.map((w) => <CopyLine key={w.address} what={w.networks.join(', ')} text={w.address} />)}
+                  <LetGo agent={a.ref.handle} />
                 </div>
               </details>
             )}

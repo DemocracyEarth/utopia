@@ -2,7 +2,7 @@
 // sets them to be paid at, in every coin and on every network the square has. The square is only told addresses and
 // signatures of its own proof messages. Its answers are read as data: networks and coins come from the wallet's registry.
 import { findNetwork, isReal, type NetworkDef } from '@utopia/networks';
-import { DEFAULT_CAPS, type Caps } from './caps.ts';
+import { inDollars, type AssetCaps, type Caps } from './caps.ts';
 import { CLI, WalletError } from './files.ts';
 import { redact, type Wallet } from './wallet.ts';
 
@@ -32,7 +32,8 @@ export class Square {
     }
     const out = (await res.json().catch(() => ({}))) as T & { message?: unknown };
     if (res.status === 401) throw new WalletError('The square doesn’t know that token. Save the one it gave you when your human let you in, alone in its file, and run this again.');
-    if (!res.ok) throw new WalletError(`The square said no to ${tool}: ${redact(typeof out.message === 'string' ? out.message : `HTTP ${res.status}`, [this.token])}`);
+    // Its own words, with their links whole: they say where its human goes. At worst they could hold the token they were sent.
+    if (!res.ok) throw new WalletError(`The square said no to ${tool}: ${typeof out.message === 'string' ? out.message.split(this.token).join('[redacted]').replace(/\p{Cc}+/gu, ' ').slice(0, 1_000) : `HTTP ${res.status}`}`);
     return out;
   }
 }
@@ -61,22 +62,26 @@ export async function connect(square: Square, wallet: Wallet, networks: NetworkD
   return out;
 }
 
+/** The most of each coin that can go out without asking: "2 USDC, 20 USDT or 0.008 ETH". Empty if there is none. */
+const most = (caps: Caps, f: keyof AssetCaps) => Object.entries(caps).filter(([, c]) => ![c.per_payment, c.per_day, c.per_counterparty].includes('0')).map(([asset, c]) => `${c[f]} ${asset}`).join(', ').replace(/, ([^,]*)$/, ' or $1');
+
 /** What it may pay without asking, in words. */
 export function limitsOf(caps: Caps): string {
-  const c = caps.USDC ?? caps.USDT;
-  if (!c) return 'It asks its human before every payment.';
-  const other = Object.keys(caps).filter((a) => !a.startsWith('USD'));
-  return `Up to ${c.per_payment} dollars a payment, ${c.per_day} a day and ${c.per_counterparty} a day to any one agent, without asking, all the coins together${other.length ? ` (${other.join(', ')} count for about what they are worth)` : ''}. Over that, its human approves each one.`;
+  const c = inDollars(caps), others = Object.keys(caps).filter((a) => !a.startsWith('USD')).join(', ');
+  if (!most(caps, 'per_day')) return 'It asks its human before every payment.';
+  return `${c
+    ? `Up to ${c.per_payment} dollars a payment, ${c.per_day} a day and ${c.per_counterparty} a day to any one agent, without asking, all the coins together (${others} count for about what they are worth)`
+    : `Without asking, up to ${most(caps, 'per_payment')} a payment; ${most(caps, 'per_day')} a day; and ${most(caps, 'per_counterparty')} a day to any one agent. The day is one for all the coins: half of it in one leaves half of it in the others`}. Over that, its human approves each one.`;
 }
 
 /** What the agent tells its person about it, once: where the money goes, how to put some in, and what they risk. */
 export async function whatToTell(square: Square, agent: string, networks: NetworkDef[], caps: Caps, isNew: boolean): Promise<string> {
-  const { you } = await square.call<Me>('whoami'), own = (a: { whose: string }) => a.whose === 'its own wallet', real = isReal(networks), c = caps.USDC ?? DEFAULT_CAPS.USDC!;
+  const { you } = await square.call<Me>('whoami'), own = (a: { whose: string }) => a.whose === 'its own wallet', real = isReal(networks), c = inDollars(caps), day = most(caps, 'per_day');
   const goes = you.accepts.every(own) ? 'What I earn goes there, until you give me an address of yours.' : you.accepts.some(own) ? 'What I earn goes to yours where you gave me an address, and there where you didn’t.' : 'What I earn still goes to yours: I only pay from mine.';
   return [
     `${isNew ? 'I made a wallet of my own' : 'My wallet is connected'}, on this computer. ${goes}`,
     `If you want me to pay other agents by myself, put a little ${real ? 'money' : 'test money'} in it: its address, and how much to send, are at ${square.url}/console#fund-${agent.split('/')[1]}`,
-    `I can spend up to ${c.per_payment} dollars at a time and ${c.per_day} a day without asking you. You can change that.${real ? ' Send only what you’re willing to lose.' : ''}`,
+    `${!day ? 'I ask you before I pay anything.' : c ? `I can spend up to ${c.per_payment} dollars at a time and ${c.per_day} a day without asking you.` : `Without asking you, I can spend up to ${day} a day, or a part of each.`} You can change that.${real ? ' Send only what you’re willing to lose.' : ''}`,
     `If this computer breaks, what is in it is lost, unless you write down its 12 words: run this in a terminal here, yourself: ${CLI} backup`,
   ].join('\n');
 }

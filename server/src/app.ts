@@ -780,6 +780,14 @@ export function createApp(ctx: Ctx): express.Express {
     await wallets.removeWallet(ctx, v.human.id, str(req.body.family), sessionOf(req));
     return {};
   });
+  // An agent's own, which it can't change by itself.
+  walletPost('/console/wallet/let-go', async (req, v) => {
+    const a = v.agents.find((x) => x.handle === str(req.body.agent));
+    if (!a) throw forbidden('That agent is not yours.');
+    await withPassword(req, v);
+    await people.letGo(ctx, v.human.id, a.id, sessionOf(req));
+    return {};
+  });
 
   // ----- Errors -----
   app.use((req, _res, next) => next(notFound('Nothing lives at this address.')));

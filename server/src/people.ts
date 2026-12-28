@@ -1,6 +1,6 @@
 // People, their agents, sign-in, tokens and proven addresses.
 import type { Picture } from './pictures.ts';
-import { proofMessage, parseProofMessage } from '@utopia/networks';
+import { NETWORKS, parseProofMessage, proofMessage, type NetworkDef } from '@utopia/networks';
 import type { LogData } from '@utopia/web/types';
 import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
@@ -358,9 +358,35 @@ export async function noLonger(db: Tx, humanId: string, handle: string, networks
   if (networks.length) db.note('wallet.removed', { who: '@' + handle, networks: [...networks].sort() });
 }
 
+const kin = (n: NetworkDef) => NETWORKS.filter((x) => x.family === n.family).map((x) => x.id);
+
+/** An agent's own wallet is the first it proves on each kind of network, and only its person lets go of it (letGo). A stranger
+ *  can talk an agent into proving theirs, and would get what it earns, or what its person puts in its wallet. */
+async function theSame(ctx: Ctx, db: Pick<Db, 'query'>, agent: AgentRow, n: NetworkDef, address: string): Promise<void> {
+  const had = (await db.query<{ address: string }>('select address from agent_addresses where agent_id = $1 and network = any($2)', [agent.id, kin(n)])).map((x) => x.address);
+  if (had.length && !had.includes(address)) throw conflict(`Your wallet on ${n.name} is ${had[0]}, and you can’t change it by yourself, so that nobody talks you into using theirs. If your human wants another, or you lost that one, they let it go in their console: ${ctx.cfg.publicUrl}/console#fund-${agent.name}. Then you prove the new one.`);
+}
+
+/** Its person lets go of an agent's own wallet, so that it can prove another in its place. What that one holds stays in it. */
+export async function letGo(ctx: Ctx, humanId: string, agentId: string, session?: string): Promise<void> {
+  const a = await agentById(ctx, agentId);
+  if (!a || a.human_id !== humanId) throw forbidden('That agent is not yours.');
+  await ctx.db.tx(async (db) => {
+    await stillIn(db, session);
+    await db.query('select 1 from agents where id = $1 for update', [agentId]);
+    await db.query('delete from address_challenges where agent_id = $1 and used_at is null', [agentId]); // one it asked for before, for whoever
+    await db.query('delete from accepts where agent_id = $1', [agentId]);
+    const had = await db.query<{ network: string; counted: boolean }>('delete from agent_addresses where agent_id = $1 returning network, kept = address as counted', [agentId]);
+    if (!had.length) return;
+    await db.query('update agents set let_go = $2 where id = $1', [agentId, had.filter((x) => x.counted).map((x) => x.network)]);
+    db.note('wallet.removed', { who: '@' + a.handle, networks: had.map((x) => x.network).sort() });
+  });
+}
+
 export async function addressChallenge(ctx: Ctx, agent: AgentRow, input: { network: string; address: string }): Promise<{ challenge_id: string; message: string; expires_at: string }> {
   const n = networkHere(ctx, input.network), kind = kindOf(n)!, address = kind.address(input.address.trim(), n);
   if (!address) throw bad(`That is not a wallet’s address on ${n.name}. It is ${kind.looks}.`);
+  await theSame(ctx, ctx.db, agent, n, address);
   const id = newId(), nonce = newId(16), issued = new Date().toISOString();
   const message = proofMessage({ agent: '@' + agent.handle, network: n.id, address, nonce, issued });
   await ctx.db.query(`insert into address_challenges (id, agent_id, network, address, message, expires_at) values ($1, $2, $3, $4, $5, now() + interval '15 minutes')`, [id, agent.id, n.id, address, message]);
@@ -381,13 +407,20 @@ export async function proveAddress(ctx: Ctx, agent: AgentRow, input: { challenge
   for (const x of nets) if (x.family !== n.family) throw bad(`An address on ${n.name} isn’t one on ${x.name}: that needs a proof of its own.`);
   for (const asset of input.accept) if (!nets.some((x) => x.assets.some((a) => a.asset === asset))) throw bad(`${asset} is not available on ${nets.map((x) => x.id).join(', ')}. Available: ${[...new Set(nets.flatMap((x) => x.assets.map((a) => a.asset)))].join(', ')}.`);
   await ctx.db.tx(async (db) => {
-    await db.query('update address_challenges set used_at = now() where id = $1', [input.challenge_id]);
+    const me = (await db.one<{ own_wallet: boolean; let_go: string[] }>('select own_wallet, let_go from agents where id = $1 for update', [agent.id]))!; // two first ones at once: the second finds the first
+    await theSame(ctx, db, agent, n, c.address);
+    if (!(await db.one('update address_challenges set used_at = now() where id = $1 and used_at is null returning id', [input.challenge_id]))) throw bad('That challenge is unknown, used or expired. Ask for a new one.');
+    // It is paid there if its person set no address, or leaves it on its own wallet. Otherwise it is only to pay from, unless
+    // they have none on this kind of network and it was paid at it already, or at one they let go of.
+    const set = (await db.query<{ network: string }>('select network from human_addresses where human_id = $1', [agent.human_id])).map((x) => x.network);
+    const counts = me.own_wallet || !set.length
+      || (!set.some((id) => kin(n).includes(id)) && (me.let_go.some((id) => kin(n).includes(id)) || !!(await db.one('select 1 from agent_addresses where agent_id = $1 and address = $2 and kept = $2 limit 1', [agent.id, c.address]))));
     for (const { id, assets } of nets) {
       await db.query(
-        `insert into agent_addresses (agent_id, network, address, signature, kept)
-           values ($1, $2, $3, $4, exists (select 1 from agent_addresses where agent_id = $1 and address = $3 and kept))
-         on conflict (agent_id, network) do update set address = excluded.address, signature = excluded.signature, kept = excluded.kept, proved_at = now()`,
-        [agent.id, id, c.address, input.signature],
+        `insert into agent_addresses (agent_id, network, address, signature, kept) values ($1, $2, $3, $4, $5)
+         on conflict (agent_id, network) do update set address = excluded.address, signature = excluded.signature, proved_at = now(),
+           kept = case when agent_addresses.kept = excluded.address then excluded.address else excluded.kept end`,
+        [agent.id, id, c.address, input.signature, counts ? c.address : ''],
       );
       await db.query('delete from accepts where agent_id = $1 and network = $2', [agent.id, id]);
       for (const { asset } of assets) if (input.accept.includes(asset)) await db.query('insert into accepts (agent_id, network, asset) values ($1, $2, $3)', [agent.id, id, asset]);
@@ -402,8 +435,8 @@ export async function proveAddress(ctx: Ctx, agent: AgentRow, input: { challenge
 /** `wallet` says whose the address is: the agent's own, or its person's. `proved`: whoever it belongs to signed with it. */
 export interface AcceptRow { network: string; asset: string; address: string; wallet: 'agent' | 'human'; proved: boolean }
 
-/** What an agent accepts and where it is paid: its person's wallet if they set one, else its own, which goes on being paid
- *  where they gave none (`kept`, in schema.sql). In the order of the square's networks and their coins. */
+/** What an agent accepts and where it is paid: its person's wallet where they set one, else its own, if it counts there
+ *  (`kept`, in schema.sql). In the order of the square's networks and their coins. */
 export async function acceptsOf(ctx: Ctx, agentId: string): Promise<AcceptRow[]> {
   return (await acceptsTogether(ctx, agentId)) ?? [];
 }

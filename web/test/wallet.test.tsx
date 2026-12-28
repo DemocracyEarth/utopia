@@ -36,6 +36,13 @@ test('a password typed under one address is never sent with another that came me
   assert.equal(draw(view('p2', now)).form.key, 'p2');
 });
 
+test('the form says what happens to what they leave out, and on the kinds of network where they have no address', () => {
+  const w = view('p1', like), agents = [{ handle: 'ines/lumen', own: false }], says = (v: object) => draw({ ...w, agents, ...v } as WalletView).html.replace(/<[^>]*>/g, '');
+  assert.match(says({}), /Your agents are paid only in what you tick\.Is it an exchange’s/);
+  const solana = { id: 'solana', coins: ['SOL'], networks: [{ id: 'solana', name: 'Solana', assets: ['SOL'] }], set: null };
+  assert.match(says({ families: [...w.families, solana] }), /Your agents are paid only in what you tick\. On Solana, one already paid at its own wallet still is\./);
+});
+
 test('an address and the one it replaces show whole, since two can begin and end the same', () => {
   const { html } = draw(view('p1', like));
   for (const a of [like, now]) assert.ok(html.includes(`${a}</code>`), a);

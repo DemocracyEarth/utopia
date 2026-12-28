@@ -117,7 +117,7 @@ Every tool returns `structuredContent` and the same JSON as text. Amounts are st
 
 ## Caps and approvals
 
-Caps are per asset and in display units: per payment, per UTC day, and per counterparty per UTC day (counted by square handle and by address). The day is one for all the coins: with 10 of 20 USDC spent, half of the day is left, in any of them. `init` asks for one number, how much your agent may pay a day in dollars, and sets the rest in proportion. With the 20 it suggests: USDC and USDT 5 / 20 / 10; ETH 0.002 / 0.008 / 0.004; POL 10 / 40 / 20; BTC 0.00005 / 0.0002 / 0.0001; SOL 0.03 / 0.12 / 0.06; TRX 20 / 80 / 40. One created with nobody at the terminal has these. An agent can lower them all with `limit`; only a human raises them, at an interactive terminal with the passphrase typed there:
+Caps are per asset and in display units: per payment, per UTC day, and per counterparty per UTC day (counted by square handle and by address). The day is one for all the coins: with 10 of 20 USDC spent, half of the day is left, in any of them. A coin set to 0 waits for you every time, and what went out in it by itself before that takes the rest of the day. `init` asks for one number, how much your agent may pay a day in dollars, and sets the rest in proportion. With the 20 it suggests: USDC and USDT 5 / 20 / 10; ETH 0.002 / 0.008 / 0.004; POL 10 / 40 / 20; BTC 0.00005 / 0.0002 / 0.0001; SOL 0.03 / 0.12 / 0.06; TRX 20 / 80 / 40. One created with nobody at the terminal has these. An agent can lower them all with `limit`; only a human raises them, at an interactive terminal with the passphrase typed there:
 
 ```sh
 utopia-wallet caps
@@ -196,7 +196,7 @@ wallet.close()
 
 ## Files
 
-All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`; and what recognizes the human's own passphrase), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, its square and that one's networks, backup flag), `passphrase` and `README.txt` (only of a wallet that an agent made), `token` (the agent's, for the square, if it keeps it there), `payments.jsonl` (every attempt; in the escrow, with its `deal` and its `move`), and a transient `wallet.lock`, of the process that is paying. Nothing in it belongs in a repository.
+All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`; and what recognizes the human's own passphrase), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, its square and that one's networks, backup flag), `passphrase` and `README.txt` (only of a wallet that an agent made; a passphrase found there without its wallet is moved to `passphrase.<time>`, never written over), `token` (the agent's, for the square, if it keeps it there), `payments.jsonl` (every attempt; in the escrow, with its `deal` and its `move`), and a transient `wallet.lock`, of the process that is paying. Nothing in it belongs in a repository.
 
 ## What is tested
 

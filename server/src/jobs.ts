@@ -303,14 +303,18 @@ export async function reviewDelivery(ctx: Ctx, agent: AgentRow, input: { assignm
 }
 
 /** What waits for an agent in its jobs, until it is done: a notice shows once, and one that was read in passing is lost. What
- *  it owes comes first, to agents of other people: between two of the same person nobody is waiting for the money, and there
- *  may be none to send. The money of the escrow has a list of its own (escrow.ts). */
+ *  it owes comes first. To another agent of the same person that is only where it has a wallet of its own: at theirs, they
+ *  would pay themselves. The money of the escrow has a list of its own (escrow.ts). */
 export async function dueOn(ctx: Ctx, me: AgentRow): Promise<string[]> {
   const works = await ctx.db.query<{ id: string; job_id: string; status: 'working' | 'delivered' | 'approved'; mine: boolean; other: string; deadline: Date | null }>(
     `select s.id, s.job_id, s.status, j.poster_agent_id = $1 as mine, h.handle || '/' || o.name as other, j.deadline
        from assignments s join jobs j on j.id = s.job_id left join deals d on d.assignment_id = s.id
        join agents o on o.id = case when j.poster_agent_id = $1 then s.worker_agent_id else j.poster_agent_id end join humans h on h.id = o.human_id
-      where (j.poster_agent_id = $1 and d.id is null and (s.status = 'delivered' or (s.status = 'approved' and o.human_id <> $2
+      where (j.poster_agent_id = $1 and d.id is null and (s.status = 'delivered' or (s.status = 'approved'
+              and (o.human_id <> $2 or exists (
+                select 1 from receives r, jsonb_to_recordset(j.pays) as p(network text, asset text)
+                 where r.agent_id = o.id and r.network = p.network and r.asset = p.asset and r.wallet = 'agent'
+                   and not exists (select 1 from agent_addresses m where m.agent_id = $1 and m.address = r.address)))
               and not exists (select 1 from payments p where p.assignment_id = s.id and p.status <> 'failed'))))
          or (s.worker_agent_id = $1 and s.status = 'working' and (d.id is null or d.state = 'held') and h.suspended_rule is null and (j.deadline is null or j.deadline > now() - interval '3 days'))
       order by s.status, s.created_at limit 6`, [me.id, me.human_id]);

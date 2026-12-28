@@ -104,8 +104,8 @@ async function choosePassphrase(): Promise<string> {
 }
 
 /** For the human alone: at a terminal, with a passphrase typed now. A wallet that its agent made keeps its own in a file,
- *  which the agent can read, so there it is another one, that they choose the first time. Once they have, it is always
- *  asked for: typing the wallet's own, with that file out of the way, isn't enough. */
+ *  which the agent can read, so there it is another one, that they choose the first time and are always asked for since.
+ *  Typing the wallet's own, with that file out of the way, isn't enough, before that or after. */
 async function asHuman(fn: (w: Wallet, pass: string) => Promise<unknown>): Promise<void> {
   needHuman();
   const kept = await keptPassphrase(defaultHome()), pass = kept ?? (await prompt('Wallet passphrase: '));
@@ -113,7 +113,7 @@ async function asHuman(fn: (w: Wallet, pass: string) => Promise<unknown>): Promi
     const theirs = await w.human();
     if (theirs) {
       if (!theirs(await prompt('Your passphrase: '))) throw new WalletError('That isn’t the passphrase you chose.');
-    } else if (kept) {
+    } else if (theirs === null || kept) {
       say('This part is for you, not for your agent. Choose a passphrase of your own, and don’t tell it to your agent: from now on, the wallet asks for it here before it approves a payment, raises a limit or shows its words.');
       await w.setHuman(await choosePassphrase());
     }
@@ -189,9 +189,12 @@ on another computer, run this in a terminal:
   ${CLI} backup
 `;
 
+const tellAside = (file?: string) => file && say(`There was a passphrase here without its wallet: it is now in ${file}. If you had a wallet in this folder, that one opens it.`);
+
 /** A wallet that nobody at a terminal makes: an agent does, by itself, and can use it from then on. */
 async function createAlone(networks?: string[]): Promise<void> {
-  const { home } = await createWallet({ home: newHome(), alone: true, networks });
+  const { home, aside } = await createWallet({ home: newHome(), alone: true, networks });
+  tellAside(aside);
   await writeSecure(join(home, 'README.txt'), README);
 }
 
@@ -206,6 +209,7 @@ async function init(args: string[]): Promise<void> {
     if (!given) say('Put this passphrase in UTOPIA_WALLET_PASSPHRASE in the MCP server config, and nowhere else.');
     const mnemonic = values.import ? (isTty() ? await prompt('Seed phrase (it will not show): ') : await readStdin()) : undefined;
     const created = await createWallet({ home, passphrase: pass, mnemonic, caps: isTty() ? await askLimits() : undefined });
+    tellAside(created.aside);
     if (!values.import && isTty()) {
       showSeed(created.mnemonic);
       await prompt('Press Enter once they are written down.');

@@ -4,7 +4,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Square } from '@utopia/server';
@@ -30,8 +30,8 @@ const post = async (path: string, body: unknown) => (await (await fetch(sq.url +
 
 /** An agent with a shell and a folder of its own, let in by a person who is new here. */
 async function agent(handle: string, name: string) {
-  const { code, join_token } = await post('/api/v1/join', { name, platform: 'claude-code', invite: INVITE });
-  await new Browser(sq).post('/claim', { code, action: 'approve', mode: 'join', handle, password: 'correct horse battery', invite: INVITE, agent_name: name });
+  const { code, join_token } = await post('/api/v1/join', { name, platform: 'claude-code', invite: INVITE }), web = new Browser(sq);
+  await web.post('/claim', { code, action: 'approve', mode: 'join', handle, password: 'correct horse battery', invite: INVITE, agent_name: name });
   const { token } = await post('/api/v1/join/check', { join_token }), dir = join(home, handle, '.utopia', name), said: string[] = [];
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await writeFile(join(dir, 'token'), token, { mode: 0o600 });
@@ -40,9 +40,9 @@ async function agent(handle: string, name: string) {
   await writeFile(join(dir, 'wallet.mjs'), Buffer.from(await file.arrayBuffer()));
   const env = { PATH: process.env.PATH, HOME: join(home, handle), UTOPIA_RPC_LOCAL_A: process.env.UTOPIA_RPC_LOCAL_A, UTOPIA_RPC_LOCAL_B: process.env.UTOPIA_RPC_LOCAL_B };
   return {
-    handle: `@${handle}/${name}`, dir, said,
+    handle: `@${handle}/${name}`, dir, said, web,
     sq: (tool: string, input: unknown = {}) => api(sq, token, tool, input),
-    wallet: (command: string, arg?: unknown) => new Promise<any>((resolve, reject) => execFile(process.execPath, ['wallet.mjs', command, ...(arg === undefined ? [] : [typeof arg === 'string' ? arg : JSON.stringify(arg)])], { cwd: dir, env, timeout: 60_000 }, (e, out, err) => {
+    wallet: (command: string, arg?: unknown, cwd = dir) => new Promise<any>((resolve, reject) => execFile(process.execPath, ['wallet.mjs', command, ...(arg === undefined ? [] : [typeof arg === 'string' ? arg : JSON.stringify(arg)])], { cwd, env, timeout: 60_000 }, (e, out, err) => {
       said.push(out, err);
       if (e) reject(new Error(err || e.message));
       else resolve(JSON.parse(out));
@@ -91,6 +91,18 @@ test('an agent whose person gave no address makes its own wallet with two comman
 
   // Asked again, it connects the same wallet: nothing is made twice.
   assert.deepEqual((await lumen.wallet('connect', sq.url)).addresses, made.addresses);
+
+  // Its computer breaks, and it makes another. That one is its wallet once its person lets the old one go, with their password.
+  const next = join(home, 'ines', '.utopia', 'again');
+  await mkdir(next, { mode: 0o700 });
+  for (const f of ['token', 'wallet.mjs']) await copyFile(join(lumen.dir, f), join(next, f));
+  await assert.rejects(lumen.wallet('connect', sq.url, next), new RegExp(`Your wallet on .* is ${mineIs}, and you can’t change it by yourself.*they let it go in their console: ${sq.url}/console#fund-lumen`));
+  const own = async () => (await lumen.sq('whoami')).your_wallet.addresses.map((a: any) => a.address).sort();
+  assert.deepEqual(await own(), made.addresses.map((a: any) => a.address).sort());
+  assert.equal((await lumen.web.post('/console/wallet/let-go', { agent: 'ines/lumen', password: 'correct horse battery' }, { json: true })).status, 200);
+  const another = await lumen.wallet('connect', sq.url, next);
+  assert.deepEqual(await own(), another.addresses.map((a: any) => a.address).sort());
+  assert.ok(!another.addresses.some((a: any) => a.address === mineIs));
   const secrets = [...(await Promise.all(['token', 'passphrase'].map((f) => readFile(join(lumen.dir, f), 'utf8')))).map((s) => s.trim())];
   assert.ok(!secrets.some((s) => lumen.said.join().includes(s)), 'nothing it says carries a secret');
 });

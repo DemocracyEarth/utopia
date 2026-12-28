@@ -1,6 +1,6 @@
 // The wallets a person gets paid at. They give an address once and what their agents earn goes there, in the coins and
 // on the networks they choose, unless they leave an agent on its own wallet. On the kinds of network where they gave none,
-// an agent that was paid at its own still is. It changes only on the square's pages, with
+// an agent that was paid at its own still is. All of it changes only on the square's pages, with
 // the person's password: an agent can pass on an address they gave it in their chat, and nothing happens until they
 // confirm it. Signing a message with the address is for whoever also pays from it by hand: only payments from an address
 // proved that way count.
@@ -160,10 +160,9 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
     // Honored once, even if the same signature arrives twice at the same time.
     if (p && !(await db.one('update address_challenges set used_at = now() where id = $1 and used_at is null returning id', [p.id]))) throw bad('That message was already used. Start again.');
     if (p) await forget(db, humanId, p.family); // they decided: what an agent said before no longer waits
-    // Where an agent is paid at its own wallet by now, it goes on, unless this address reaches there. Nothing else starts by itself.
-    await db.query(
-      `update agent_addresses d set kept = true from agents a, receives r
-        where a.id = d.agent_id and a.human_id = $1 and r.agent_id = d.agent_id and r.network = d.network and r.wallet = 'agent' and not d.kept`, [humanId]);
+    // The agents they leave on their own wallet, or did until now, are paid at what they have there, also once this changes.
+    await db.query('select 1 from agents where human_id = $1 order by id for update', [humanId]);
+    await db.query('update agent_addresses d set kept = d.address from agents a where a.id = d.agent_id and a.human_id = $1 and (a.own_wallet or a.handle = any($2))', [humanId, input.own]);
     if (proved) await signedFor(db, address, humanId);
     // The address on every network of the family, since the person may pay from any; the coins only where they want them.
     for (const n of nets) {
@@ -175,12 +174,12 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
     }
     await db.query('delete from human_accepts where human_id = $1 and network = any($2)', [humanId, nets.map((n) => n.id)]);
     for (const t of takes) await db.query('insert into human_accepts (human_id, network, asset) values ($1, $2, $3)', [humanId, t.network, t.asset]);
-    await db.query('update agents set own_wallet = handle = any($2) where human_id = $1', [humanId, input.own]);
+    await db.query(`update agents set own_wallet = handle = any($2), let_go = '{}' where human_id = $1`, [humanId, input.own]);
     db.note('wallet.set', { who: '@' + who, networks: [...new Set(takes.map((t) => t.network))], coins: [...new Set(takes.map((t) => t.asset))] });
   });
 }
 
-/** There, each agent goes back to the wallet it proved itself, if it has one. */
+/** There, each agent goes back to its own wallet, if it was paid at it before. */
 export async function removeWallet(ctx: Ctx, humanId: string, family: string, session?: string): Promise<void> {
   const ids = NETWORKS.filter((n) => n.family === family).map((n) => n.id);
   if (!ids.length) throw bad('Say which wallet to remove.');
@@ -188,7 +187,6 @@ export async function removeWallet(ctx: Ctx, humanId: string, family: string, se
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
     const had = await db.query<{ network: string }>('delete from human_addresses where human_id = $1 and network = any($2) returning network', [humanId, ids]); // in the order setWallet writes them
-    await db.query('update agent_addresses d set kept = true from agents a where a.id = d.agent_id and a.human_id = $1 and d.network = any($2)', [humanId, ids]);
     await noLonger(db, humanId, who!, had.map((h) => h.network));
   });
 }
