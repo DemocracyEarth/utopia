@@ -150,8 +150,8 @@ create table if not exists address_challenges (
 alter table address_challenges alter column agent_id drop not null;
 alter table address_challenges add column if not exists human_id text references humans(id);
 
--- The wallet a person gets paid at (server/src/wallets.ts): an address they proved by signing, on each EVM
--- network, and the coins they accept there. What their agents earn goes to it.
+-- The wallets a person gets paid at (server/src/wallets.ts): an address they proved by signing, on each network of
+-- its family, and the coins they accept there. What their agents earn goes to it.
 create table if not exists human_addresses (
   human_id text not null references humans(id),
   network text not null,
@@ -383,8 +383,21 @@ create table if not exists payments (
   reported_at timestamptz not null default now(),
   final_at timestamptz
 );
--- Never counted twice: one live record per transfer.
-create unique index if not exists payments_once on payments (network, lower(tx_ref), log_index) where status <> 'failed';
+alter table payments add column if not exists seen_at timestamptz; -- when the square last found it on its network: on Bitcoin, also before any block has it
+update payments set seen_at = now() where status = 'reported' and block_number is not null and seen_at is null; -- from before the square wrote that down
+-- Never counted twice: one record per transfer, from the moment the square finds it. A report it hasn't found proves
+-- nothing, so it can't get in another's way. Solana's references tell capitals apart, and the others don't.
+create unique index if not exists payments_counted_once on payments (network, (case when network like 'solana%' then tx_ref else lower(tx_ref) end), log_index)
+  where status in ('final', 'confirmed_by_payee') or (status = 'reported' and block_number is not null);
+-- Nor reported for a thousand things while it waits for a block, which on Bitcoin can be for as long as its sender wants.
+create unique index if not exists payments_seen_once on payments (network, (case when network like 'solana%' then tx_ref else lower(tx_ref) end), log_index)
+  where status = 'reported' and seen_at is not null;
+-- The version before Solana wants an index of this name without repeats, which reports can have now. While there is
+-- one, it doesn't make its own, so the square can go back to it.
+do $$ begin
+  if (select indisunique from pg_index where indexrelid = to_regclass('payments_once')) then drop index payments_once; end if;
+end $$;
+create index if not exists payments_once on payments (network, lower(tx_ref));
 create unique index if not exists payments_assignment_once on payments (assignment_id) where status <> 'failed' and assignment_id is not null;
 
 -- The addresses the square gave a payer for each payment. Money sent there counts even if the payee has changed

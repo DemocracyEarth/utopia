@@ -1,14 +1,14 @@
 // The escrow from the wallet's side, on a local chain: what it locks, what it asks its human, and all it refuses.
-import { after, before, test } from 'node:test';
+import { after, before, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { LOCAL_TOKENS, network } from '@utopia/networks';
 import { dealId, ESCROW_ABI, type Deal } from '@utopia/networks/escrow';
 import { createPublicClient, http, parseEther, parseUnits, toFunctionSelector, type Address } from 'viem';
 import { TOKEN_ABI, fund, startLocalChains, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
-import type { EscrowInput, EscrowResult } from '../src/index.ts';
-import { tempWallet } from './helpers.ts';
+import type { EscrowInput, EscrowResult, Wallet } from '../src/index.ts';
+import { between, hurry, reopened, tempWallet } from './helpers.ts';
 
 type Temp = Awaited<ReturnType<typeof tempWallet>>;
 const ARBITER = '0x90F79bf6EB2c4f870365E785982E1f101E93b906', DAY = 86_400;
@@ -22,7 +22,10 @@ const deal = (price: string, d: Partial<Deal> = {}): Deal => {
 };
 const act = (w: Temp, move: EscrowInput['move'], d: unknown, over: Partial<EscrowInput> = {}) =>
   w.w.escrow({ network: 'local-a', move, deal: d, counterparty: w === poster ? '@kenji/cobalt' : '@ines/lumen', reference: 'as_1', ...over });
-const sent = (r: EscrowResult) => assert.equal(r.status, 'sent', JSON.stringify(r));
+const sent = (r: EscrowResult) => {
+  assert.equal(r.status, 'sent', JSON.stringify(r));
+  return r as Extract<EscrowResult, { status: 'sent' }>;
+};
 const refused = (r: EscrowResult, why: RegExp) => {
   assert.equal(r.status, 'refused', JSON.stringify(r));
   assert.match(r.status === 'refused' ? r.reason : '', why);
@@ -72,10 +75,12 @@ test('over a cap, the human approves that very deal and no other', async () => {
   refused(await act(poster, 'hold', { ...d, arbiter: '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65' }, { approval_id }), /doesn't match approval .*deal differ/);
   refused(await act(poster, 'hold', deal('20'), { approval_id }), /doesn't match approval/);
   assert.equal(await usdc(a), before, 'nothing moved');
-  sent(await act(poster, 'hold', d, { approval_id }));
-  refused(await act(poster, 'hold', d, { approval_id }), /already used/);
-  await poster.w.setCaps('USDC', { per_payment: '30', per_day: '100', per_counterparty: '100' });
-  refused(await act(poster, 'hold', d), /already locked/);
+  const locked = sent(await act(poster, 'hold', d, { approval_id }));
+  // Asked for again, with the approval or without it, it is the same lock, and nobody has to approve anything more.
+  for (const again of [await act(poster, 'hold', d, { approval_id }), await act(poster, 'hold', d)].map(sent)) {
+    assert.deepEqual([again.tx_ref, again.confirmed], [locked.tx_ref, true]);
+    assert.match(again.note ?? '', /^Nothing more was paid: this is payment pay_\w+, of \S+Z\. get_escrow says how it stands\.$/);
+  }
   assert.equal((before - (await usdc(a))).toFixed(2), '20.60');
 
   // The other side, with that money: too early to take it, and it can give it back.
@@ -152,50 +157,125 @@ test('the poster objects, and can’t take the money back while the arbiter has 
   sent(await act(poster, 'pay', d)); // they made peace
 });
 
-test('counts what it locks before anybody sees it signed, so no network can make it lock more than its caps', async () => {
+/** Another poster, with money, that asks these servers. */
+async function rich(t: TestContext, servers: string[], now?: () => Date) {
+  const { w, home, close } = await tempWallet({ rpc: { 'local-a': servers }, now });
+  t.after(close);
+  const from = (await w.address('local-a')) as Address;
+  await fund(chain, from, { eth: parseEther('1'), USDC: parseUnits('100', 6) });
+  return { w, home, from, deal: (price: string) => deal(price, { poster: from }) };
+}
+const on = (w: Wallet, move: EscrowInput['move'], d: Deal, over: Partial<EscrowInput> = {}) => w.escrow({ network: 'local-a', move, deal: d, counterparty: '@kenji/cobalt', reference: 'as_1', ...over });
+const today = async (w: Wallet) => (await w.status()).spent_today.USDC ?? '0';
+const failed = (r: EscrowResult, why: RegExp) => {
+  assert.ok(r.status === 'failed' && why.test(r.reason), JSON.stringify(r));
+  return r.tx_ref;
+};
+const AGAIN = /it counts toward today's caps: make the same call again in a minute\. The money of a deal can be locked only once\.$/;
+
+test('counts what it locks before anybody sees it signed, so no network can make it lock more than its caps', async (t) => {
+  hurry(t);
   // A network that takes the signed transaction, and says that it failed.
   const HOLD = toFunctionSelector(ESCROW_ABI.find((x) => x.type === 'function' && x.name === 'hold')!), seen: string[] = [];
   let lie: 'never' | 'before' | 'after' = 'before';
-  const liar: Server = createServer(async (req, res) => {
-    let body = '';
-    for await (const x of req) body += x;
-    const calls = [JSON.parse(body)].flat() as { id: number; method: string; params: { data?: string }[] }[];
-    const out = await Promise.all(calls.map(async (c) => {
-      const locks = c.method === 'eth_estimateGas' && !!c.params[0]?.data?.startsWith(HOLD);
-      if (locks) seen.push(c.params[0]!.data!);
-      if (locks && lie === 'before') return { jsonrpc: '2.0', id: c.id, error: { code: -32000, message: 'busy' } };
-      const r = (await (await fetch(chain.rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(c) })).json()) as { result?: { status?: string } };
-      if (lie === 'after' && c.method === 'eth_getTransactionReceipt' && r.result) r.result.status = '0x0';
-      return r;
-    }));
-    res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify(Array.isArray(JSON.parse(body)) ? out : out[0]));
+  const liar = await between(t, chain.rpc, async (m, pass, [tx]) => {
+    if (m === 'eth_estimateGas' && tx.data?.startsWith(HOLD) && seen.push(tx.data) && lie === 'before') return 503;
+    if (m === 'eth_getTransactionReceipt' && lie === 'after') return { result: { ...((await pass()) as object), status: '0x0' } };
   });
-  await new Promise<void>((f) => liar.listen(0, '127.0.0.1', f));
-  const me = await tempWallet({ rpc: { 'local-a': [`http://127.0.0.1:${(liar.address() as AddressInfo).port}`] } });
-  try {
-    const from = (await me.w.address('local-a')) as Address, mine = (price: string) => deal(price, { poster: from }), today = async () => (await me.w.status()).spent_today.USDC;
-    await fund(chain, from, { eth: parseEther('1'), USDC: parseUnits('100', 6) });
-    await me.w.setCaps('USDC', { per_payment: '7', per_day: '10', per_counterparty: '10' });
-    const d = mine('6'), hold = (x: Deal) => me.w.escrow({ network: 'local-a', move: 'hold', deal: x, counterparty: '@kenji/cobalt', reference: 'as_1' });
-    assert.equal((await hold(d)).status, 'failed');
-    assert.equal(seen.length, 1);
-    assert.equal(await today(), '6.18', 'whoever saw it can use it');
-    assert.equal((await hold(d)).status, 'failed'); // the same money, once more: it isn't over the cap for that
-    assert.equal(await today(), '6.18');
-    lie = 'after'; // it goes through, and the network says it didn't
-    assert.equal((await hold(mine('3'))).status, 'failed');
-    assert.equal(await today(), '9.27');
-    const n = seen.length;
-    assert.equal((await hold(mine('1'))).status, 'needs_approval');
-    assert.equal(seen.length, n, 'nothing is signed over a cap');
-    lie = 'never';
-    sent(await hold(d));
-    assert.equal(await today(), '9.27');
-    assert.equal(await usdc(from), 100 - 9.27);
-    refused(await hold(d), /already locked/);
-  } finally {
-    await me.close();
-    liar.close();
+  const me = await rich(t, [liar.url]), d = me.deal('6'), other = me.deal('3');
+  await me.w.setCaps('USDC', { per_payment: '7', per_day: '10', per_counterparty: '10' });
+  for (let i = 1; i < 3; i++) { // the second time it is the same money: it isn't over the cap for that
+    assert.equal(failed(await on(me.w, 'hold', d), AGAIN), undefined);
+    assert.deepEqual([seen.length, await today(me.w)], [i, '6.18'], 'whoever saw it can use it');
   }
+  lie = 'after'; // it goes through, and the network says it didn't
+  assert.ok(failed(await on(me.w, 'hold', other), /^The payment did not go through: the transaction failed on chain\. A server can be wrong about that, so it counts toward today's caps: make the same call again/));
+  assert.equal(await today(me.w), '9.27');
+  const n = seen.length;
+  assert.equal((await on(me.w, 'hold', me.deal('1'))).status, 'needs_approval');
+  assert.equal(seen.length, n, 'nothing is signed over a cap');
+  lie = 'never';
+  sent(await on(me.w, 'hold', d));
+  refused(await on(me.w, 'hold', other), /already locked/); // now the network says so, and this wallet lets it go as its own
+  sent(await on(me.w, 'pay', other));
+  assert.deepEqual([await today(me.w), await usdc(me.from)], ['9.27', 100 - 9.27]);
+});
+
+test('a lock that failed can be asked for again with the same approval, and no other can', async (t) => {
+  hurry(t);
+  let down = true;
+  const s = await between(t, chain.rpc, (m) => (m === 'eth_sendRawTransaction' && down ? 503 : undefined)), me = await rich(t, [s.url]), d = me.deal('20');
+  const asks = await on(me.w, 'hold', d), approval_id = asks.status === 'needs_approval' ? asks.approval_id : '';
+  await me.w.approve(approval_id);
+  assert.ok(failed(await on(me.w, 'hold', d, { approval_id }), AGAIN));
+  refused(await on(me.w, 'hold', me.deal('20'), { approval_id }), /doesn't match approval .*deal differ/);
+  down = false;
+  assert.equal(sent(await on(me.w, 'hold', d, { approval_id })).note, undefined);
+  assert.deepEqual([await usdc(me.from), await today(me.w)], [79.4, '20.6']);
+});
+
+test('what the process that died was locking can be asked for again, is locked once and is let go as its own', async (t) => {
+  hurry(t);
+  for (const took of [true, false]) { // the network had it by then, or it didn't
+    let now = Date.now(), next: Wallet | undefined, home = '';
+    const s = await between(t, chain.rpc, async (m, pass) => {
+      if (m !== 'eth_sendRawTransaction' || next) return;
+      const result = took && (await pass());
+      next = await reopened(t, home, { networks: ['local-a'], rpc: { 'local-a': [chain.rpc] }, now: () => new Date(now) });
+      return took ? { result } : 503;
+    });
+    const me = await rich(t, [s.url], () => new Date(now)), d = me.deal('2');
+    home = me.home;
+    await on(me.w, 'hold', d);
+    const [left] = await next!.payments(1);
+    assert.deepEqual([left!.status, left!.move, left!.deal, !!left!.tx_ref, await today(next!)], ['submitting', 'hold', dealId(d), true, '2.06']);
+    now += 2 * 60_000 + 1; // until then it may be on its way
+    const again = await on(next!, 'hold', d);
+    if (took) refused(again, /already locked/);
+    else assert.equal(sent(again).tx_ref, left!.tx_ref);
+    sent(await on(next!, 'pay', d));
+    assert.deepEqual([await usdc(me.from), await today(next!)], [97.94, '2.06']);
+  }
+});
+
+test('one that lost the wallet’s lock to another process signs nothing and moves nothing', async (t) => {
+  let at = '', home = '', theirs = `${process.pid} another\n`;
+  const s = await between(t, chain.rpc, async (m) => void (m === at && (await writeFile(join(home, 'wallet.lock'), theirs)))), me = await rich(t, [s.url]), d = me.deal('2'), why = /^Nothing was sent: another payment of this wallet went first, because this one took too long\. Ask for it again\.$/;
+  home = me.home;
+  const free = () => writeFile(join(home, 'wallet.lock'), '1999999999 gone\n'); // whoever had it is no more
+  at = 'eth_call'; // while it asks whether it is locked already
+  assert.equal(failed(await on(me.w, 'hold', d), why), undefined);
+  assert.deepEqual([await today(me.w), await readFile(join(home, 'wallet.lock'), 'utf8')], ['0', theirs]);
+  at = '';
+  await free();
+  sent(await on(me.w, 'hold', d));
+  at = 'eth_getTransactionCount';
+  assert.equal(failed(await on(me.w, 'pay', d), why), undefined);
+  at = '';
+  await free();
+  sent(await on(me.w, 'pay', d));
+});
+
+test('a move has its own name for its transaction, on record before it leaves, and the wallet pays others while it waits', async (t) => {
+  hurry(t);
+  let slow = '', home = '', before: unknown;
+  const s = await between(t, chain.rpc, async (m, pass, [hash]) => {
+    if (m === 'eth_sendRawTransaction' && slow === 'the next') {
+      before = (await readFile(join(home, 'payments.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l)).at(-1);
+      slow = (await pass()) as string;
+      return { result: `0x${'66'.repeat(32)}` }; // what a server calls it
+    }
+    if (m === 'eth_getTransactionReceipt' && hash === slow) return { result: null };
+  });
+  const me = await rich(t, [s.url]), d = me.deal('1');
+  home = me.home;
+  sent(await on(me.w, 'hold', d));
+  slow = 'the next';
+  let done = false;
+  const move = on(me.w, 'pay', d).finally(() => (done = true));
+  while (slow === 'the next') await new Promise((r) => setTimeout(r, 5));
+  const paid = await me.w.pay({ network: 'local-a', asset: 'USDC', to: b, amount: '1', counterparty: '@kenji/cobalt', reference: 'as_2' });
+  assert.deepEqual([paid.status, done], ['sent', false]);
+  const r = sent(await move), [, kept] = await me.w.payments(2);
+  assert.deepEqual([r.tx_ref, r.confirmed, kept!.tx_ref, before], [slow, false, slow, { id: kept!.id, tx_ref: slow, maybe_sent: true }]);
 });

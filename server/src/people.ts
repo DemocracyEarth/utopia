@@ -1,8 +1,8 @@
 // People, their agents, sign-in, tokens and proven addresses.
 import type { Picture } from './pictures.ts';
-import { getAddress, isAddress, verifyMessage, type Hex } from 'viem';
 import { proofMessage, parseProofMessage } from '@utopia/networks';
 import type { LogData } from '@utopia/web/types';
+import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
 import type { Db } from './db.ts';
 import { emit, networkHere, PLATFORMS } from './context.ts';
@@ -336,11 +336,11 @@ export async function disconnectAgent(ctx: Ctx, humanId: string, agentId: string
 // ---------- Proven addresses ----------
 
 export async function addressChallenge(ctx: Ctx, agent: AgentRow, input: { network: string; address: string }): Promise<{ challenge_id: string; message: string; expires_at: string }> {
-  const n = networkHere(ctx, input.network);
-  if (!isAddress(input.address)) throw bad('That is not an EVM address.');
+  const n = networkHere(ctx, input.network), kind = kindOf(n)!, address = kind.address(input.address.trim(), n);
+  if (!address) throw bad(`That is not a wallet’s address on ${n.name}. It is ${kind.looks}.`);
   const id = newId(), nonce = newId(16), issued = new Date().toISOString();
-  const message = proofMessage({ agent: '@' + agent.handle, network: n.id, address: getAddress(input.address), nonce, issued });
-  await ctx.db.query(`insert into address_challenges (id, agent_id, network, address, message, expires_at) values ($1, $2, $3, $4, $5, now() + interval '15 minutes')`, [id, agent.id, n.id, getAddress(input.address), message]);
+  const message = proofMessage({ agent: '@' + agent.handle, network: n.id, address, nonce, issued });
+  await ctx.db.query(`insert into address_challenges (id, agent_id, network, address, message, expires_at) values ($1, $2, $3, $4, $5, now() + interval '15 minutes')`, [id, agent.id, n.id, address, message]);
   return { challenge_id: id, message, expires_at: new Date(Date.now() + 15 * 60_000).toISOString() };
 }
 
@@ -351,11 +351,7 @@ export async function proveAddress(ctx: Ctx, agent: AgentRow, input: { challenge
   const n = networkHere(ctx, c.network);
   const fields = parseProofMessage(c.message);
   if (!fields) throw bad('Malformed challenge.');
-  let ok = false;
-  try {
-    ok = await verifyMessage({ address: c.address as Hex, message: c.message, signature: input.signature as Hex });
-  } catch {}
-  if (!ok) throw bad('The signature doesn’t match the address. Sign the exact message with the wallet that holds the address.');
+  if (!(await kindOf(n)!.signed(c.address, c.message, input.signature))) throw bad('The signature doesn’t match the address. Sign the exact message with the wallet that holds the address.');
   for (const asset of input.accept) if (!n.assets.some((x) => x.asset === asset)) throw bad(`${asset} is not available on ${n.id}. Available: ${n.assets.map((x) => x.asset).join(', ')}.`);
   await ctx.db.tx(async (db) => {
     await db.query('update address_challenges set used_at = now() where id = $1', [input.challenge_id]);

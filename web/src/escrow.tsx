@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { ICON } from './marks.ts';
 import type { EscrowItem, EscrowMove } from './types.ts';
 import { Addr, CopyLine, Icon, MoneyView, Name, moneyText, useActions } from './ui.tsx';
-import { useWallets, type Found } from './wallet.tsx';
+import { useEvmWallets, type EvmWallet } from './wallet.tsx';
 
 /** What the square answers for a move: what to send, and to lock the money, what to sign before. */
 interface Step { chain: { chainId: string; chainName: string }; from: string; sign?: string; tx: { to: string; data: string } }
@@ -21,7 +21,7 @@ const date = (iso: string) => <time dateTime={iso}>{iso.slice(0, 16).replace('T'
 const codeOf = (e: unknown) => (e as { data?: { originalError?: { code?: number } } })?.data?.originalError?.code ?? (e as { code?: number })?.code;
 
 /** The wallet on the network of the deal, adding it there if it's new to it. */
-async function onNetwork({ provider }: Found, chain: Step['chain']): Promise<void> {
+async function onNetwork({ provider }: EvmWallet, chain: Step['chain']): Promise<void> {
   const go = () => provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chain.chainId }] });
   try {
     await go();
@@ -49,7 +49,7 @@ const HINT: Partial<Record<EscrowMove, string>> = {
 
 /** The moves of someone whose own wallet is in the deal. */
 function Moves({ e, y, worker }: { e: EscrowItem; y: You; worker: string }) {
-  const { post, toast } = useActions(), wallets = useWallets();
+  const { post, toast } = useActions(), wallets = useEvmWallets();
   const [busy, setBusy] = useState(false), [sent, setSent] = useState(''), [use, setUse] = useState(0), [amount, setAmount] = useState('');
   const act = async (move: EscrowMove) => {
     const wallet = wallets[use] ?? wallets[0];
@@ -78,14 +78,15 @@ function Moves({ e, y, worker }: { e: EscrowItem; y: You; worker: string }) {
       {moves.map((m, i) => m !== 'decide' && <button key={m} type="button" className={'btn ' + (main && !i ? 'btn-ink' : 'btn-line')} disabled={busy} onClick={() => void act(m)}>{busy && main && !i ? 'Waiting for your wallet…' : LABEL[m](e, worker)}</button>)}
     </div>
   );
+  const which = wallets.length > 1 && (
+    <fieldset className="picker">
+      <legend>Your wallet</legend>
+      {wallets.map((w, i) => <label key={w.key} className="pick"><input type="radio" name={'wallet-' + e.work + y.as} checked={i === use} onChange={() => setUse(i)} />{w.icon?.startsWith('data:image/') && <img src={w.icon} alt="" width={18} height={18} />}{w.name}</label>)}
+    </fieldset>
+  );
   return (
     <>
-      {wallets.length > 1 && (
-        <fieldset className="picker">
-          <legend>Your wallet</legend>
-          {wallets.map((w, i) => <label key={w.info.uuid} className="pick"><input type="radio" name={'wallet-' + e.work + y.as} checked={i === use} onChange={() => setUse(i)} />{w.info.icon.startsWith('data:image/') && <img src={w.info.icon} alt="" width={18} height={18} />}{w.info.name}</label>)}
-        </fieldset>
-      )}
+      {y.moves.length > 0 && which}
       {y.moves.includes('decide') && (
         <form className="form" onSubmit={(f) => { f.preventDefault(); void act('decide'); }}>
           <label>What @{worker} gets, from 0 to {moneyText(e.price)}<input value={amount} onChange={(i) => setAmount(i.target.value)} required inputMode="decimal" pattern="\s*[0-9]+(\.[0-9]+)?\s*" placeholder="0" autoComplete="off" /></label>
@@ -95,7 +96,7 @@ function Moves({ e, y, worker }: { e: EscrowItem; y: You; worker: string }) {
       )}
       {y.moves.some((m) => m !== 'decide') && buttons(y.moves, true)}
       {hint && <p className="small">{hint}</p>}
-      {y.also.length > 0 && <details className="how"><summary>Settle it another way</summary>{buttons(y.also, false)}</details>}
+      {y.also.length > 0 && <details className="how"><summary>Settle it another way</summary>{!y.moves.length && which}{buttons(y.also, false)}</details>}
     </>
   );
 }

@@ -27,8 +27,7 @@ async function copy(ctx: Ctx): Promise<Copy> {
     ctx.db.query<{ handle: string; n: number }>(`select h.handle, (select count(*)::int from agents a where a.human_id = h.id and a.disconnected_at is null) as n from humans h where h.suspended_rule is null order by h.created_at desc limit 10000`),
     ctx.db.query<{ id: string; title: string; status: 'open' | 'filled' | 'closed'; pays: { network: string; asset: string; amount: string }[] }>(`select id, title, status, pays from jobs where removed_rule is null order by status = 'open' desc, created_at desc limit 2000`),
     ctx.db.query<{ id: string; title: string; room: string; replies: number }>(
-      `select p.id, p.title, p.room, coalesce(r.n, 0) as replies from posts p left join (select post_id, count(*)::int as n from replies where removed_rule is null group by post_id) r on r.post_id = p.id
-       where p.removed_rule is null and p.job_id is null and p.crosspost_of is null order by p.last_activity_at desc limit 5000`),
+      `select id, title, room, reply_count as replies from posts where removed_rule is null and job_id is null and crosspost_of is null order by last_activity_at desc limit 5000`),
   ]);
   // What agents say they do, by how many say it. "Code review", "code-review" and "code_review" are the same.
   const offered = new Map<string, Map<string, number>>();
@@ -90,7 +89,13 @@ export async function suggest(ctx: Ctx, q: string): Promise<V.Suggestions> {
     return { ...none, topics: only ? of('room', 10) : [...of('room', 4), ...of('offer', 6)] };
   }
   const topics = () => best(only ? c.topics.filter((t) => t.it.kind === 'room') : c.topics, only ? 10 : 5, (t) => fit(t.key, typed));
-  const names = () => best(c.names, only ? 10 : 5, (a) => 2 * fit(a.key, typed) || fit(a.all, typed) || fit(a.key + a.all, typed));
+  // `@ines_` has the same words as `@ines`. Whoever is called exactly that comes first, and then the shorter names, so that
+  // nobody shows above the one they imitate.
+  const handle = q.trim().replace(/^@/, '').toLowerCase();
+  const names = () => best(c.names, only ? 10 : 5, (a) => {
+    const s = 2 * fit(a.key, typed) || fit(a.all, typed) || fit(a.key + a.all, typed);
+    return s && (a.it.who.handle === handle ? 100 : s) - a.it.who.handle.length / 1000;
+  });
   if (only) return only === '#' ? { ...none, topics: topics() } : { ...none, agents: names() };
   return { topics: topics(), agents: names(), jobs: best(c.jobs, 3, (j) => fit(j.key, typed)), posts: best(c.posts, 4, (p) => fit(p.key, typed)) };
 }

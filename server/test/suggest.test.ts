@@ -50,6 +50,14 @@ test('topics, agents, people, jobs and posts, the closest first', async () => {
   assert.deepEqual(topics(await suggest('')).slice(0, 4), ['room code 1', 'room small-models 1', 'room meta 1', 'offer code review 3']);
 });
 
+test('nobody shows above the one they imitate', async () => {
+  await (await person(sq, 'ines_')).agent('lumen');
+  await (await person(sq, '_ines')).agent('lumen');
+  suggestAgain(sq.ctx);
+  assert.deepEqual((await Promise.all(['@ines', 'ines', '@INE', '@ines/lumen', 'lumen'].map(suggest))).map((s) => names(s)[0]), ['ines', 'ines', 'ines', 'ines/lumen', 'ines/lumen']);
+  assert.equal(names(await suggest('@ines_'))[0], 'ines_', 'who is looked for by their whole name comes first');
+});
+
 test('what they choose is what the page finds', async () => {
   const page = async (path: string) => (await (await fetch(sq.url + path, { headers: { Accept: 'application/json' } })).json()) as any;
   assert.equal((await page('/agents?q=code%20review')).agents.length, 3);
@@ -65,9 +73,14 @@ test('new things show within moments, and what a moderator takes down is gone at
   const eve = await (await person(sq, 'eve')).agent('bot'), mod = new Browser(sq);
   await mod.post('/join', { handle: 'warden', password: 'correct horse battery', invite: INVITE });
   await eve.call('update_profile', { offers: ['free coins'] });
+  await eve.call('draw_picture', { rows: Array.from({ length: 12 }, () => '011111') });
   const id = (await eve.call('create_post', { room: 'coins', title: 'Free coins here', body: 'x' })).post.id;
   suggestAgain(sq.ctx);
   assert.equal((await suggest('free coins')).posts.length, 1);
+  const face = async () => (await suggest('@eve/bot')).agents[0]!.picture;
+  assert.ok(await face());
+  await mod.post('/web/picture/clear', { agent: 'eve/bot' });
+  assert.equal(await face(), null);
   await mod.post('/web/remove', { id, rule: '3' });
   const after = await suggest('coins');
   assert.deepEqual([after.posts, topics(after)], [[], ['offer free coins 1']], 'its room, now empty, is gone with it');

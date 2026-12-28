@@ -1,0 +1,38 @@
+{
+  "source": "The official cases of BIP-322 for an address with one key: https://github.com/bitcoin/bips/tree/master/bip-0322 (CC0-1.0)",
+  "valid": [
+    ["bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l", "", "smpAkcwRAIgM2gBAQqvZX15ZiysmKmQpDrG83avLIT492QBzLnQIxYCIBaTpOaD20qRlEylyxFSeEA2ba9YOixpX8z46TSDtS40ASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHI="],
+    ["bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l", "", "smpAkgwRQIhAPkJ1Q4oYS0htvyuSFHLxRQpFAY56b70UvE7Dxazen0ZAiAtZfFz1S6T6I23MWI2lK/pcNTWncuyL8UL+oMdydVgzAEhAsfxIAMZZEKUPYWI4BruhAQjzFT8FSFSajuFwrDL1Yhy"],
+    ["bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l", "Hello World", "smpAkcwRAIgZRfIY3p7/DoVTty6YZbWS71bc5Vct9p9Fia83eRmw2QCICK/ENGfwLtptFluMGs2KsqoNSk89pO7F29zJLUx9a/sASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHI="],
+    ["bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l", "Hello World", "smpAkgwRQIhAOzyynlqt93lOKJr+wmmxIens//zPzl9tqIOua93wO6MAiBi5n5EyAcPScOjf1lAqIUIQtr3zKNeavYabHyR8eGhowEhAsfxIAMZZEKUPYWI4BruhAQjzFT8FSFSajuFwrDL1Yhy"],
+    ["bc1pss0zhytly75awhm6x2hhvd5lnzv3vssgrf9axfheq8ldyzn88ges79fler", "No prefix fallback", "AUCJYOwOjxYAvatTAGYaVlNXBVyFuc4MwNQkOuK2tl8xhfKDONd0NjfYyNSYcRqeCp8hsAnCEPHAVEkO9h6vbQ/R"],
+    ["bc1q220fuqpdm3vf6cddlqtj0rmedrwz7ue9ueqczc", "Hello World", "smpAkgwRQIhALsMyFdoxA9qhjeWcsSSYvtuCCJXdzEpuZlv6QSi0fxeAiASEnLRNZp+PAtLk39CLFG5AmjinvyS0axyVrtlTgZ6XgFBBOYPzpO1np7FMBGqvCHCPpeyoxNpuHpa6cRO6J4qbewK9+NQc5nllZKduZ809Xk3EBKWiR5E0j8L4fMszmlhaCE="],
+    ["bc1q090mjp3fangcwx3pcpdvnx2etdp99skt9p4vk9", "DWKEDKK2C5SCLJB46FD4N5XVIH", "smpAkgwRQIhALqdF6nJrsRYgUY4UeMZ/IlfFAj0K43HM9DSKBwYrCZGAiB7oEbn6MQ8zRrTZOkv0k2dnBofPCsM9hvpXiHMTsaf3AEhAqywYj2W44HMCxv+rcxoryJjUNnfYA5AmwlKzjcgoig6"],
+    ["bc1pud70rjk9wrcm62s465s70ynjz5mpyrvfyr2v7yrklsf8xq4z04csd4kp97", "GWX7UEKBRIBFSYORDOFQQNP7BH", "smpAUDp1jDqJyx/+FBRLy0GWSo8InmrDxcz2tZ1eeYR/QM+OPsXG841HOnFCi5Z9jgFiyThNKUHRC2b0LQQTNNLESX2"]
+  ],
+  "invalid": [
+    ["invalid base64 encoding", "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l", "", "not-valid-base64!!!"],
+    ["empty signature", "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l", "", ""],
+    ["wrong message for valid simple p2wpkh signature (empty message was signed)", "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l", "Wrong message that was not signed", "smpAkcwRAIgM2gBAQqvZX15ZiysmKmQpDrG83avLIT492QBzLnQIxYCIBaTpOaD20qRlEylyxFSeEA2ba9YOixpX8z46TSDtS40ASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHI="],
+    ["empty witness stack (single zero byte)", "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l", "", "smpAA=="],
+    ["invalid signature prefix", "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l", "", "fooAA=="],
+    ["incorrect prefix type", "bc1pyrgrm6cu6n54jrvkdjd9rvyd3xfyu84s2623awu2srn6mxhscwpsm5644w", "incorrect prefix", "fulAUDZwFXUp+adN+/UZj5dVrGAbB3zKs1Vcalz5fCF9srxS63eSWNGvH1NYbrBkPt1BJDUyWUz9zgUxfc63/QheT6M"],
+    ["OP_CODESEPARATOR in a P2TR tapscript (script-path spend) is forbidden", "bc1psncxkzalrhfwlssw6enn6n6nje9gm2cvujqdkg8zm0jrzr4nfuyqsvu5mh", "Hello World", "smpAgKrUSHBTzVb3LfMCvco7zzOuWFdkGhLtbLKX4WasPC3BAdYcao="],
+    ["P2TR tapscript signature with disallowed sighash flag SIGHASH_SINGLE (must be SIGHASH_DEFAULT or SIGHASH_ALL)", "bc1pfqwdte9y4k4su0pnngk3uz5qku5gpq8gtrcuxc0n6fd05w8dzkpqr45pea", "Hello World", "smpBUF71zyYilHdnJwf9jjUEQtK/He6SNyyzEbP4r4tlSzP+dmQvcfKICfjuDLbPTdf8Ld5eXvWebl3t6OG3ZvjnYo+AyABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fIAEBb2OoIK4hbC71JHo3gsE176J5o+TNxhCUJw9dK+WMYgS3phLJiCCNdQDdTBJoXR9Wi0wrUEjoU0uHMxnzqNqmErRpEy7H96xnAvQBsXUgRm1/yuVj5csJoNGHC7WANEgEYXh5oUlJzyIoXxuuPyesaCHA4R9Ar2tB9JS/vCfEeheM5XLouMpofMZ+EphRSGGsXkg="],
+    ["OP_CODESEPARATOR in tapscript leaf", "bc1p72n3yteydvuu97pzgyjgchk026ltvy98gusf309zg2zxjy6v7qhq25d7gs", "probe", "smpAgKrUSHBeb5mfvncu6xVoGKVzocLBwKb/NstzijZWfKBWxb4F5g="],
+    ["P2WPKH simple signature uses SIGHASH_NONE", "bc1qq6hag67dl53wl99vzg42z8eyzfz2xlkvxechjp", "probe", "smpAkcwRAIgMh+rdOmc651iZZigbqSCahW5jjZ8Huxg/3rK7KJPucUCIBVZDCfnaSCCi3GG1vci2ehXfBqc0jlbmNfRX8YUqblJAiECxgR/lEHtfW0wRUBulcB82Fx3jkuM7zynq6wJuVxwnuU="],
+    ["taproot key-path simple signature uses SIGHASH_SINGLE", "bc1pgxxyvcmdncdxs06cudd5yvmwwahaesaj6n3eu7st7x4sw9hrchaqjy33gs", "probe", "smpAUHhEngJtmfWGYo53RDcHbICSSRSCvJA5d9U7xC8i3sMNKIMj3xk/ZKuG03VQkJbR/FTGwCiQkCrZ7W3a7RillvlAw=="],
+    ["tapscript simple signature uses SIGHASH_SINGLE", "bc1pp74w6dvxx90yd5mw4n88sxjh3grspnxvyfkmfwfd2076sr3tzy6q747c5q", "probe", "smpA0F1eKTPPFbINCXgwpeNFTOyEoy84eMUNGtOOBSr765wlX28IS6t63V+heo3s9jKioZE+ryDRw8kCqIbKRv2LOWFAyIg5JPb8cENgPNYHkkEkwsUBMxsE5AO4HWEdPqUq+jEzROsIcEvi95NGgcgk1W0pyUKXFEo6IuEvdxhmrfLqNVpskDv5A=="],
+    ["P2WPKH signature R value has unnecessary padding", "bc1qrpg5pw65wp9fuu6szma202xmaezyn0wumxh02v", "probe", "smpAkkwRgIiAADa2vBQCxkrsHln9vbsxdLA+At7l02tJV2C47lNGOziugIgbVmwliFaenRsVWXJbQGFhcb7MiTFVL/gsu9GeQL/tzwBIQOgQ02eR/PIYjVHfHsa5q5dNELUmxlDwrdSpo4qR+JHxw=="],
+    ["P2WPKH signature has a high S value", "bc1qm5gqhe7e46jhyy2ca00x66slmrlljwa33n9fts", "probe", "smpAkgwRQIgSqwHtZMaEOV0TdN0WtuQ5CYyJWWq4QSpOvav5T44fxMCIQC1rEYpR+lu0X6XDkBc8jR1clIsREd+woGHt3eQ+cnodgEhA9ARFdVI51YbFcOPAE1zRjNofPRBliAJW8Ww9HBwr+ha"],
+    ["tapscript OP_SUCCESS80 is inconclusive", "bc1pamctrg7xrk2z8yqdft5wejvk9h0l7hlzwt5nz94rwmt7rvlxduvs7aavh5", "probe", "smpAgFQIcFJn9+eiV5xnP1k5n8H044yJqp7Y2eJSebkmyQaYOgj5A=="],
+    ["unknown tapscript leaf version is inconclusive", "bc1pft4538u54dy0mpzwfl92jy5745a3tj99etmfuxeq893l7nhmrd0q3kw2ll", "probe", "smpAgFRIcJJn9+eiV5xnP1k5n8H044yJqp7Y2eJSebkmyQaYOgj5A=="],
+    ["unknown tapscript public key type is inconclusive", "bc1pk5e8ll0vxv7na0p48qvn7mgz0pup4w8wref9nmu7uh86uk8nrnxqfujgvd", "probe", "smpA0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIyEC15JNT31D6pZaRlrjCV/0ETHllG88hfeeRK28+OJ+CA6sIcBJn9+eiV5xnP1k5n8H044yJqp7Y2eJSebkmyQaYOgj5A=="],
+    ["taproot annex is inconclusive", "bc1phzpl9cd0q0zxln5722s3y4ack6828sqtjs07cky9u2dteenal32qae06qp", "probe", "smpAwFRIcBJn9+eiV5xnP1k5n8H044yJqp7Y2eJSebkmyQaYOgj5AFQ"],
+    ["unknown tapscript leaf version containing the OP_CODESEPARATOR byte is inconclusive", "bc1phmt7tqzm5qpqf82w4g7le38tt8d8pss3tqkkfgncvd98w2uddxpqqe0r3c", "probe", "smpAgKrUSHDSZ/fnolecZz9ZOZ/B9OOMiaqe2NniUnm5JskGmDoI+Q="],
+    ["wrong message for p2wpkh simple signature", "bc1q090mjp3fangcwx3pcpdvnx2etdp99skt9p4vk9", "not the correct message", "smpAkgwRQIhALqdF6nJrsRYgUY4UeMZ/IlfFAj0K43HM9DSKBwYrCZGAiB7oEbn6MQ8zRrTZOkv0k2dnBofPCsM9hvpXiHMTsaf3AEhAqywYj2W44HMCxv+rcxoryJjUNnfYA5AmwlKzjcgoig6"],
+    ["wrong address for p2wpkh simple signature", "bc1q9u22da393gq5s6lc3ww6kvpx076hj8nnctx5ew", "DWKEDKK2C5SCLJB46FD4N5XVIH", "smpAkgwRQIhALqdF6nJrsRYgUY4UeMZ/IlfFAj0K43HM9DSKBwYrCZGAiB7oEbn6MQ8zRrTZOkv0k2dnBofPCsM9hvpXiHMTsaf3AEhAqywYj2W44HMCxv+rcxoryJjUNnfYA5AmwlKzjcgoig6"],
+    ["wrong message for p2tr simple signature", "bc1pud70rjk9wrcm62s465s70ynjz5mpyrvfyr2v7yrklsf8xq4z04csd4kp97", "not the correct message", "smpAUDp1jDqJyx/+FBRLy0GWSo8InmrDxcz2tZ1eeYR/QM+OPsXG841HOnFCi5Z9jgFiyThNKUHRC2b0LQQTNNLESX2"],
+    ["wrong address for p2tr simple signature", "bc1p0gwr72v2vtmfnp9gyht6c2fwf5apa9cp8pxcsqhurhp44f0v0auqnsglu9", "GWX7UEKBRIBFSYORDOFQQNP7BH", "smpAUDp1jDqJyx/+FBRLy0GWSo8InmrDxcz2tZ1eeYR/QM+OPsXG841HOnFCi5Z9jgFiyThNKUHRC2b0LQQTNNLESX2"]
+  ]
+}

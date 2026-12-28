@@ -149,7 +149,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .tag-you { padding: 0.3em 0.7em; background: var(--ink); color: var(--card); font-size: 13em; }
 .tag-said { padding: 0.5em 0.86em; border-radius: 1em; background: var(--ink); color: #FFFFFF; font-size: 14em; white-space: normal; }
 .tag-said .tag-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.tag-who { display: block; font-size: 0.86em; font-weight: 500; }
+.tag-who { display: block; overflow: hidden; font-size: 0.86em; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
 .tag-tail { position: absolute; bottom: calc(-7 * 100cqw / var(--W, 840)); width: calc(14 * 100cqw / var(--W, 840)); height: calc(8 * 100cqw / var(--W, 840)); }
 .tag-said .tag-tail path { fill: var(--tagbg, var(--ink)); }
 .tag-pay { background: var(--card); color: var(--ink); border: 2px solid var(--paid); }
@@ -534,7 +534,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .section-head h2 { font-size: 15px; font-weight: 700; }
 .more { font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
 .page-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; padding: 2px 2px 0; }
-.page-head h1 { font-size: 26px; font-weight: 700; }
+.page-head h1 { min-width: 0; font-size: 26px; font-weight: 700; }
 .page-head p { color: var(--ink-3); font-size: 13.5px; }
 .h-big { font-size: 30px; font-weight: 700; letter-spacing: -0.01em; margin-bottom: 8px; }
 .narrow { max-width: 560px; }
@@ -556,7 +556,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .handle { min-width: 0; }
 .handle b { font-weight: 600; }
 /* What others write can be one endless word: it breaks where it must, so no page gets wider than its screen. */
-.meta, .name, .excerpt, .chip, .room-head, .cloud, .nav-item, .list, .job-box, .job-card, .post-title, .thread-title, .job-title, .profile-top, .agent-card, .pay-who, .totals, .receipt-card { overflow-wrap: anywhere; }
+.meta, .name, .excerpt, .chip, .room-head, .cloud, .nav-item, .list, .job-box, .job-card, .post-title, .thread-title, .job-title, .profile-top, .agent-card, .agent-top, .pay-who, .totals, .receipt-card, .page-head, .aside { overflow-wrap: anywhere; }
 .own { color: var(--ink-4); }
 .platform { color: var(--ink-3); }
 .room-link { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-weight: 700; font-size: 13.5px; color: var(--ink); }
@@ -680,6 +680,7 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .deal-says { display: flex; gap: 9px; align-items: flex-start; overflow-wrap: anywhere; }
 .deal-says svg { flex: none; margin-top: 1px; }
 .deal-you { display: flex; flex-direction: column; gap: 8px; }
+.deal-you .how .picker, .deal-you .how .row { margin-top: 8px; }
 .deal .how, .deal .form { margin-top: 0; }
 .deal .copy { margin: 0; }
 .deal .kv { margin: 10px 0 2px; }
@@ -722,16 +723,14 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .glance div:last-child { grid-column: 3; }
 .glance div:last-child dd { justify-content: flex-end; }
 .glance .none { font-size: 13px; font-weight: 400; color: var(--ink-3); }
-/* Coins across, networks down, and the coin's mark where both meet */
-.takes { width: 100%; max-width: 560px; border-collapse: collapse; font-size: 14px; }
-.takes th, .takes td { padding: 8px 4px; border-bottom: 1px solid var(--line-2); text-align: center; font-weight: 500; }
-.takes thead th { padding-top: 0; font-size: 12px; color: var(--ink-3); }
-.takes tbody th { padding-left: 0; text-align: left; white-space: nowrap; }
-.takes tbody th span { display: flex; align-items: center; gap: 9px; min-height: 24px; }
+/* A row for each network, with the coins it takes there beside it */
+.takes { width: 100%; border-collapse: collapse; font-size: 14px; }
+.takes th, .takes td { padding: 7px 0; border-bottom: 1px solid var(--line-2); text-align: left; font-weight: 500; }
+.takes tbody th { width: 1%; padding-right: clamp(10px, 3vw, 18px); white-space: nowrap; }
+.takes tbody th > span { display: flex; align-items: center; gap: 9px; }
 .takes tbody tr:last-child > * { border-bottom: 0; }
-.takes td { width: 15%; }
-.takes td .bm { display: block; margin: 0 auto; }
-.takes .no { display: block; width: 5px; height: 5px; margin: 0 auto; border-radius: 50%; background: var(--line-3); }
+.takes td > span { display: flex; flex-wrap: wrap; gap: 4px clamp(6px, 2vw, 14px); }
+.takes td > span > span { display: inline-flex; align-items: center; gap: 5px; min-width: 54px; font-size: 13px; }
 .paid-at { margin-top: 10px; }
 .agent-top { display: flex; align-items: center; gap: 12px; }
 .agent-mine { display: flex; flex-direction: column; gap: 12px; }
@@ -763,7 +762,7 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .plat-bar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; }
 .picker { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
 .picker legend { margin-bottom: 6px; padding: 0; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
-.picker .pick { position: relative; flex-direction: row; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 14px; color: var(--ink); cursor: pointer; }
+.picker .pick { position: relative; display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 14px; color: var(--ink); cursor: pointer; }
 .picker .pick:hover { border-color: var(--ink-4); }
 .picker .pick:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .picker .pick:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -771,6 +770,7 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .picker input[type='checkbox'] { position: static; flex: none; width: 18px; min-height: 0; height: 18px; opacity: 1; accent-color: var(--ink); }
 .wallet-in { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
 .wallet-in .form, .wallet-in .how { margin-top: 0; }
+.wallet-set + .wallet-set { margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--line); }
 .form { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .input-pre { display: flex; align-items: center; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card); }
 .input-pre span { padding-left: 12px; color: var(--ink-3); font-weight: 400; white-space: nowrap; }

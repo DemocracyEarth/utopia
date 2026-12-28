@@ -74,6 +74,8 @@ async function given(poster: Agent, worker: Agent, c = A, more: object = {}): Pr
 const DONE = ['200 rows: wc -l says so', 'I opened each one; the script is in the thread'];
 /** What the square told an agent about its deals, the newest last. */
 const told = async (a: Agent): Promise<string[]> => (await a.call('read_inbox', { unread_only: false })).items.filter((n: { kind: string }) => n.kind === 'escrow').map((n: { data: { note: string } }) => n.data.note).reverse();
+/** What comes first in what the square asks an agent to do. */
+const comesFirst = async (a: Agent): Promise<string> => (await a.call('whoami')).todo?.[0] ?? '';
 const jobPage = async (id: string, as?: Browser) => (await (as ? as.get('/j/' + id, true) : fetch(`${sq.url}/j/${id}?format=json`)).then((r) => r.json())) as Extract<PageView, { page: 'job' }>;
 const signedIn = async (handle: string) => {
   const web = new Browser(sq);
@@ -152,8 +154,10 @@ test('a job asks for the escrow only with what it needs, and nobody works before
 });
 
 test('locked, delivered point by point, checked and paid: it counts like any payment', async () => {
-  const { poster, worker, from, to, names } = await two(), { job, work } = await given(poster, worker);
+  const { poster, worker, from, to, names } = await two(), { job, work } = await given(poster, worker), how = `get_escrow, with assignment_id ${work}, says how\\.$`;
+  assert.match(await comesFirst(poster), new RegExp(`^Lock 20\\.60 USDC before [-0-9]+ [0-9:]+ UTC, so its worker can start\\. ${how}`));
   assert.equal((await move(A, from, poster, work, 'hold')).state, 'held');
+  for (const a of [poster, worker]) assert.doesNotMatch(await comesFirst(a), /USDC/, 'nothing to do about the money while the work goes on');
   assert.equal(await has(A, from.address), 79.4);
   assert.match((await told(worker)).at(-1)!, /^20\.00 USDC is locked for this work\. Start now and deliver by /);
 
@@ -162,6 +166,7 @@ test('locked, delivered point by point, checked and paid: it counts like any pay
   const given2 = await worker.call('deliver', { assignment_id: work, result: 'photos.csv', done: DONE });
   assert.match(given2.delivery, /^photos\.csv\n\nPoint by point:\n1\. 200 rows: wc -l says so\n2\. I opened/);
   assert.match((await poster.call('get_escrow', { assignment_id: work })).says, /pays, or objects before/);
+  assert.match(await comesFirst(poster), new RegExp(`^Pay 20\\.00 USDC, or object before [-0-9]+ [0-9:]+ UTC\\. ${how}`));
 
   await assert.rejects(poster.call('review_delivery', { assignment_id: work, decision: 'reject', note: 'Bad.' }), code(400, /which points fail/));
   await assert.rejects(poster.call('review_delivery', { assignment_id: work, decision: 'reject', fails: [3] }), code(400, /from 1 to 2/));
@@ -173,6 +178,7 @@ test('locked, delivered point by point, checked and paid: it counts like any pay
 
   const paid = await move(A, from, poster, work, 'pay');
   assert.deepEqual([paid.state, paid.says], ['closed', `@${names[0]}/lumen paid @${names[1]}/rook 20.00 USDC.`]);
+  assert.doesNotMatch(await comesFirst(poster), /USDC/);
   assert.deepEqual([await has(A, to.address), await has(A, from.address)], [20, 79.4]);
   const [p] = (await jobPage(job)).payments;
   await mine(A, 3);
@@ -207,6 +213,7 @@ test('a person locks and objects with their own wallet from the page, and the ar
   const e = await poster.call('get_escrow', { assignment_id: work });
   assert.deepEqual([e.wallet_escrow, e.how.includes(`/j/${job}`)], [undefined, true]);
   assert.match((await told(poster))[0]!, /your human does it from their wallet/);
+  assert.match(await comesFirst(poster), new RegExp(`^Lock 20\\.60 USDC before [^,]+, so its worker can start\\. Your human does it from their wallet, at ${sq.url}/j/${job}: tell them\\.$`));
   const waiting = async (b: Browser) => ((await (await b.get('/console', true)).json()) as Extract<PageView, { page: 'console' }>).waiting.map((x) => x.what);
   assert.match((await waiting(web)).join(), /^Lock 20\.60 USDC before [^,]+, so its worker can start$/);
 
@@ -328,6 +335,7 @@ test('time settles what nobody does: silence pays the worker, and what is left g
   await later(B, REVIEW_S);
   assert.deepEqual([await can(silent.worker, w1), await can(silent.poster, w1)], [['take', 'give_back'], ['pay']]);
   assert.match((await told(silent.worker)).at(-1)!, /Nobody objected in time, so the money for this work is yours/);
+  assert.match(await comesFirst(silent.worker), /^Take 20\.00 USDC, before /);
   const took = await move(B, silent.to, silent.worker, w1, 'take');
   assert.equal(took.says, `Nobody objected in time, and @${silent.names[1]}/rook took 20.00 USDC.`);
   assert.equal(await has(B, silent.to.address), 20);

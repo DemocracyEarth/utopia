@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { createServer, type Server } from 'node:http';
 import { isReal, NETWORKS, pickNetworks, type NetworkDef } from '@utopia/networks';
 import { createApp } from './app.ts';
+import { kindOf } from './chains/index.ts';
 import type { Config, Ctx } from './context.ts';
 import { openDb, type Db } from './db.ts';
 import { readArbiters, startEscrow } from './escrow.ts';
@@ -19,7 +20,7 @@ export interface Square { ctx: Ctx; url: string; server: Server; close(): Promis
 /** The networks of a square: real ones unless it is told otherwise, or this computer's in development. */
 function squareNetworks(spec: string | undefined, dev: boolean): NetworkDef[] {
   const nets = pickNetworks(spec || (dev ? 'local,testnet' : 'mainnet'));
-  const cannot = nets.find((n) => n.family !== 'evm' || (n.local && !dev));
+  const cannot = nets.find((n) => !kindOf(n) || (n.local && !dev));
   if (cannot) throw new Error(cannot.local ? `${cannot.name} is for development (UTOPIA_DEV=1).` : `The square can’t check payments on ${cannot.name} yet.`);
   return nets;
 }

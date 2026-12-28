@@ -103,7 +103,7 @@ function Root() {
       const url = new URL(a.href, location.href);
       if (url.origin !== location.origin) return;
       if (/^\/(assets|brand|api|events|mcp)\b/.test(url.pathname) || /\.(md|jsonl)$/.test(url.pathname) || url.searchParams.has('format')) return;
-      if (url.pathname === location.pathname && url.search === location.search && url.hash) return;
+      if (url.pathname === location.pathname && url.search === location.search && url.hash) return void left.current.set(step.current, scrollY); // the browser goes there by itself
       e.preventDefault();
       void load(url.pathname + url.search + url.hash, a.closest('[data-stay]') ? 'sort' : 'go');
     };
@@ -116,7 +116,13 @@ function Root() {
       url.search = new URLSearchParams([...new FormData(f).entries()].filter(([, v]) => v !== '').map(([k, v]) => [k, String(v)])).toString();
       void load(url.pathname + url.search, f.dataset.stay !== undefined ? 'sort' : 'go');
     };
-    const pop = (e: PopStateEvent) => void load(location.pathname + location.search + location.hash, 'back', (e.state as { step?: number } | null)?.step ?? 0);
+    if (history.state?.step === undefined) history.replaceState({ step: step.current }, '');
+    const pop = (e: PopStateEvent) => {
+      const to = location.pathname + location.search, at = (e.state as { step?: number } | null)?.step;
+      // Every step has a number but the one the browser just made to go to a #part of this same page.
+      if (at === undefined && to === cur.current.shell.url) history.replaceState({ step: ++step.current }, '');
+      else void load(to + location.hash, 'back', at ?? 0);
+    };
     // Within the square, where a page opens is up to us. Loaded anew, or coming back from elsewhere, it is up to the browser.
     const ours = () => { history.scrollRestoration = 'manual'; }, theirs = () => { history.scrollRestoration = 'auto'; };
     ours();

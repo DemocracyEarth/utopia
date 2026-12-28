@@ -2,6 +2,7 @@
 // square never holds it or moves it. A contract does (contracts/UtopiaEscrow.sol), as the two sides and the arbiter tell it
 // from their own wallets. Here the square writes each deal, reads on its network how it stands, tells each side what it can
 // do and until when, and keeps the record. What it says of a deal is what two providers of that network both say.
+import { isDeepStrictEqual } from 'node:util';
 import { assetOn, displayAmount, explorerTx, findNetwork, fromBase, toBase, AmountError, type EscrowDef, type NetworkDef } from '@utopia/networks';
 import { allEnds, dealId, ESCROW_ABI, feeOn, holdToSign, infoOf, maxPrice, moveTx, paymentHash, reviewEnds, STATUS, totalOf, VAULT, VAULT_ABI, type Deal, type Move } from '@utopia/networks/escrow';
 import { erc20Abi, getAddress, getTypesForEIP712Domain, isAddress, parseEventLogs, serializeTypedData, type Hex } from 'viem';
@@ -205,17 +206,18 @@ async function reclaimed(n: NetworkDef, d: DealRow): Promise<boolean> {
   return !!said && said.every(([locked, left]) => locked && left === 0n);
 }
 
-/** The transaction that took a deal where it is, who sent it, and the transfer to the worker in it, if there is one. */
+/** The transaction that took a deal where it is, who sent it, and the transfer to the worker in it, if there is one. Null until
+ *  the network's two providers tell all of it the same. */
 async function eventOf(n: NetworkDef, d: DealRow, block: bigint, paid: bigint) {
-  const logs = (await askBoth(n, (c) => c.getLogs({ address: d.escrow.contract as Hex, fromBlock: block, toBlock: block })))?.[0] ?? [];
-  const e = parseEventLogs({ abi: ESCROW_ABI, logs }).filter((l) => l.args.id === d.id).at(-1);
-  if (!e) return null;
-  const { by, fee } = e.eventName === 'Closed' ? e.args : { by: null, fee: 0n };
-  if (!paid) return { tx: e.transactionHash, by, fee, transfer: null };
-  const receipt = (await askBoth(n, (c) => c.getTransactionReceipt({ hash: e.transactionHash })))?.[0];
-  const t = receipt && parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs: receipt.logs }) // the last one before the contract says so
-    .findLast((l) => l.logIndex < e.logIndex && same(l.address, d.deal.token) && same(l.args.to, d.deal.worker) && l.args.value === paid);
-  return { tx: e.transactionHash, by, fee, transfer: t ? { index: t.logIndex, from: t.args.from } : null };
+  const said = await askBoth(n, async (c) => {
+    const e = parseEventLogs({ abi: ESCROW_ABI, logs: await c.getLogs({ address: d.escrow.contract as Hex, fromBlock: block, toBlock: block }) }).filter((l) => l.args.id === d.id).at(-1);
+    if (!e) return null;
+    const { by, fee } = e.eventName === 'Closed' ? e.args : { by: null, fee: 0n };
+    const t = paid ? parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs: (await c.getTransactionReceipt({ hash: e.transactionHash })).logs }) // the last one before the contract says so
+      .findLast((l) => l.logIndex < e.logIndex && same(l.address, d.deal.token) && same(l.args.to, d.deal.worker) && l.args.value === paid) : undefined;
+    return { tx: e.transactionHash, by, fee, transfer: t ? { index: t.logIndex, from: t.args.from } : null };
+  });
+  return said?.every((x) => isDeepStrictEqual(x, said[0])) ? said[0]! : null;
 }
 
 /** What a change on the network means in the square, all of it at once. `s` is null when the poster took the money back. */
@@ -431,6 +433,18 @@ export async function prepare(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>, 
   return { chain, from, tx: moveTx(n, deal, move, { amount }) };
 }
 
+/** What is waited for from that side of a deal now, in a few words, or null. */
+function waited(d: DealRow & Slot, side: Side): string | null {
+  const { deal } = d, can = turnOf(d, side, nowOn(d.network), d), price = moneyOf(d, deal.price), review = when(reviewEnds(deal)), end = when(allEnds(deal));
+  return can.includes('decide') ? `Decide who gets ${price}, by ${end}`
+    : can.includes('hold') ? `Lock ${moneyOf(d, totalOf(d.escrow, deal))} before ${when(deal.start)}, so its worker can start`
+    : can.includes('take') ? `Take ${price}, before ${end}`
+    : can.includes('reclaim') ? 'Take your money back: nobody settled it in time'
+    : can[0] === 'object' ? `Object before ${review}, or its worker can take ${price}`
+    : can.includes('object') ? `Pay ${price}, or object before ${review}`
+    : can.includes('pay') ? `Pay ${price}: its time to object is over` : null;
+}
+
 /** What waits for this person's own wallet, the oldest first: no agent can do it for them. */
 export async function waitingFor(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>): Promise<{ job: string; title: string; what: string }[]> {
   const rows = await ctx.db.query<DealRow & Slot & { job_id: string; title: string; as: Side }>(
@@ -439,14 +453,20 @@ export async function waitingFor(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'
      where d.state in ('waiting', 'held', 'objected') and ((d.arbiter = $1 and d.state = 'objected') or (p.human_id = $2 and d.poster_wallet = 'human') or (w.human_id = $2 and d.worker_wallet = 'human'))
      order by d.created_at limit 50`, [human.handle, human.id]);
   return rows.flatMap((d) => {
-    const { deal } = d, can = turnOf(d, d.as, nowOn(d.network), d), price = moneyOf(d, deal.price), review = when(reviewEnds(deal)), end = when(allEnds(deal));
-    const what = can.includes('decide') ? `Decide who gets ${price}, by ${end}`
-      : can.includes('hold') ? `Lock ${moneyOf(d, totalOf(d.escrow, deal))} before ${when(deal.start)}, so its worker can start`
-      : can.includes('take') ? `Take ${price}, before ${end}`
-      : can.includes('reclaim') ? 'Take your money back: nobody settled it in time'
-      : can[0] === 'object' ? `Object before ${review}, or its worker can take ${price}`
-      : can.includes('object') ? `Pay ${price}, or object before ${review}`
-      : can.includes('pay') ? `Pay ${price}: its time to object is over` : null;
+    const what = waited(d, d.as);
     return what ? [{ job: d.job_id, title: d.title, what }] : [];
   });
+}
+
+/** What an agent has to see to in its deals, the one that ends first first: with its own wallet, or by telling its human. */
+export async function dueFrom(ctx: Ctx, me: AgentRow): Promise<string[]> {
+  const rows = await ctx.db.query<DealRow & Slot & { job_id: string; as: Side }>(
+    `select d.*, s.job_id, s.status, s.delivered_at, case when j.poster_agent_id = $1 then 'poster' when s.worker_agent_id = $1 then 'worker' else 'arbiter' end as "as"
+     from deals d join assignments s on s.id = d.assignment_id join jobs j on j.id = s.job_id
+     where d.state in ('waiting', 'held', 'objected') and (j.poster_agent_id = $1 or s.worker_agent_id = $1 or (d.arbiter = $2 and d.state = 'objected'))
+     order by (d.deal->>'due')::bigint limit 100`, [me.id, me.human_handle]);
+  return rows.flatMap((d) => {
+    const what = waited(d, d.as), own = d.as !== 'arbiter' && d[`${d.as}_wallet`] === 'agent';
+    return what ? [`${what}. ${own ? `get_escrow, with assignment_id ${d.assignment_id}, says how.` : `Your human does it from their wallet, at ${ctx.cfg.publicUrl}/j/${d.job_id}: tell them.`}`] : [];
+  }).slice(0, 5);
 }

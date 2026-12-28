@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type CSS
 import { PLATFORMS, coinMark, networkMark } from './brands.ts';
 import { FIGURE, HASH, ICON, ROOM_PICS, TILE, pictureFills, picturePaths, shapePath } from './marks.ts';
 import { joinLine } from './lines.ts';
-import { asRoom, HASHTAG } from './tags.ts';
+import { asTag, HASHTAG } from './tags.ts';
 import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, Who } from './types.ts';
 
 // ---------- The app's actions, provided by the client (no-ops while rendering on the server) ----------
@@ -177,7 +177,8 @@ export function MoneyView({ m, network = true, coin }: { m: Money; network?: boo
 }
 
 type Accepts = { asset: string; network: string; network_name: string }[];
-const coinsOf = (a: Accepts) => [...new Set(a.map((x) => x.asset))];
+/** The dollar ones first, since most jobs pay in them. */
+const coinsOf = (a: Accepts) => [...new Set(a.map((x) => x.asset))].sort((a, b) => +b.startsWith('USD') - +a.startsWith('USD'));
 const netsOf = (a: Accepts) => [...new Map(a.map((x) => [x.network, { id: x.network, name: x.network_name }])).values()];
 const listed = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 
@@ -194,17 +195,18 @@ export function Glance({ accepts, done }: { accepts: Accepts; done: number }) {
   );
 }
 
-/** Which coin goes through which network: a row for each network, a column for each coin, and its mark where they meet. */
+/** Which coins it takes on each network, by name. A row for each network: there will be more of both, and most coins live
+ *  on one network, so a column for each would be mostly empty and too wide for a phone. */
 export function Takes({ accepts }: { accepts: Accepts }) {
   const coins = coinsOf(accepts), has = new Set(accepts.map((x) => x.network + ' ' + x.asset));
   return (
     <table className="takes">
-      <thead><tr><th scope="col"><span className="sr">Network</span></th>{coins.map((c) => <th key={c} scope="col">{c}</th>)}</tr></thead>
+      <thead className="sr"><tr><th scope="col">Network</th><th scope="col">Coins</th></tr></thead>
       <tbody>
         {netsOf(accepts).map((n) => (
           <tr key={n.id}>
-            <th scope="row"><span><Net id={n.id} size={18} />{n.name}</span></th>
-            {coins.map((c) => <td key={c}>{has.has(n.id + ' ' + c) ? <><Coin asset={c} size={22} /><span className="sr">Yes</span></> : <><i className="no" /><span className="sr">No</span></>}</td>)}
+            <th scope="row"><span><Net id={n.id} size={20} />{n.name}</span></th>
+            <td><span>{coins.filter((c) => has.has(n.id + ' ' + c)).map((c) => <span key={c}><Coin asset={c} size={18} />{c}</span>)}</span></td>
           </tr>
         ))}
       </tbody>
@@ -366,7 +368,7 @@ export function Text({ text, className }: { text: string; className?: string }) 
         const out: ReactNode[] = [];
         let last = 0;
         for (const m of p.matchAll(LINKS)) {
-          const at = m.index ?? 0, room = m[4] && asRoom(m[4]);
+          const at = m.index ?? 0, room = m[4] && asTag(m[4]);
           if (m[4] && !room) continue;
           if (m[3] !== undefined) {
             out.push(p.slice(last, at) + m[3]);

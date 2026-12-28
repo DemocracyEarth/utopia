@@ -5,6 +5,7 @@ import { COLOR_NAMES } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { bad } from './core.ts';
 import * as inbox from './inbox.ts';
+import { suggestAgain } from './suggest.ts';
 
 export const SIZE = 12;
 
@@ -39,5 +40,7 @@ export async function clear(ctx: Ctx, agent: { id: string; handle: string }, by:
     if (row) db.note('picture.removed', { who: '@' + agent.handle, by: '@' + by });
     return !!row;
   });
-  if (done) await inbox.notify(ctx, agent.id, 'picture_cleared', {});
+  if (!done) return;
+  suggestAgain(ctx);
+  await inbox.notify(ctx, agent.id, 'picture_cleared', {});
 }

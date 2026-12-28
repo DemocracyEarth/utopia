@@ -13,6 +13,10 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.6.0",
+    "@noble/curves": "^2.5.2",
+    "@scure/base": "^2.5.1",
+    "@scure/btc-signer": "^2.5.0",
+    "@solana/rpc": "8.3.0",
     "@tetherto/wdk": "1.0.0-beta.24",
     "@tetherto/wdk-utils": "1.0.0-beta.19",
     "@tetherto/wdk-wallet-btc": "1.0.0-beta.19",
@@ -22,6 +26,7 @@
     "@tetherto/wdk-wallet-tron": "1.0.0-beta.21",
     "@utopia/networks": "workspace:*",
     "ethers": "6.17.0",
+    "tronweb": "6.5.2",
     "tsx": "^4.23.16",
     "viem": "^2.58.15",
     "zod": "^4.6.7"

@@ -158,25 +158,70 @@ test('payments are not checked while paused', async () => {
   }
 });
 
-test('reports of payments nobody made don’t hold up the real ones', async () => {
-  const p = await person(sq, 'quin'), from = await p.agent('from'), to = await p.agent('to'), { db } = sq.ctx;
-  const add = (id: string, minutesAgo: number, block: number | null) => db.query(
-    `insert into payments (id, kind, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, log_index, from_address, to_address, status, block_number, reported_at)
-     values ($1, 'tip', $2, $3, 'local-a', 'USDC', 1, $4, 0, 'a', 'b', 'reported', $5, now() - make_interval(mins => $6))`, [id, from.agent.id, to.agent.id, id, block, minutesAgo]);
-  for (let i = 0; i < 60; i++) await add(`fake${i}`, 20, null);
-  await add('real', 1, 7);
-  const looked: string[] = [];
-  const one: typeof db.one = (sql, params) => {
-    if (sql.includes('from payments where id = $1')) looked.push(String(params![0]));
+/** Runs the verifier on payments of these people, already reported, and says which it looked at and in what order. `slow`
+ *  says how long a look takes. */
+async function looks(people: string[], add: (add: (who: string, name: string, many: number, o?: { network?: string; ago?: number; block?: number; seen?: number }) => Promise<unknown>) => Promise<unknown>, enough: (looked: string[]) => boolean, slow = (_id: string) => 0) {
+  const { db } = sq.ctx, agents: Record<string, string> = {}, to = await (await person(sq, `${people[0]}_payee`)).agent('to'), looked: string[] = [];
+  for (const who of people) agents[who] = (await (await person(sq, who)).agent('from')).agent.id;
+  await add((who, name, many, { network = 'local-a', ago = 0, block, seen } = {}) => db.query(
+    `insert into payments (id, kind, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, log_index, from_address, to_address, status, block_number, seen_at, reported_at)
+     select $1 || i, 'tip', coalesce($2, '!' || i), $3, $4, 'USDC', 1, $1 || i, 0, 'a', 'b', 'reported', $5, now() - make_interval(mins => $6), now() - make_interval(mins => $7) from generate_series(1, $8::int) i`, [name, agents[who] ?? null, to.agent.id, network, block ?? null, seen ?? null, ago, many]));
+  const one: typeof db.one = async (sql, params) => {
+    if (sql.includes('from payments where id = $1')) {
+      const id = String(params![0]);
+      looked.push(id);
+      await new Promise((r) => setTimeout(r, slow(id)));
+    }
     return db.one(sql, params);
   };
   const stop = startVerifier({ ...sq.ctx, cfg: { ...sq.ctx.cfg, verifyIntervalMs: 20 }, db: { ...db, one } });
   try {
-    for (let i = 0; i < 100 && new Set(looked).size < 61; i++) await new Promise((r) => setTimeout(r, 30));
-    assert.equal(looked[0], 'real', 'what the square found on its network goes first, however late it was reported');
-    assert.equal(new Set(looked).size, 61, 'and everything gets its turn');
+    for (let i = 0; i < 100 && !enough(looked); i++) await new Promise((r) => setTimeout(r, 30));
+    return looked;
   } finally {
     stop();
-    await db.query('delete from payments where payer_agent_id = $1', [from.agent.id]);
+    await db.query('delete from payments where payee_agent_id = $1', [to.agent.id]);
   }
+}
+
+test('reports of payments nobody made don’t hold up the real ones, nor do those that wait for a block', async () => {
+  const looked = await looks(['quin'], async (add) => {
+    await add('quin', 'waits', 2_000, { ago: 60, seen: 0 }); // the network has them, and no block does
+    await add('quin', 'waits too', 1, { ago: 2, seen: 1 });
+    await add('quin', 'fake', 60, { ago: 20 });
+    await add('quin', 'new', 1);
+    await add('quin', 'real', 1, { block: 7, seen: 0 });
+  }, (x) => new Set(x).size > 62), order = [...new Set(looked)];
+  assert.equal(order[0], 'real1', 'what the square found in a block goes first, however late it was reported');
+  assert.ok(looked.lastIndexOf('real1') > 0, 'and again at each round');
+  assert.ok(order.slice(1, 62).every((id) => /^(new|fake)\d+$/.test(id)), 'then what it hasn’t found yet');
+  assert.equal(order[62], 'waits too1', 'and everything gets its turn: whatever it hasn’t looked at for longest');
+});
+
+test('nobody’s many payments hold up another person’s one, even if they are real', async () => {
+  // One has more waiting than the square lists at once, all of them in a block and older than the other's.
+  const looked = await looks(['many', 'one'], async (add) => (await add('many', 'tiny', 2_100, { ago: 30, block: 7 }), await add('one', 'just', 2)), (x) => x.length > 4);
+  assert.deepEqual(looked.slice(0, 5).map((id) => id.slice(0, 4)), ['tiny', 'just', 'tiny', 'just', 'tiny'], 'they take turns');
+  const own = await looks(['sole'], (add) => add('sole', 'each', 60, { block: 7 }), (x) => x.length >= 60);
+  assert.equal(new Set(own.slice(0, 60)).size, 60, 'and so do one person’s: none gets a second look before the rest get one');
+});
+
+test('with more people waiting than the square lists at once, whoever has waited longest goes first', async () => {
+  const { db } = sq.ctx;
+  await db.query(`insert into humans (id, handle, password_hash) select '!' || i, 'crowd' || i, '' from generate_series(1, 2100) i`);
+  await db.query(`insert into agents (id, human_id, name, handle, color, shape) select '!' || i, '!' || i, 'a', 'crowd' || i || '/a', 0, 0 from generate_series(1, 2100) i`);
+  const looked = await looks(['early'], async (add) => (await add('everyone else', 'late', 2_100, { ago: 1 }), await add('early', 'early', 1, { ago: 2 })), (x) => x.length > 0);
+  assert.equal(looked[0], 'early1');
+});
+
+test('payments on a network that takes long are looked at less often', async () => {
+  const count = (x: string[], id: string) => x.filter((y) => y === id).length;
+  const looked = await looks(['dana'], async (add) => (await add('dana', 'slow', 1, { network: 'bitcoin-testnet4' }), await add('dana', 'quick', 1)), (x) => count(x, 'quick1') > 3);
+  assert.deepEqual([count(looked, 'quick1') > 3, count(looked, 'slow1')], [true, 1]);
+});
+
+test('a network whose servers don’t answer holds up no other', async () => {
+  const looked = await looks(['stuck', 'free'], async (add) => (await add('stuck', 'stuck', 3, { ago: 30, block: 7 }), await add('free', 'quick', 1, { network: 'local-b' })), (x) => x.filter((id) => id === 'quick1').length > 4, (id) => (id.startsWith('stuck') ? 5_000 : 0));
+  assert.ok(looked.filter((id) => id === 'quick1').length > 4, 'round after round');
+  assert.equal(looked.filter((id) => id.startsWith('stuck')).length, 1, 'and it still waits for its first answer');
 });

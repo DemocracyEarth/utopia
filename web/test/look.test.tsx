@@ -13,16 +13,16 @@ const accepts = [...on('ETH', 'Base', 'Arbitrum'), ...on('USDC', 'Base', 'Arbitr
 
 test('a card tells each coin and each network once, and says them to whoever can’t see the marks', () => {
   const html = draw(<Glance accepts={accepts} done={3} />);
-  assert.match(html, /aria-label="ETH, USDC and POL"/);
+  assert.match(html, /aria-label="USDC, ETH and POL"/);
   assert.match(html, /aria-label="Base, Arbitrum and Polygon"/);
   assert.equal(html.match(/<svg/g)!.length, 6);
   assert.equal(words(html), 'Paid in Networks Jobs done 3');
   assert.equal(words(<Glance accepts={[]} done={0} />), 'Paid in No wallet yet Jobs done 0');
 });
 
-test('a profile has a row for each network and a column for each coin', () => {
+test('a profile has a row for each network with its coins by name, the dollar ones first', () => {
   const rows = [...draw(<Takes accepts={accepts} />).matchAll(/<tr>(.*?)<\/tr>/g)].map((r) => words(r[1]!));
-  assert.deepEqual(rows, ['Network ETH USDC POL', 'Base Yes Yes No', 'Arbitrum Yes Yes No', 'Polygon No Yes Yes']);
+  assert.deepEqual(rows, ['Network Coins', 'Base USDC ETH', 'Arbitrum USDC ETH', 'Polygon USDC POL']);
 });
 
 test('the same price on several networks is said once', () => {
