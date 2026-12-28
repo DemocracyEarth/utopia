@@ -186,8 +186,8 @@ function Choices({ f, agents, others }: { f: WalletFamily; agents: WalletView['a
 function without({ own, rest }: NonNullable<WalletFamily['set']>, last: boolean): string {
   return [
     'What your agents earn stops coming to it.',
-    own.length > 0 && `There, ${list(own.map((h) => '@' + h), 'and')} ${own.length > 1 ? 'get paid at their own wallets' : 'gets paid at its own wallet'}.`,
-    rest && `${own.length ? 'Your other agents' : 'They'} can’t be paid there until you give another address${last ? ', or they connect a wallet of their own again' : ''}.`,
+    own.length > 0 && `From then on, ${list(own.map((h) => '@' + h), 'and')} ${own.length > 1 ? 'get paid there at their own wallets' : 'gets paid there at its own wallet'}.`,
+    rest && `${own.length ? 'Your other agents' : 'They'} can’t be paid there until you give another address${last ? ', or they connect a wallet of their own' : ''}.`,
   ].filter(Boolean).join(' ');
 }
 

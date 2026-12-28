@@ -48,8 +48,8 @@ test('the card names only the networks they are paid on, and who is paid where o
   const says = (set: object, other: object = solana) => draw({ ...view('p1', like), proof: null, families: [{ ...evm, networks, set: { ...evm.set, ...set } }, other] } as unknown as WalletView).html.replace(/<[^>]*>/g, '');
   assert.match(says({}), /On Base, what your agents earn goes straight to/);
   assert.match(says({ networks: ['base', 'polygon'] }), /On Base and Polygon, what your agents earn goes straight to/);
-  assert.match(says({ own: ['ines/lumen'], rest: true }), /stops coming to it\. There, @ines\/lumen gets paid at its own wallet\. Your other agents can’t be paid there until you give another address, or they connect a wallet of their own again\./);
-  assert.match(says({ own: ['ines/lumen', 'ines/moss'] }), /There, @ines\/lumen and @ines\/moss get paid at their own wallets\.Your password/);
+  assert.match(says({ own: ['ines/lumen'], rest: true }), /stops coming to it\. From then on, @ines\/lumen gets paid there at its own wallet\. Your other agents can’t be paid there until you give another address, or they connect a wallet of their own\./);
+  assert.match(says({ own: ['ines/lumen', 'ines/moss'] }), /From then on, @ines\/lumen and @ines\/moss get paid there at their own wallets\.Your password/);
   assert.match(says({ rest: true }, { ...solana, set: { ...evm.set, networks: ['solana'] } }), /stops coming to it\. They can’t be paid there until you give another address\.Your password/, 'while they have another, connecting it again changes nothing');
 });
 
