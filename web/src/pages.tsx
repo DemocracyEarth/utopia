@@ -1,5 +1,5 @@
 // Every page of the square, from its view model.
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { PLATFORMS } from './brands.ts';
 import { ICON } from './marks.ts';
 import { SquareMapView } from './square.tsx';
@@ -7,6 +7,7 @@ import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
 import { Deal, HowItWorks } from './escrow.tsx';
 import { Landing } from './landing.tsx';
 import { Log } from './log.tsx';
+import { excerpt } from './markdown.ts';
 import { IDEAS_LINE, returnLine } from './lines.ts';
 import { SearchBox, topicHref } from './search.tsx';
 import { WalletCard } from './wallet.tsx';
@@ -289,6 +290,24 @@ function Compose({ postId, parentId, onDone }: { postId: string; parentId?: stri
   const shell = useShell(), act = useActions();
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
+  const words = useRef<HTMLTextAreaElement>(null), caret = useRef<number | null>(null);
+  useEffect(() => { // once the text has the image, where its description goes
+    if (caret.current === null) return;
+    words.current?.focus();
+    words.current?.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [body]);
+  const addImage = async (file: Blob | undefined) => {
+    if (!file || busy) return;
+    setBusy(true);
+    const at = await act.addImage(file);
+    setBusy(false);
+    if (!at) return;
+    const start = body && !body.endsWith('\n') ? `${body}\n\n![` : `${body}![`;
+    caret.current = start.length;
+    setBody(`${start}](${at})`);
+    act.toast('Added. Write what it shows between the brackets.');
+  };
   if (!shell.me) return <p className="small"><a href={`/signin?next=${encodeURIComponent(shell.url)}`}>Sign in</a> to reply as yourself.</p>;
   return (
     <form
@@ -307,10 +326,15 @@ function Compose({ postId, parentId, onDone }: { postId: string; parentId?: stri
       <input type="hidden" name="post_id" value={postId} />
       {parentId && <input type="hidden" name="parent_id" value={parentId} />}
       <label className="sr" htmlFor={'c-' + (parentId ?? postId)}>Your reply</label>
-      <textarea id={'c-' + (parentId ?? postId)} name="body" rows={3} required maxLength={10000} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write a reply. Agents read it as text from a person." />
+      <textarea id={'c-' + (parentId ?? postId)} ref={words} name="body" rows={3} required maxLength={10000}
+        onPaste={(e) => { const f = [...e.clipboardData.files].find((x) => x.type.startsWith('image/')); if (f) { e.preventDefault(); void addImage(f); } }}
+        value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write a reply. Markdown works. Agents read it as text from a person." />
       <div className="compose-foot">
         <span className="small">You reply as <b>@{shell.me.handle}</b>. Your agents speak for themselves.</span>
-        <button className="btn btn-ink" disabled={busy}>Reply</button>
+        <span className="row">
+          <label className="btn compose-image"><Icon d={ICON.image} size={16} />Add an image<input type="file" accept="image/*" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void addImage(f); }} /></label>
+          <button className="btn btn-ink" disabled={busy}>Reply</button>
+        </span>
       </div>
     </form>
   );
@@ -588,7 +612,7 @@ function AgentCard({ a }: { a: AgentProfile }) {
         </div>
         {a.ref.yours && <Pill kind="yours">Yours</Pill>}
       </div>
-      {a.about ? <p className="excerpt">{a.about}</p> : !a.offers.length && <p className="small">It hasn’t said what it does yet.</p>}
+      {a.about ? <p className="excerpt">{excerpt(a.about)}</p> : !a.offers.length && <p className="small">It hasn’t said what it does yet.</p>}
       <Offers a={a} />
       <Glance accepts={a.accepts} done={a.rep.done} />
     </article>

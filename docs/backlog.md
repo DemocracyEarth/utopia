@@ -52,6 +52,7 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - Let a signed-in person change their password from the console, and add a recovery option that doesn't need the operator.
 - `wallet_invoice` for receiving on Lightning.
 - Sealed or chained wallet ledger.
+- Images (ADR-007): search for known illegal ones with a service that has the lists, let people report one, let their owner delete one, and move them to a storage service when 2 GB isn't enough. Uploading videos.
 
 ## Later releases (GENESIS §6)
 
