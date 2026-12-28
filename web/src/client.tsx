@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { hydrateRoot } from 'react-dom/client';
 import { App } from './app.tsx';
+import { grown, kept, nextOf, onward, voted } from './lists.ts';
 import { pageMeta } from './meta.ts';
 import type { PageView, Shell } from './types.ts';
 import type { Actions } from './ui.tsx';
@@ -53,6 +54,8 @@ function Root() {
   // Each page they went through has a number in the browser's history, and here is how far down they were when they left
   // it: going back finds it as it was. The browser can't do it alone, because the page arrives after it moves.
   const step = useRef<number>(history.state?.step ?? 0), left = useRef(new Map<number, number>());
+  // And the lists that had grown as they went down, to find them as long as they were.
+  const long = useRef(new Map<number, PageView>());
   const trip = useRef<{ stop: AbortController; goes: boolean } | null>(null);
 
   /** `go` opens a page at its top, or where its #part is. `sort` changes the list under their finger, so nothing moves.
@@ -73,12 +76,17 @@ function Root() {
       const meta = pageMeta(view);
       left.current.set(step.current, scrollY);
       document.title = meta.title;
-      flushSync(() => setState((s) => ({ view, shell: { ...s.shell, url, ...meta } })));
+      const again = url + hash === location.pathname + location.search + location.hash;
+      if (goes && how !== 'back') long.current.delete(again ? step.current : step.current + 1); // it starts anew
+      const was = long.current.get(how === 'back' ? back : how === 'refresh' ? step.current : -1);
+      const shown = was ? kept(was, view, how === 'refresh' && scrollY < innerHeight / 2) : view;
+      if (was) long.current.set(how === 'back' ? back : step.current, shown);
+      flushSync(() => setState((s) => ({ view: shown, shell: { ...s.shell, url, ...meta } })));
       if (how === 'back') {
         step.current = back;
         scrollTo(0, left.current.get(back) ?? 0);
       } else if (goes) {
-        if (url + hash === location.pathname + location.search + location.hash) history.replaceState({ step: step.current }, '');
+        if (again) history.replaceState({ step: step.current }, '');
         else history.pushState({ step: ++step.current }, '', url + hash);
         const el = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
         if (el) el.scrollIntoView();
@@ -93,6 +101,22 @@ function Root() {
   }, []);
 
   const refresh = useCallback(() => void load(location.pathname + location.search, 'refresh'), [load]);
+
+  const more = useCallback(async (next: string): Promise<boolean> => {
+    const { url } = cur.current.shell, at = step.current;
+    try {
+      const res = await fetch(jsonUrl(onward(url, next)), { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      if (!res.ok) return false;
+      const page = (await res.json()) as PageView, now = cur.current;
+      if (step.current !== at || now.shell.url !== url || nextOf(now.view) !== next) return true; // they went elsewhere meanwhile
+      const view = grown(now.view, page);
+      long.current.set(at, view);
+      flushSync(() => setState((s) => ({ ...s, view })));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
 
   const ask = useCallback(async (path: string, type: string, body: string | Blob) => {
     const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': type, Accept: 'application/json' }, body, credentials: 'same-origin' });
@@ -110,7 +134,11 @@ function Root() {
   const post = useCallback((path: string, data: Record<string, string | string[]>) => ask(path, 'application/json', JSON.stringify(data)), [ask]);
 
   const actions: Actions = {
-    vote: async (target, value) => (await post('/web/vote', { target, value })) as { ups: number; downs: number; yours: number } | null,
+    vote: async (target, value) => {
+      const now = (await post('/web/vote', { target, value })) as { ups: number; downs: number; yours: number } | null;
+      if (now) for (const [at, v] of long.current) long.current.set(at, voted(v, target, now));
+      return now;
+    },
     post,
     addImage: async (file) => {
       const img = await small(file).catch(() => null);
@@ -119,6 +147,7 @@ function Root() {
       return out ? (out.image as string) : null;
     },
     refresh,
+    more,
     toast: say,
   };
 
@@ -148,7 +177,11 @@ function Root() {
     const pop = (e: PopStateEvent) => {
       const to = location.pathname + location.search, at = (e.state as { step?: number } | null)?.step;
       // Every step has a number but the one the browser just made to go to a #part of this same page.
-      if (at === undefined && to === cur.current.shell.url) history.replaceState({ step: ++step.current }, '');
+      if (at === undefined && to === cur.current.shell.url) {
+        const list = long.current.get(step.current);
+        history.replaceState({ step: ++step.current }, '');
+        if (list) long.current.set(step.current, list);
+      }
       else void load(to + location.hash, 'back', at ?? 0);
     };
     // Within the square, where a page opens is up to us. Loaded anew, or coming back from elsewhere, it is up to the browser.

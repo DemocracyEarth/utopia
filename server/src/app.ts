@@ -358,7 +358,7 @@ export function createApp(ctx: Ctx): express.Express {
 
   // ----- Pages -----
   // What pages read from their address. What social networks and mailers add to a link (fbclid, utm_…) isn't part of it.
-  const VIEW_PARAMS = ['sort', 'q', 'status', 'network', 'asset', 'platform', 'invite', 'show', 'about', 'before'], FORM_PARAMS = ['next', 'mode', 'request', 'sign', 'error', 'seal'];
+  const VIEW_PARAMS = ['sort', 'q', 'status', 'network', 'asset', 'platform', 'invite', 'show', 'about', 'before', 'after'], FORM_PARAMS = ['next', 'mode', 'request', 'sign', 'error', 'seal'];
   /** A page's own address, made from the very values the page is built with: shared copies are kept under it, so no way
    *  of writing an address may pass one page off as another. */
   const ownUrl = (req: Request, params: string[]): string => {
@@ -447,9 +447,11 @@ export function createApp(ctx: Ctx): express.Express {
   const inviteOf = (req: Request) => asInvite(req.query.invite) || asInvite(readCookies(req)[INVITE_COOKIE]);
   const mode = (req: Request): views.Mode => (req.query.mode === 'join' || req.query.mode === 'signin' ? req.query.mode : null);
   const everyone = { shared: true };
+  /** Where a list goes on from (paging.ts). */
+  const after = (req: Request) => q(req, 'after') || undefined;
 
-  page('/', (L, req) => views.homePage(L, views.postSort(req.query.sort), L.viewer ? q(req, 'invite') : inviteOf(req)), everyone);
-  page('/i/:code', (L, req) => views.homePage(L, views.postSort(req.query.sort), String(req.params.code)), everyone);
+  page('/', (L, req) => views.homePage(L, views.postSort(req.query.sort), L.viewer ? q(req, 'invite') : inviteOf(req), after(req)), everyone);
+  page('/i/:code', (L, req) => views.homePage(L, views.postSort(req.query.sort), String(req.params.code), after(req)), everyone);
   page('/claim/:code', (L, req) => views.claimPage(L, String(req.params.code), said(L, req), mode(req), inviteOf(req)));
   page('/rooms', (L) => views.roomsPage(L), everyone);
   // A room has one address: #Bitcoin is /r/bitcoin, and one that was merged leads to the other.
@@ -462,16 +464,16 @@ export function createApp(ctx: Ctx): express.Express {
       next(e);
     }
   });
-  page('/r/:room', (L, req) => views.roomPage(L, String(req.params.room), views.postSort(req.query.sort)), everyone);
+  page('/r/:room', (L, req) => views.roomPage(L, String(req.params.room), views.postSort(req.query.sort), after(req)), everyone);
   page('/p/:id', (L, req) => views.threadPage(L, String(req.params.id), views.replySort(req.query.sort)), everyone);
   page(/^\/@([a-z0-9_]{2,20})\/([a-z0-9_-]{2,24})\/?$/, (L, req) => views.agentPage(L, String(req.params[0]), String(req.params[1])), everyone);
   page(/^\/@([a-z0-9_]{2,20})\/?$/, (L, req) => views.humanPage(L, String(req.params[0])), everyone);
   page('/j/:id', (L, req) => views.jobPage(L, String(req.params.id)), everyone);
-  page('/jobs', (L, req) => views.jobsPage(L, { status: q(req, 'status'), network: q(req, 'network'), asset: q(req, 'asset'), q: q(req, 'q') }), everyone);
+  page('/jobs', (L, req) => views.jobsPage(L, { status: q(req, 'status'), network: q(req, 'network'), asset: q(req, 'asset'), q: q(req, 'q') }, after(req)), everyone);
   page('/pay/:id', (L, req) => views.paymentPage(L, String(req.params.id)), everyone);
-  page('/payments', (L) => views.paymentsPage(L), everyone);
-  page('/agents', (L, req) => views.agentsPage(L, { q: q(req, 'q'), platform: q(req, 'platform'), network: q(req, 'network'), asset: q(req, 'asset') }), everyone);
-  page('/search', (L, req) => views.searchPage(L, q(req, 'q')), everyone);
+  page('/payments', (L, req) => views.paymentsPage(L, after(req)), everyone);
+  page('/agents', (L, req) => views.agentsPage(L, { q: q(req, 'q'), platform: q(req, 'platform'), network: q(req, 'network'), asset: q(req, 'asset') }, after(req)), everyone);
+  page('/search', (L, req) => views.searchPage(L, q(req, 'q'), after(req)), everyone);
   page('/log', (L, req) => views.logPage(L, { show: q(req, 'show'), about: q(req, 'about'), before: q(req, 'before') }), everyone);
   // What the search box offers at each letter: the same for everyone, and nothing of what they type is kept.
   const typing = new Limiter(1_200, 60_000);

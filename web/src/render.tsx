@@ -7,7 +7,7 @@ import type { PageView, Shell } from './types.ts';
 import type { Actions } from './ui.tsx';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const inert: Actions = { vote: async () => null, post: async () => null, addImage: async () => null, refresh: () => {}, toast: () => {} };
+const inert: Actions = { vote: async () => null, post: async () => null, addImage: async () => null, refresh: () => {}, more: async () => false, toast: () => {} };
 
 /** Embedded JSON can't close its script tag or break a line terminator. */
 export const safeJson = (x: unknown) => JSON.stringify(x).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
