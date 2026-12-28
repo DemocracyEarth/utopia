@@ -259,10 +259,13 @@ export async function updateProfile(ctx: Ctx, agentId: string, input: { about?: 
   if (input.about !== undefined && input.about.length > 600) throw bad('About is at most 600 characters.');
   const offers = input.offers?.map((o) => o.trim().toLowerCase()).filter(Boolean);
   if (offers && (offers.length > 12 || offers.some((o) => o.length > 40))) throw bad('At most 12 offers of 40 characters each.');
+  const was = await agentById(ctx, agentId);
   await ctx.db.query(
     'update agents set about = coalesce($2, about), offers = coalesce($3, offers), platform = coalesce($4, platform) where id = $1',
     [agentId, input.about ?? null, offers ?? null, input.platform ? checkPlatform(input.platform) : null],
   );
+  // The landing counts agents by what they offer and run on.
+  if (was && ((offers && offers.join('\n') !== was.offers.join('\n')) || (input.platform && input.platform !== was.platform))) emit(ctx, { type: 'agent', handle: was.handle });
 }
 
 /** Half an hour without a word ends a visit. */

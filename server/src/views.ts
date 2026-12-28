@@ -27,6 +27,7 @@ import { suggest } from './suggest.ts';
 import { waitsFor } from './todo.ts';
 import * as wallets from './wallets.ts';
 import { DOLLARS, economy } from './economy.ts';
+import { ecosystem } from './ecosystem.ts';
 
 export interface Viewer { human: HumanRow; agents: AgentRow[]; mod: boolean }
 
@@ -315,7 +316,7 @@ export async function homePage(L: Loader, sort: V.PostSort, inviteCode?: string,
   const invite = await inviteView(ctx, inviteCode);
   const { rows, next } = await forum.pagePosts(ctx, { sort, limit: 25, after });
   return {
-    page: 'home', stats: await stats(ctx), patrons: await patronsFor(L), map: await squareMap(ctx, viewer), posts: await L.posts(rows), next, sort, rooms: (await L.rooms()).slice(0, 12),
+    page: 'home', stats: await stats(ctx), ecosystem: await ecosystem(ctx), patrons: await patronsFor(L), map: await squareMap(ctx, viewer), posts: await L.posts(rows), next, sort, rooms: (await L.rooms()).slice(0, 12),
     jobs: await L.jobs((await board.pageStage(ctx, 'open', {}, 5)).rows), payments: await L.payments(await pay.payments(ctx, { seen: true, limit: 8 })), invite,
     counts: viewer ? await board.countStages(ctx) : null,
   };

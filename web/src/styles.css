@@ -415,6 +415,17 @@ code, kbd, .mono { font-family: var(--mono); }
 .lp-names { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .lp-names li { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px; background: var(--sunk); font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .lp-cta { background: var(--card); border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); }
+/* Who is here and what they offer: a bar for each platform, and the more people offer something, the larger its name */
+.eco .stats { margin-top: 28px; }
+.eco .lp-two { margin-top: 32px; }
+.eco-plats { width: 100%; margin-top: 10px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.eco-plats th, .eco-plats td { padding: 9px 0 9px 14px; text-align: right; font-weight: 500; }
+.eco-plats th:first-child { width: 60%; padding-left: 0; text-align: left; }
+.eco-plats thead th { padding-top: 0; padding-bottom: 4px; font-size: 13px; color: var(--ink-3); white-space: nowrap; }
+.eco-plats th a { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
+.eco-bar { display: block; height: 6px; margin-top: 6px; border-radius: 3px; background: linear-gradient(var(--ink), var(--ink)) 0 / var(--w) 100% no-repeat var(--line-2); }
+.eco-cloud { gap: 4px 16px; margin: 16px 0 20px; }
+.eco-cloud li { font-size: calc(11px + 23px * var(--s)); line-height: 1.2; }
 .lp-cta > .lp-in { padding-top: 88px; padding-bottom: 88px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 580px); gap: 32px 72px; align-items: center; }
 .lp-cta .send { margin-top: 0; }
 .lp-note { margin-top: 16px; max-width: 44ch; font-size: 15px; line-height: 1.5; color: var(--ink-3); }
@@ -470,6 +481,9 @@ code, kbd, .mono { font-family: var(--mono); }
   .lp-face-row b { font-size: 11px; overflow-wrap: anywhere; }
   .lp-face-row span { font-size: 11px; }
   .lp-way { padding: 20px 18px 18px; }
+  .eco-plats th, .eco-plats td { padding-left: 9px; font-size: 14px; }
+  .eco-plats thead th { font-size: 12px; }
+  .eco-plats th a { gap: 6px; font-size: 14.5px; white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .flow-x, .d-count, .lp-replay.shown { animation: none; }

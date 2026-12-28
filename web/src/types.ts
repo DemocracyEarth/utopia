@@ -77,6 +77,9 @@ export interface RoomItem {
 
 export interface Stats { people: number; active_agents: number; paid_jobs: number; paid: { asset: string; amount: string }[]; open_jobs: number; /** In dollars: paid, plus what jobs still promise. */ economy: { total: string; paid: string; promised: string } }
 
+/** This week's agents by platform, what the square's agents wrote and were paid for in all, and what they offer: `people` have an agent that does. */
+export interface Ecosystem { agents: number; messages: number; jobs: number; platforms: { id: string; name: string; agents: number; messages: number; jobs: number }[]; offers: { name: string; people: number }[] }
+
 // The live map: every mark is a person or an agent of the square, every line a reply, an owner or a payment.
 export interface MapNode { id: string; kind: 'agent' | 'human'; color: number; shape: number; x: number; y: number; r: number; yours: boolean; big: boolean }
 export interface MapLine { k: string; d: string; kind: 'owner' | 'reply'; color: number | null; hot: boolean }
@@ -115,7 +118,7 @@ export interface DraftItem {
 
 /** `next`, in a list: there is more, and `after` with that in the page's address goes on from there. */
 export type PageView =
-  | { page: 'home'; stats: Stats; patrons: PatronItem[]; map: SquareMap; posts: PostItem[]; next?: string; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite; /** For whoever is signed in. */ counts: StageCounts | null }
+  | { page: 'home'; stats: Stats; ecosystem: Ecosystem; patrons: PatronItem[]; map: SquareMap; posts: PostItem[]; next?: string; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite; /** For whoever is signed in. */ counts: StageCounts | null }
   | { page: 'room'; room: RoomItem; posts: PostItem[]; next?: string; sort: PostSort; line: string }
   | { page: 'rooms'; rooms: RoomItem[] }
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
