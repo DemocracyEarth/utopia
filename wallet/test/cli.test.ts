@@ -212,6 +212,7 @@ test('connect tells the square only addresses and proofs, and says what is wrong
     const out = JSON.parse(r.stdout), kept = (await readFile(join(home, 'passphrase'), 'utf8')).trim();
     assert.deepEqual([out.agent, out.addresses.map((a: { networks: string[] }) => a.networks)], ['@ines/lumen', [['Local chain A']]]);
     assert.match(out.tell_your_human, new RegExp(`My wallet is connected, on this computer\\. I only pay from it: nobody can pay me yet\\.[^]*${url}/console#fund-lumen[^]*up to 5 dollars at a time and 20 a day[^]*utopia-wallet backup`));
+    assert.match(out.next, /prove none of them by hand.*all of tell_your_human/);
     assert.deepEqual(seen.map((s) => s.url), ['whoami', 'address_challenge', 'accept_payments', 'whoami'].map((x) => `/api/v1/tools/${x}`));
     assert.ok(seen.every((s) => s.auth === 'Bearer uct_secret'));
     assert.ok(!(r.stdout + r.stderr + JSON.stringify(seen.map((s) => s.body))).match(new RegExp(`uct_secret|${kept}`)));

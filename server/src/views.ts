@@ -16,7 +16,7 @@ import { isMod } from './moderation.ts';
 import * as reviews from './reviews.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
-import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, ownWallet, type AgentRow, type HumanRow } from './people.ts';
+import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, ITS, ownWallet, type AgentRow, type HumanRow } from './people.ts';
 import { platformSteps } from './platforms.ts';
 import { allRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
 import { suggest } from './suggest.ts';
@@ -540,7 +540,7 @@ export async function approvePage(L: Loader, requestId: string, error: string | 
 async function walletView(L: Loader, sign: string, error: string | null): Promise<V.WalletView> {
   const { ctx, viewer } = L, { id } = viewer!.human;
   const agents = await ctx.db.query<{ handle: string; own_wallet: boolean; has: boolean; at: string[] }>(
-    `select handle, own_wallet, exists (select 1 from accepts x where x.agent_id = a.id) as has,
+    `select handle, own_wallet, exists (select 1 from accepts x join agent_addresses d on d.agent_id = x.agent_id and d.network = x.network where x.agent_id = a.id and ${ITS}) as has,
             array(select distinct x.network from accepts x join agent_addresses d on d.agent_id = x.agent_id and d.network = x.network where x.agent_id = a.id and d.kept = d.address) as at
        from agents a where human_id = $1 and disconnected_at is null order by handle`, [id]);
   const set = await wallets.walletsOf(ctx, id), said = sign ? undefined : (await wallets.proposed(ctx, id))[0]; // what an agent passed on shows by itself

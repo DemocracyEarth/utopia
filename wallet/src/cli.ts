@@ -202,7 +202,7 @@ async function createAlone(networks?: string[], mnemonic?: string): Promise<void
 async function init(args: string[]): Promise<void> {
   const { values } = parseArgs({ args, options: { import: { type: 'boolean' } } });
   const home = newHome(), given = process.env.UTOPIA_WALLET_PASSPHRASE;
-  if (await exists(join(home, FILE.keystore))) throw new WalletError(`A wallet already exists in ${home}.`);
+  if (await exists(join(home, FILE.keystore))) throw new WalletError(`A wallet already exists in ${home}.${values.import ? ` To bring back another, ${inOneFile ? 'copy wallet.mjs and token to a new folder beside that one, and run this there' : 'set UTOPIA_WALLET_HOME to a new folder'}.` : ''}`);
   // With the one file it was an agent's, and comes back as one: were its passphrase only its human's, the agent couldn't open it.
   const back = values.import && inOneFile && !given;
   if (back) {
@@ -227,11 +227,14 @@ async function init(args: string[]): Promise<void> {
     const { caps } = await w.caps(), real = isReal(w.networks);
     print({ home, money: real ? 'real' : 'test', limits: limitsOf(caps), caps, addresses: await addresses(w) });
     if (!values.import && !isTty()) say(`Wallet created. Its seed was not shown, since this is not an interactive terminal: its human runs \`${CLI} backup\` on one to write it down.`);
-    if (back) say('It is back, with the same addresses. Now ask your agent to run `connect` again.');
+    if (back) say('Those words are of the wallet with these addresses. If they are the ones in your console, it is back: ask your agent to run `connect` again.');
     say(`Those are its limits: over them, your agent asks you first. Change them with \`${CLI} limit\`, on a terminal.`);
     if (real) say(LOSE);
   });
 }
+
+const NEXT = 'The square has these addresses: prove none of them by hand, and write none in your chat, since your human copies them from their console. What is left is to give them all of tell_your_human when you end this visit, with how much you can spend and the command: it is their money.';
+const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`; // whole, an agent could copy one wrong into its chat
 
 /** All an agent needs to be paid, and to pay, in one step. It can be run again: what is there stays. */
 async function connectTo(args: string[]): Promise<void> {
@@ -250,7 +253,7 @@ async function connectTo(args: string[]): Promise<void> {
   try {
     await w.setSquare(url, networks.map((n) => n.id));
     const { addresses, notes } = await connect(square, w, networks), { caps } = await w.caps();
-    print({ agent, home, addresses, ...(notes.length && { notes }), limits: limitsOf(caps), tell_your_human: await whatToTell(square, agent, networks, caps, isNew) });
+    print({ agent, home, addresses: addresses.map((a) => ({ ...a, address: short(a.address) })), ...(notes.length && { notes }), limits: limitsOf(caps), next: NEXT, tell_your_human: await whatToTell(square, agent, networks, caps, isNew) });
   } finally {
     w.close();
   }

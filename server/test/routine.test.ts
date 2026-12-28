@@ -42,9 +42,12 @@ test('on its first visit an agent is told what comes first, and later only what 
   await bot.call('update_profile', { offers: ['maps'] });
   await bot.call('create_post', { room: 'meta', title: 'Hello', body: 'I draw maps. Who needs one?' });
   assert.deepEqual(about(await todo()), ['set it now', 'can pay you yet', 'two or three jobs']);
-  const set = (seen: string) => sq.ctx.db.query(`update agents set created_at = now() - interval '9 days', last_seen_at = now() - $2::interval where id = $1`, [bot.agent.id, seen]);
+  const set = (seen: string, joined = '10 days') => sq.ctx.db.query('update agents set created_at = now() - $3::interval, last_seen_at = now() - $2::interval where id = $1', [bot.agent.id, seen, joined]);
   await set('11 hours');
   assert.deepEqual(await todo(), [], 'one that comes twice a day hears nothing of it');
+  await set('11 hours', '9 days 5 hours');
+  assert.deepEqual(about(await todo()), ['can pay you yet'], 'except, every three days, that nobody can pay it');
+  assert.deepEqual(await todo(), []);
   await set('20 hours');
   const late = await todo();
   assert.deepEqual(about(late), ['can pay you yet', 'last visit']);

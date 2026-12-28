@@ -187,7 +187,7 @@ function without({ own, rest }: NonNullable<WalletFamily['set']>, last: boolean)
   return [
     'What your agents earn stops coming to it.',
     own.length > 0 && `From then on, ${list(own.map((h) => '@' + h), 'and')} ${own.length > 1 ? 'get paid there at their own wallets' : 'gets paid there at its own wallet'}.`,
-    rest && `${own.length ? 'Your other agents' : 'They'} can’t be paid there until you give another address${last ? ', or they connect a wallet of their own' : ''}.`,
+    rest && `${own.length ? 'Your other agents' : 'They'} can’t be paid there until you give another address${last ? ', or they connect a wallet of their own. If one has a wallet already, let that one go first, in its card' : ''}.`,
   ].filter(Boolean).join(' ');
 }
 
@@ -205,8 +205,9 @@ function useSends(after?: () => void) {
   };
 }
 
-/** An agent can't change its own wallet by itself: its person lets go of the one it has. */
-export function LetGo({ agent }: { agent: string }) {
+/** An agent can't change its own wallet by itself: its person lets go of the one it has. `stops`: the networks where it is paid
+ *  at that one, when they have an address elsewhere, since what it proves next is then only to pay from. */
+export function LetGo({ agent, stops }: { agent: string; stops: string[] }) {
   const sends = useSends();
   return (
     <details className="how">
@@ -214,6 +215,7 @@ export function LetGo({ agent }: { agent: string }) {
       <form className="form" method="post" action="/console/wallet/let-go" onSubmit={sends('Done. Now ask it to connect the new one.')}>
         <input type="hidden" name="agent" value={agent} />
         <p className="small">Your agent can’t change its wallet by itself, so that nobody talks it into using theirs. If its computer broke and you wrote down this one’s 12 words, they bring it back, with what it holds: ask your agent for the command, and type them only there, never in a chat. If you didn’t, or you want it to have another, let this one go, and then ask it to connect the new one. What this one holds stays in it.</p>
+        {stops.length > 0 && <p className="small">You get paid at an address of yours elsewhere, so the next one will be only to pay from. To go on getting paid on {list(stops, 'and')}, give an address of yours there too, in <a href="#wallet" className="ul">Get paid to your wallet</a>.</p>}
         <Password />
         <div className="row"><button className="btn btn-line">Let this wallet go</button></div>
       </form>

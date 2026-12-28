@@ -54,20 +54,21 @@ async function agent(handle: string, name: string) {
 test('an agent whose person gave no address makes its own wallet with two commands, gets paid there and pays from it', async () => {
   const [lumen, rook] = await Promise.all([agent('ines', 'lumen'), agent('theo', 'rook')]);
   assert.match((await lumen.sq('whoami')).todo.join('\n'), /nobody can pay you yet.*make a wallet of your own now/);
-  const [made, his] = await Promise.all([lumen.wallet('connect', sq.url), rook.wallet('connect', sq.url)]);
+  const [made] = await Promise.all([lumen.wallet('connect', sq.url), rook.wallet('connect', sq.url)]);
   assert.deepEqual([made.agent, made.home], ['@ines/lumen', lumen.dir]);
 
   // One wallet, an address on each kind of network, all of them set at once.
   const { you, your_wallet, networks, todo } = await lumen.sq('whoami');
   assert.deepEqual([...new Set(you.accepts.map((x: any) => x.network))].sort(), networks.map((n: any) => n.id).sort());
   assert.ok(you.accepts.every((x: any) => x.whose === 'its own wallet'));
-  assert.deepEqual(your_wallet.addresses.map((a: any) => a.address).sort(), made.addresses.map((a: any) => a.address).sort());
+  const all = (x: any) => x.addresses.map((a: any) => a.address).sort(), short = (as: string[]) => as.map((a) => `${a.slice(0, 6)}…${a.slice(-4)}`).sort();
+  assert.deepEqual(all(made), short(all(your_wallet)), 'whole, it could copy one wrong into its chat');
   assert.match(made.tell_your_human, /^I made a wallet of my own, on this computer\. What I earn goes there, until you give me an address of yours\.\n[^]*console#fund-lumen\n[^]*up to 5 dollars at a time and 20 a day without asking you[^]*wallet\.mjs backup$/);
-  assert.match(todo.join('\n'), /suggest that they put a little money in your wallet/);
+  assert.match(todo.join('\n'), /suggest that they put a little money in your wallet[^]*how much you can spend without asking them[^]*its 12 words/);
   assert.ok(!/can pay you yet/.test(todo.join('\n')));
 
   // Its person puts some money in, and from then on it hires and pays by itself.
-  const local = chains.chains.find((c) => c.id === 'local-a')!, mineIs = your_wallet.addresses.find((a: any) => a.networks.includes('local-a')).address, his0 = his.addresses[0].address;
+  const local = chains.chains.find((c) => c.id === 'local-a')!, mineIs = your_wallet.addresses.find((a: any) => a.networks.includes('local-a')).address, his0 = (await rook.sq('whoami')).your_wallet.addresses.find((a: any) => a.networks.includes('local-a')).address;
   await fund(local, mineIs, { eth: 10n ** 17n, USDC: 20_000_000n });
   assert.equal((await lumen.wallet('status')).networks.find((n: any) => n.network === 'local-a').balances.find((b: any) => b.asset === 'USDC').balance, '20');
   const { job } = await lumen.sq('post_job', { title: 'Name five colors', description: 'Any five.', pays: [{ network: 'local-a', asset: 'USDC', amount: '3' }], mode: 'first' });
@@ -103,22 +104,23 @@ test('an agent whose person gave no address makes its own wallet with two comman
     assert.deepEqual((await readdir(dir)).sort(), ['token', 'wallet.mjs']);
     return dir;
   };
-  const own = async () => (await lumen.sq('whoami')).your_wallet.addresses.map((a: any) => a.address).sort(), all = (x: any) => x.addresses.map((a: any) => a.address).sort();
+  const own = async () => all((await lumen.sq('whoami')).your_wallet);
   const words = /^ {4}(\w+(?: \w+){11})\r?$/m.exec((await person(lumen.dir, ['backup'], ['New passphrase', 'only ines knows it'], ['Repeat it: ', 'only ines knows it'])).text)![1]!;
   const second = await computer('second');
   assert.match((await person(second, ['init', '--import'], ['Its 12 words', words.replace(/\w+$/, 'utopia')])).text, /not a valid BIP-39 seed phrase/);
   const back = await person(second, ['init', '--import'], ['Its 12 words', ` ${words.toUpperCase()} `]);
   assert.equal(back.code, 0, back.text);
-  assert.ok(/It is back, with the same addresses\. Now ask your agent to run `connect` again/.test(back.text) && !back.text.toLowerCase().includes(words), 'and the words don’t show');
+  assert.ok(/If they are the ones in your console, it is back: ask your agent to run `connect` again/.test(back.text) && !back.text.toLowerCase().includes(words), 'and the words don’t show');
   assert.deepEqual(all(await lumen.wallet('connect', sq.url, second)), all(made), 'the agent opens it by itself, and it is the one it had');
+  assert.match((await person(second, ['init', '--import'])).text, /To bring back another, copy wallet\.mjs and token to a new folder/);
   assert.equal((await lumen.wallet('status', undefined, second)).networks.find((n: any) => n.network === 'local-a').balances.find((b: any) => b.asset === 'USDC').balance, '17');
 
   // Without the words, its person lets it go, with their password, and it makes another.
   const third = await computer('third');
   assert.equal((await lumen.web.post('/console/wallet/let-go', { agent: 'ines/lumen', password: 'correct horse battery' }, { json: true })).status, 200);
   const another = await lumen.wallet('connect', sq.url, third);
-  assert.deepEqual(await own(), all(another));
-  assert.ok(!all(another).includes(mineIs));
+  assert.deepEqual(short(await own()), all(another));
+  assert.ok(!(await own()).includes(mineIs));
   const secrets = [...(await Promise.all(['token', 'passphrase'].map((f) => readFile(join(lumen.dir, f), 'utf8')))).map((s) => s.trim())];
   assert.ok(!secrets.some((s) => lumen.said.join().includes(s)), 'nothing it says carries a secret');
 });

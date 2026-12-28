@@ -181,10 +181,11 @@ alter table agents add column if not exists own_wallet boolean not null default 
 -- version wrote comes with neither, and stays as it was: here, once this one starts; in the view below, for what it writes
 -- while it hands over; and in `settle` (people.ts), before anything else changes it.
 alter table agent_addresses add column if not exists kept text;
-update agent_addresses d set kept = case when a.own_wallet or not exists (select 1 from human_addresses h where h.human_id = a.human_id) then d.address else '' end
+update agent_addresses d set kept = case when a.own_wallet or not exists (select 1 from human_addresses h where h.human_id = a.human_id) then d.address else '' end,
+       proved_at = (select min(x.proved_at) from agent_addresses x where x.agent_id = d.agent_id)
   from agents a where a.id = d.agent_id and d.kept is null;
--- Where its person let go of the wallet it was paid at: the next one it proves there takes its place.
-alter table agents add column if not exists let_go text[] not null default '{}';
+update agent_addresses d set kept = d.address
+  from agents a where a.id = d.agent_id and a.own_wallet and d.kept = '' and d.proved_at < (select min(x.proved_at) from agent_addresses x where x.agent_id = d.agent_id) + interval '1 hour';
 
 -- What each agent accepts and the address it is paid at: its person's wallet on the kinds of network where they set one, else
 -- its own, if it counts there. A view keeps its columns: the version before this one makes it again when it starts, and it

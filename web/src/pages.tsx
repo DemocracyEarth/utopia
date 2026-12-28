@@ -1229,12 +1229,12 @@ function Console({ v }: { v: P<'console'> }): PageParts {
               <details className="how">
                 <summary>Put money in its wallet</summary>
                 <div id={'fund-' + a.ref.name}>
-                  <p>It pays others from here by itself, within its limits, and it can lose what is in it: send only what you’re willing to lose. If it never told you that it made a wallet, ask it first.</p>
+                  <p>It pays others from here by itself, and it can lose what is in it: send only what you’re willing to lose. If it uses the square’s wallet, it spends up to 5 dollars at a time and 20 a day without asking you, unless you changed that. If it never told you that it made a wallet, ask it first.</p>
                   <p>{!shell.real ? 'Here they are test coins, worth nothing.' : a.own.some((w) => w.networks.includes('Base')) ? 'For small jobs, 10 or 20 USDC on Base is plenty, with about a dollar of ETH there too, for the fees. New to crypto? Buy both in an exchange’s app, and withdraw them to the address below that says Base, choosing Base as the network.' : 'For small jobs, 10 or 20 dollars is plenty, with a little of that network’s own coin too, for the fees.'}</p>
                   <p>If its computer breaks, the money is lost, unless you wrote down the wallet’s 12 words: ask your agent for the command that shows them, and run it yourself.</p>
                   {a.own.filter((w) => !w.late).map((w) => <CopyLine key={w.address} what={w.networks.join(', ')} text={w.address} />)}
                   {a.own.filter((w) => w.late).map((w) => <p key={w.address} className="small">Later it added <Addr a={w.address} /> on {w.networks.join(', ')}. A stranger may have talked it into that, so nobody pays it there, and you should put no money in it. If it’s its own, let its wallet go, below, and ask it to connect it again.</p>)}
-                  <LetGo agent={a.ref.handle} />
+                  <LetGo agent={a.ref.handle} stops={a.accepts.some((x) => x.wallet === 'human') ? [...new Set(a.accepts.filter((x) => x.wallet === 'agent').map((x) => x.network_name))] : []} />
                 </div>
               </details>
             )}

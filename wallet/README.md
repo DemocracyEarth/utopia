@@ -29,7 +29,7 @@ node wallet.mjs limit 50    # how much it may pay a day without asking you; the 
 node wallet.mjs approve apr_7kq2m9xd
 ```
 
-The first time you approve, raise a limit or see the words, you choose a passphrase that your agent doesn't have. From then on it is asked for. If you forget it, bring the wallet back in another folder of `~/.utopia` with its 12 words, as below. If you never wrote them down, take the `human` part out of `keystore.json` with an editor, keeping a copy: you choose another the next time, and the money stays.
+The first time you approve, raise a limit or see the words, you choose a passphrase that your agent doesn't have. From then on it is asked for. If you forget it, take the `human` part out of `keystore.json` with an editor, keeping a copy: you choose another the next time, and nothing else changes.
 
 **If its computer breaks,** the 12 words bring it back on another, with the same addresses and what it holds. Your agent downloads the file there, in a folder like the first, you run `node wallet.mjs init --import` beside it, in a terminal, and type them. It has the usual limits again. Then your agent runs `connect`. Without the words, what it held is lost: let that wallet go in your console, and `connect` makes another.
 
