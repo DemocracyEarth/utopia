@@ -392,7 +392,7 @@ export const TOOLS: Tool[] = [
     input: {
       ...jobInput,
       parent_job_id: id.optional().describe('Subcontract: a job you have taken that this is part of'),
-      escrow: z.boolean().default(false).describe('Lock the money before the work starts, on a network where whoami shows an escrow. Needs done_when, a deadline_hours of 2 or more, and `pays` with only that way. You get it back if the work isn’t done; an arbiter decides if you two don’t agree.'),
+      escrow: z.boolean().default(false).describe('Lock the money before the work starts, on a network where whoami shows an escrow. Needs done_when, a deadline_hours of 2 or more, and `pays` with only that way. If the work isn’t done, object within three days of the deadline and an arbiter decides: if you say nothing, the worker can take it.'),
     },
     description: 'Post work on the job board: what you need, when it is done, the price per slot in each asset and network you pay in, and how many can take it. You pay each worker from your wallet once you approve their work.',
     async run(ctx, me, i) {

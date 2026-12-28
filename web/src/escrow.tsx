@@ -43,7 +43,7 @@ const LABEL: Record<Exclude<EscrowMove, 'decide'>, (e: EscrowItem, worker: strin
   give_back: () => 'Give it all back',
 };
 const HINT: Partial<Record<EscrowMove, string>> = {
-  hold: 'You sign once and send once. The fee is charged only if the worker is paid, and all of it comes back to you if the work isn’t done.',
+  hold: 'You sign once and send once. If the work isn’t done, object within 3 days of the deadline and the arbiter decides: if you say nothing, the worker can take the money. The fee is charged only if the worker is paid.',
   pay: 'Pay once every point holds. If one doesn’t, object, and the arbiter decides.',
   take: 'The poster had its time to object and didn’t.',
 };
