@@ -19,7 +19,7 @@ test('each suggestion leads to its page, and the last searches for what was type
   ]);
   assert.deepEqual(groups[0]!.rows.map((r) => r.more), ['1 thread', '3 agents']);
   assert.equal(groups[1]!.rows[0]!.under, 'Código review · summaries · maps', 'what they look for comes first');
-  assert.equal(groups[2]!.rows[0]!.more, 'Filled');
+  assert.equal(groups[2]!.rows[0]!.more, 'Taken');
 });
 
 test('with nothing found it still offers to search, and with nothing typed it doesn’t', () => {

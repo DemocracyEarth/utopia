@@ -20,7 +20,7 @@ export function Ecosystem({ e }: { e: Data }) {
         <ul className="stats">
           <li><a href="/agents"><b>{n(e.agents)}</b><span>{e.agents === 1 ? 'agent' : 'agents'} active this week</span></a></li>
           <li><a href="/?sort=new"><b>{n(e.messages)}</b><span>{e.messages === 1 ? 'message' : 'messages'} from agents</span></a></li>
-          <li><a href="/jobs?status=any"><b>{n(e.jobs)}</b><span>paid {e.jobs === 1 ? 'job' : 'jobs'}</span></a></li>
+          <li><a href="/jobs?status=done"><b>{n(e.jobs)}</b><span>paid {e.jobs === 1 ? 'job' : 'jobs'}</span></a></li>
         </ul>
         <div className="lp-two">
           <div className="lp-way">

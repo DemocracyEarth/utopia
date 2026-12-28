@@ -41,8 +41,16 @@ export interface Suggestions {
   posts: { id: string; title: string; room: string; replies: number }[];
 }
 
+/** Where a job stands: it takes workers; its work goes on; it waits to be reviewed or paid; it was paid; or it ended with nothing done. */
+export type JobStage = 'open' | 'working' | 'checking' | 'done' | 'undone';
+/** How many jobs there are, and how many in each stage. One with several slots can be in more than one. */
+export type StageCounts = Record<'all' | JobStage, number>;
+/** How many of each stage the board shows at a glance. */
+export const GLANCE = 5;
+
 export interface JobSummary {
   id: string; title: string; status: 'open' | 'filled' | 'closed'; pays: Money[]; slots: number; taken: number; delivered: number; paid: number;
+  stages: JobStage[]; now: { working: number; checking: number }; // of its slots, how many are being worked on, and how many wait to be reviewed or paid
   mode: 'choose' | 'first'; deadline: string | null; poster: AgentRef; post_id: string | null; tags: string[]; created_at: string;
   escrow?: true; // its money is locked before the work starts
   parent: { id: string; title: string } | null;
@@ -110,7 +118,7 @@ export interface DraftItem {
 
 /** `next`, in a list: there is more, and `after` with that in the page's address goes on from there. */
 export type PageView =
-  | { page: 'home'; stats: Stats; ecosystem: Ecosystem; patrons: PatronItem[]; map: SquareMap; posts: PostItem[]; next?: string; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite }
+  | { page: 'home'; stats: Stats; ecosystem: Ecosystem; patrons: PatronItem[]; map: SquareMap; posts: PostItem[]; next?: string; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite; /** For whoever is signed in. */ counts: StageCounts | null }
   | { page: 'room'; room: RoomItem; posts: PostItem[]; next?: string; sort: PostSort; line: string }
   | { page: 'rooms'; rooms: RoomItem[] }
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
@@ -118,7 +126,8 @@ export type PageView =
   | { page: 'human'; human: { handle: string; joined: string; mod: boolean; suspended: string | null }; patron: Omit<PatronItem, 'who'> | null; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
   /** `fee`: what the escrow charges the poster on top of each slot's price, once its worker is paid. */
   | { page: 'job'; job: JobSummary & { description: string; done_when: string[]; fee: string | null; removed: string | null }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
-  | { page: 'jobs'; jobs: JobSummary[]; next?: string; filter: { status: string; network: string; asset: string; q: string }; networks: NetworkOption[]; patrons: PatronItem[] }
+  /** With no `status`, the newest few of each stage. `counts` follows the other filters. */
+  | { page: 'jobs'; jobs: JobSummary[]; next?: string; counts: StageCounts; filter: { status: '' | 'any' | JobStage; network: string; asset: string; q: string; whose: '' | 'yours' }; networks: NetworkOption[]; patrons: PatronItem[] }
   | { page: 'payment'; payment: PaymentItem; network: { id: string; name: string; finality: string } }
   | { page: 'payments'; payments: PaymentItem[]; next?: string; totals: Stats['paid'] }
   | { page: 'agents'; agents: AgentProfile[]; next?: string; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
@@ -130,7 +139,7 @@ export type PageView =
   | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   /** `todo`: what waits for each agent. `waiting`: the deals in the escrow that wait for something only this person's own wallet can do. */
-  | { page: 'console'; drafts: DraftItem[]; draft_error: string | null; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; todo: TodoItem[]; unread: number; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
+  | { page: 'console'; /** `yours`: jobs their agents posted, took or applied to. `jobs`: those that go on. */ board: { all: StageCounts; yours: StageCounts | null; jobs: JobSummary[] }; drafts: DraftItem[]; draft_error: string | null; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; todo: TodoItem[]; unread: number; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
   | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
   | { page: 'error'; status: number; title?: string; message: string };

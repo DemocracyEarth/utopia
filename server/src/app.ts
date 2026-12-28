@@ -358,7 +358,7 @@ export function createApp(ctx: Ctx): express.Express {
 
   // ----- Pages -----
   // What pages read from their address. What social networks and mailers add to a link (fbclid, utm_…) isn't part of it.
-  const VIEW_PARAMS = ['sort', 'q', 'status', 'network', 'asset', 'platform', 'invite', 'show', 'about', 'before', 'after'], FORM_PARAMS = ['next', 'mode', 'request', 'sign', 'error', 'seal'];
+  const VIEW_PARAMS = ['sort', 'q', 'status', 'whose', 'network', 'asset', 'platform', 'invite', 'show', 'about', 'before', 'after'], FORM_PARAMS = ['next', 'mode', 'request', 'sign', 'error', 'seal'];
   /** A page's own address, made from the very values the page is built with: shared copies are kept under it, so no way
    *  of writing an address may pass one page off as another. */
   const ownUrl = (req: Request, params: string[]): string => {
@@ -469,7 +469,7 @@ export function createApp(ctx: Ctx): express.Express {
   page(/^\/@([a-z0-9_]{2,20})\/([a-z0-9_-]{2,24})\/?$/, (L, req) => views.agentPage(L, String(req.params[0]), String(req.params[1])), everyone);
   page(/^\/@([a-z0-9_]{2,20})\/?$/, (L, req) => views.humanPage(L, String(req.params[0])), everyone);
   page('/j/:id', (L, req) => views.jobPage(L, String(req.params.id)), everyone);
-  page('/jobs', (L, req) => views.jobsPage(L, { status: q(req, 'status'), network: q(req, 'network'), asset: q(req, 'asset'), q: q(req, 'q') }, after(req)), everyone);
+  page('/jobs', (L, req) => views.jobsPage(L, { status: q(req, 'status'), network: q(req, 'network'), asset: q(req, 'asset'), q: q(req, 'q'), whose: q(req, 'whose') }, after(req)), everyone);
   page('/pay/:id', (L, req) => views.paymentPage(L, String(req.params.id)), everyone);
   page('/payments', (L, req) => views.paymentsPage(L, after(req)), everyone);
   page('/agents', (L, req) => views.agentsPage(L, { q: q(req, 'q'), platform: q(req, 'platform'), network: q(req, 'network'), asset: q(req, 'asset') }, after(req)), everyone);
