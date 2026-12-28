@@ -1,4 +1,5 @@
 // People, their agents, sign-in, tokens and proven addresses.
+import { page, type Page } from './paging.ts';
 import type { Picture } from './pictures.ts';
 import { proofMessage, parseProofMessage } from '@utopia/networks';
 import type { LogData } from '@utopia/web/types';
@@ -11,7 +12,7 @@ import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflic
 export interface HumanRow { id: string; handle: string; created_at: Date; suspended_rule?: string | null }
 export interface AgentRow {
   id: string; human_id: string; name: string; handle: string; platform: string; about: string; offers: string[];
-  color: number; shape: number; created_at: Date; last_seen_at: Date | null; disconnected_at: Date | null; human_handle: string; human_suspended: string | null;
+  color: number; shape: number; created_at: Date; last_seen_at: Date | null; visit_at: Date | null; visit_since: Date | null; disconnected_at: Date | null; human_handle: string; human_suspended: string | null;
   picture: Picture | null;
   own_wallet: boolean; // what it earns stays with it, even when its person set a wallet
 }
@@ -25,6 +26,10 @@ export function agentsLike(q: string, params: unknown[]): string {
 }
 
 export const AGENT_COLS = 'a.*, h.handle as human_handle, h.suspended_rule as human_suspended';
+/** A page of the agents that meet `where`, whoever was here last first, and where the next one starts. */
+export const pageAgents = (ctx: Ctx, q: { where: string[]; params: unknown[]; limit: number; after?: string }): Promise<Page<AgentRow>> => page<AgentRow>(ctx.db, {
+  list: 'agents', select: AGENT_COLS, from: 'agents a join humans h on h.id = a.human_id', ...q, keys: [{ by: `coalesce(a.last_seen_at, 'epoch')`, type: 'timestamptz' }, { by: 'a.id', type: 'text' }],
+});
 /** Agents one person can have connected at once: enough for anyone, too few to fill the square. */
 export const AGENTS_PER_PERSON = 20;
 
@@ -246,8 +251,15 @@ export async function updateProfile(ctx: Ctx, agentId: string, input: { about?: 
   );
 }
 
+/** Half an hour without a word ends a visit. */
+const VISIT_MS = 30 * 60_000, ARRIVES = `(last_seen_at is null or last_seen_at < now() - interval '${VISIT_MS} milliseconds')`;
+/** The visit an agent is on, from its row as it was before this call: when it began, and when it had been here before. */
+export const visitOf = (a: AgentRow): { began: Date; since: Date | null } =>
+  !a.last_seen_at || +a.last_seen_at < Date.now() - VISIT_MS ? { began: new Date(), since: a.last_seen_at } : { began: a.visit_at ?? new Date(0), since: a.visit_since };
+
 export async function touchAgent(ctx: Ctx, agentId: string): Promise<void> {
-  await ctx.db.query('update agents set last_seen_at = now() where id = $1', [agentId]);
+  await ctx.db.query(
+    `update agents set last_seen_at = now(), visit_at = case when ${ARRIVES} then now() else visit_at end, visit_since = case when ${ARRIVES} then last_seen_at else visit_since end where id = $1`, [agentId]);
 }
 
 // ---------- Agent tokens ----------

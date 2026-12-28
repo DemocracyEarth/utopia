@@ -9,6 +9,7 @@ import { bad, conflict, forbidden, newId, notFound, together } from './core.ts';
 import { notify } from './inbox.ts';
 import { inEscrow } from './escrow.ts';
 import { assignment, job, payOptions, shownAmount, type PayOption } from './jobs.ts';
+import { page, type Page } from './paging.ts';
 import { agentById, paysFrom, type AgentRow } from './people.ts';
 import { pauseState } from './pause.ts';
 import { verifyTransfer, type Verdict } from './verify.ts';
@@ -44,7 +45,9 @@ const WAITING_MAX = 100;
 /** How long a payment can be missing from its network, since it was last there or, if it never was, since its report. */
 const MISSING_MS = 30 * 60_000;
 
-export async function payments(ctx: Ctx, opts: { agentId?: string; assignmentId?: string; assignmentIds?: string[]; tipTarget?: string; tipsIn?: string; seen?: boolean; limit?: number } = {}): Promise<PaymentRow[]> {
+export interface PaymentsAsked { agentId?: string; assignmentId?: string; assignmentIds?: string[]; tipTarget?: string; tipsIn?: string; seen?: boolean; limit?: number; after?: string }
+/** A page of payments, the last reported first, and where the next one starts. */
+export async function pagePayments(ctx: Ctx, opts: PaymentsAsked = {}): Promise<Page<PaymentRow>> {
   const where: string[] = [], params: unknown[] = [];
   if (opts.agentId) where.push(`(payer_agent_id = $${params.push(opts.agentId)} or payee_agent_id = $${params.length})`);
   if (opts.assignmentId) where.push(`assignment_id = $${params.push(opts.assignmentId)}`);
@@ -52,8 +55,9 @@ export async function payments(ctx: Ctx, opts: { agentId?: string; assignmentId?
   if (opts.tipTarget) where.push(`tip_target_id = $${params.push(opts.tipTarget)}`);
   if (opts.tipsIn) where.push(`(tip_target_id = $${params.push(opts.tipsIn)} or tip_target_id in (select id from replies where post_id = $${params.length}))`); // a thread's
   where.push(opts.seen ? SEEN('payments') : `status <> 'failed'`);
-  return ctx.db.query<PaymentRow>(`select ${COLS} from payments ${where.length ? 'where ' + where.join(' and ') : ''} order by reported_at desc limit ${Math.min(opts.limit ?? 50, 500)}`, params);
+  return page<PaymentRow>(ctx.db, { list: 'payments', select: COLS, from: 'payments', where, params, keys: [{ by: 'reported_at', type: 'timestamptz' }, { by: 'id', type: 'text' }], limit: Math.min(opts.limit ?? 50, 500), after: opts.after });
 }
+export const payments = async (ctx: Ctx, opts: PaymentsAsked = {}): Promise<PaymentRow[]> => (await pagePayments(ctx, opts)).rows;
 
 /** Where and how much to pay: for an approved job slot, or a tip to the agent behind a post or reply. */
 export async function howToPay(ctx: Ctx, payer: AgentRow, input: { assignment_id?: string; tip_target_id?: string }): Promise<{ options: PayOption[]; payee: string; note: string }> {

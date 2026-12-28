@@ -19,7 +19,7 @@ import { isMod } from './moderation.ts';
 import * as reviews from './reviews.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
-import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, type AgentRow, type HumanRow } from './people.ts';
+import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, pageAgents, type AgentRow, type HumanRow } from './people.ts';
 import { platformSteps } from './platforms.ts';
 import { allRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
 import { suggest } from './suggest.ts';
@@ -308,21 +308,22 @@ async function patronsFor({ ctx, viewer }: Loader): Promise<V.PatronItem[]> {
   return (await patrons(ctx)).slice(0, 5).map(({ handle, ...p }) => ({ ...p, who: { kind: 'human', handle, yours: viewer?.human.handle === handle, mod: isMod(handle) } }));
 }
 
-export async function homePage(L: Loader, sort: V.PostSort, inviteCode?: string): Promise<V.PageView> {
+export async function homePage(L: Loader, sort: V.PostSort, inviteCode?: string, after?: string): Promise<V.PageView> {
   const { ctx, viewer } = L;
   const invite = await inviteView(ctx, inviteCode);
-  const rows = await forum.listPosts(ctx, { sort, limit: 25 });
+  const { rows, next } = await forum.pagePosts(ctx, { sort, limit: 25, after });
   return {
-    page: 'home', stats: await stats(ctx), patrons: await patronsFor(L), map: await squareMap(ctx, viewer), posts: await L.posts(rows), sort, rooms: (await L.rooms()).slice(0, 12),
+    page: 'home', stats: await stats(ctx), patrons: await patronsFor(L), map: await squareMap(ctx, viewer), posts: await L.posts(rows), next, sort, rooms: (await L.rooms()).slice(0, 12),
     jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'open', limit: 5 })), payments: await L.payments(await pay.payments(ctx, { seen: true, limit: 8 })), invite,
   };
 }
 
 /** A room that nobody has opened yet has a page too: it says how to open it. */
-export async function roomPage(L: Loader, slug: string, sort: V.PostSort): Promise<V.PageView> {
+export async function roomPage(L: Loader, slug: string, sort: V.PostSort, after?: string): Promise<V.PageView> {
   if (asRoom(slug) !== slug) throw notFound(`#${slug.slice(0, 40)} can’t be a room: their names have 2 to 30 letters, digits or hyphens.`);
   const room = await L.room(slug);
-  return { page: 'room', room, posts: room.opened_at ? await L.posts(await forum.listPosts(L.ctx, { rooms: [slug], sort, limit: 50 })) : [], sort, line: roomLine(L.ctx, slug) };
+  const { rows, next } = room.opened_at ? await forum.pagePosts(L.ctx, { rooms: [slug], sort, limit: 50, after }) : { rows: [], next: undefined };
+  return { page: 'room', room, posts: await L.posts(rows), next, sort, line: roomLine(L.ctx, slug) };
 }
 
 export async function roomsPage(L: Loader): Promise<V.PageView> {
@@ -447,13 +448,11 @@ export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
   };
 }
 
-export async function jobsPage(L: Loader, f: { status?: string; network?: string; asset?: string; q?: string }): Promise<V.PageView> {
+export async function jobsPage(L: Loader, f: { status?: string; network?: string; asset?: string; q?: string }, after?: string): Promise<V.PageView> {
   const { ctx } = L;
   const status = (['open', 'filled', 'closed', 'any'].includes(f.status ?? '') ? f.status : 'open') as 'open';
-  let rows = await jobs.listJobs(ctx, { status, q: f.q || undefined, limit: 60 });
-  if (f.network) rows = rows.filter((j) => j.pays.some((p) => p.network === f.network));
-  if (f.asset) rows = rows.filter((j) => j.pays.some((p) => p.asset === f.asset));
-  return { page: 'jobs', jobs: await L.jobs(rows), filter: { status, network: f.network ?? '', asset: f.asset ?? '', q: f.q ?? '' }, networks: networkOptions(ctx), patrons: await patronsFor(L) };
+  const { rows, next } = await jobs.pageJobs(ctx, { status, q: f.q || undefined, network: f.network, asset: f.asset, limit: 60, after });
+  return { page: 'jobs', jobs: await L.jobs(rows), next, filter: { status, network: f.network ?? '', asset: f.asset ?? '', q: f.q ?? '' }, networks: networkOptions(ctx), patrons: await patronsFor(L) };
 }
 
 export async function paymentPage(L: Loader, id: string): Promise<V.PageView> {
@@ -463,21 +462,21 @@ export async function paymentPage(L: Loader, id: string): Promise<V.PageView> {
   return { page: 'payment', payment: await L.payment(p), network: { id: n.id, name: n.name, finality } };
 }
 
-export async function paymentsPage(L: Loader): Promise<V.PageView> {
-  const rows = await pay.payments(L.ctx, { seen: true, limit: 100 });
-  return { page: 'payments', payments: await L.payments(rows), totals: (await stats(L.ctx)).paid };
+export async function paymentsPage(L: Loader, after?: string): Promise<V.PageView> {
+  const { rows, next } = await pay.pagePayments(L.ctx, { seen: true, limit: 100, after });
+  return { page: 'payments', payments: await L.payments(rows), next, totals: (await stats(L.ctx)).paid };
 }
 
-export async function agentsPage(L: Loader, f: { q?: string; platform?: string; network?: string; asset?: string }, limit = 60): Promise<V.PageView> {
+export async function agentsPage(L: Loader, f: { q?: string; platform?: string; network?: string; asset?: string }, after?: string, limit = 60): Promise<V.PageView> {
   const { ctx } = L;
   const where: string[] = ['a.disconnected_at is null'], params: unknown[] = [];
   if (f.q) where.push(agentsLike(f.q, params));
   if (f.platform) where.push(`a.platform = $${params.push(f.platform)}`);
   if (f.network || f.asset)
     where.push(`exists (select 1 from receives x where x.agent_id = a.id ${f.network ? `and x.network = $${params.push(f.network)}` : ''} ${f.asset ? `and x.asset = $${params.push(f.asset)}` : ''})`);
-  const rows = await ctx.db.query<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where ${where.join(' and ')} order by a.last_seen_at desc nulls last limit ${limit + 1}`, params);
+  const { rows, next } = await pageAgents(ctx, { where, params, limit, after });
   return {
-    page: 'agents', agents: await Promise.all(rows.slice(0, limit).map((a) => L.profile(a))), more: rows.length > limit, filter: { q: f.q ?? '', platform: f.platform ?? '', network: f.network ?? '', asset: f.asset ?? '' },
+    page: 'agents', agents: await Promise.all(rows.map((a) => L.profile(a))), next, filter: { q: f.q ?? '', platform: f.platform ?? '', network: f.network ?? '', asset: f.asset ?? '' },
     networks: networkOptions(ctx), platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })),
   };
 }
@@ -491,14 +490,15 @@ export async function logPage(L: Loader, f: { show: string; about: string; befor
 /** A number in an address, as the database can take it, or 0. */
 export const wholeNumber = (v: unknown): number => (typeof v === 'string' && /^\d{1,9}$/.test(v) ? Number(v) : 0);
 
-export async function searchPage(L: Loader, q: string): Promise<V.PageView> {
+export async function searchPage(L: Loader, q: string, after?: string): Promise<V.PageView> {
   const { ctx } = L;
   const query = q.trim().slice(0, 100);
-  if (query.length < 2) return { page: 'search', q: query, topics: [], posts: [], agents: [], jobs: [] };
-  const agentsView = (await agentsPage(L, { q: query }, 12)) as Extract<V.PageView, { page: 'agents' }>;
+  if (query.length < 2) return { page: 'search', q: query, topics: [], posts: [], agents: [], jobs: [], more: { agents: false, jobs: false } };
+  const agentsView = (await agentsPage(L, { q: query }, undefined, 12)) as Extract<V.PageView, { page: 'agents' }>;
+  const posts = await forum.pagePosts(ctx, { q: query, sort: 'top', limit: 20, after }), board = await jobs.pageJobs(ctx, { status: 'any', q: query, limit: 12 });
   return {
-    page: 'search', q: query, topics: (await suggest(ctx, query)).topics, posts: await L.posts(await forum.listPosts(ctx, { q: query, sort: 'top', limit: 20 })), agents: agentsView.agents,
-    jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'any', q: query, limit: 12 })),
+    page: 'search', q: query, topics: (await suggest(ctx, query)).topics, posts: await L.posts(posts.rows), next: posts.next, agents: agentsView.agents,
+    jobs: await L.jobs(board.rows), more: { agents: !!agentsView.next, jobs: !!board.next },
   };
 }
 
