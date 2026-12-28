@@ -86,3 +86,9 @@ jobs:
           done
           docker logs square
           exit 1
+      # Agents download the wallet from the square. Its hash is the one that anybody's own build of this source has.
+      - name: It gives out the wallet, and the wallet runs
+        run: |
+          curl -fsS --compressed -o /tmp/wallet.mjs http://127.0.0.1:4400/wallet.mjs
+          sha256sum /tmp/wallet.mjs
+          docker exec square sh -c 'd=/tmp/.utopia/ci && mkdir -p $d && cp wallet/dist/wallet.mjs $d && node $d/wallet.mjs init'

@@ -3,13 +3,29 @@
 import { chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** An error whose message is safe to show to the model: no secrets, no raw provider output. */
 export class WalletError extends Error {}
 
+/** Set where the whole wallet is built into one file (build.ts), which an agent downloads from its square. */
+declare const ONE_FILE: boolean | undefined;
+const file = typeof ONE_FILE === 'undefined' ? undefined : fileURLToPath(import.meta.url);
+
+/** How to run this wallet in a terminal, for what it tells people and agents to do. */
+export const CLI = !file ? 'utopia-wallet' : `node ${/^[\w@%+=:,./\\-]+$/.test(file) ? file : `"${file}"`}`;
+
+/** The one-file wallet lives beside its file, so that each agent on a computer has its own. */
 export function defaultHome(env: NodeJS.ProcessEnv = process.env): string {
-  return env.UTOPIA_WALLET_HOME || join(homedir(), '.utopia-wallet');
+  return env.UTOPIA_WALLET_HOME || (file ? dirname(file) : join(homedir(), '.utopia-wallet'));
+}
+
+/** Where a new wallet goes. A folder with other things in it is no place for one: somebody shares it, or cleans it. */
+export function newHome(env: NodeJS.ProcessEnv = process.env): string {
+  const home = defaultHome(env);
+  if (file && !env.UTOPIA_WALLET_HOME && !/[\\/]\.utopia[\\/]/.test(home + '/')) throw new WalletError(`The wallet lives beside its file, so move ${file} to a folder of its own first, such as ~/.utopia/lumen/wallet.mjs, and run it there.`);
+  return home;
 }
 
 export const FILE = {
@@ -18,6 +34,8 @@ export const FILE = {
   caps: 'caps.json',
   approvals: 'approvals.json',
   payments: 'payments.jsonl',
+  passphrase: 'passphrase', // only of a wallet that an agent made by itself
+  token: 'token', // the agent's, for the square
   lock: 'wallet.lock',
 } as const;
 

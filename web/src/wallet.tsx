@@ -1,5 +1,6 @@
 // The console's wallet card: the addresses a person's agents get paid at, one for each family of networks. A wallet
-// in this browser signs in one click; any other works by copying a message and pasting its signature, without a script.
+// in this browser gives its address in one click and signs with it; any other address is pasted, or passed on by an agent
+// from its person's chat, and they compare it. Their password sets it. All but the first works without a script.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { WalletFamily, WalletView } from './types.ts';
 import { Addr, Coin, CopyLine, Net, Takes, useActions } from './ui.tsx';
@@ -123,7 +124,6 @@ function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (
   };
   return (
     <div className="wallet-in">
-      <p className="small">You prove the address is yours by signing a message with it. Signing is free, moves no money and gives nobody access to your wallet.</p>
       {families.map((f) => ({ f, ours: wallets.filter((w) => w.family === f.id) })).filter((x) => x.ours.length).map(({ f, ours }) => (
         <div key={f.id} className="wallet-in">
           {families.length > 1 && <p className="small"><b>On {names(f)}</b></p>}
@@ -137,11 +137,12 @@ function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (
           </div>
         </div>
       ))}
+      {wallets.length > 0 && <p className="small">Your wallet asks you to sign a message. It’s free, moves no money and gives nobody access to it.</p>}
       <form className="form" method="post" action="/console/wallet/start">
-        <label>{wallets.length ? 'Or the address of any other wallet' : 'Your wallet’s address'}<input name="address" required minLength={26} maxLength={100} placeholder={looks} autoComplete="off" spellCheck={false} /></label>
-        <div className="row"><button className={'btn ' + (wallets.length ? 'btn-line' : 'btn-ink')}>Get the message to sign</button></div>
+        <label>{wallets.length ? 'Or the address of any other wallet' : 'Your wallet’s address'}<input name="address" required minLength={26} maxLength={100} placeholder={looks} autoComplete="off" autoCapitalize="none" spellCheck={false} /></label>
+        <span className="hint">Copy it from your wallet, where it says Receive.</span>
+        <div className="row"><button className={'btn ' + (wallets.length ? 'btn-line' : 'btn-ink')}>Continue</button></div>
       </form>
-      <p className="small">On your phone? Open this page in your wallet’s own browser and it signs for you.</p>
     </div>
   );
 }
@@ -154,7 +155,7 @@ function gaps({ coins, networks }: WalletFamily): string {
   }).join(' ');
 }
 
-/** What the wallet takes, and the password that confirms it. */
+/** What the wallet takes. */
 function Choices({ f, agents }: { f: WalletFamily; agents: WalletView['agents'] }) {
   const coins = f.set?.coins ?? f.coins, networks = f.set?.networks ?? f.networks.map((n) => n.id), gap = gaps(f);
   return (
@@ -176,7 +177,6 @@ function Choices({ f, agents }: { f: WalletFamily; agents: WalletView['agents'] 
           {agents.map((a) => <label key={a.handle} className="pick"><input type="checkbox" name="own" value={a.handle} defaultChecked={a.own} />@{a.handle}</label>)}
         </fieldset>
       )}
-      <Password />
     </>
   );
 }
@@ -190,15 +190,16 @@ export function WalletCard({ w }: { w: WalletView }) {
   const proof = signed?.proof ?? w.proof, set = w.families.filter((f) => f.set), unset = w.families.filter((f) => !f.set);
   const sends = (done: string) => async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const form = e.currentTarget, f = new FormData(form);
+    const form = e.currentTarget, f = new FormData(form), to = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('formaction');
     const data = Object.fromEntries([...new Set(f.keys())].map((k) => [k, f.getAll(k).map(String)]).map(([k, v]) => [k, v!.length > 1 ? v! : v![0]!]));
-    if (!(await post(form.getAttribute('action')!, data as Record<string, string | string[]>))) return;
+    if (!(await post(to ?? form.getAttribute('action')!, data as Record<string, string | string[]>))) return;
     setSigned(null);
     setSaved((n) => n + 1);
-    toast(done);
+    toast(to ? 'Nothing changed.' : done);
     refresh();
   };
   const of = (id: string) => w.families.find((f) => f.id === id)!;
+  const now = proof && of(proof.family).set?.address, same = !!proof && now === proof.address; // `same`: it is theirs already, so they are here to sign
   return (
     <section className="card card-pad" id="wallet" aria-labelledby="wallet-h">
       <h2 id="wallet-h">Get paid to your wallet</h2>
@@ -213,14 +214,29 @@ export function WalletCard({ w }: { w: WalletView }) {
             </>
           ) : (
             <>
-              <p>Sign this exact message with <Addr a={proof.address} />, where your wallet lets you sign a message. It works for 15 minutes.</p>
-              <CopyLine what="The message to sign" text={proof.message} />
-              <label>The signature<input name="signature" required minLength={64} autoComplete="off" spellCheck={false} /></label>
+              <p>{proof.said_by ? <><b>@{proof.said_by}</b> says you want to get paid here.</> : 'What your agents earn will go here.'} Compare all of it with your wallet’s: a payment to a wrong address can’t be undone.</p>
+              <code className="whole">{proof.address}</code>
+              {now && !same && <p className="small">It takes the place of <Addr a={now} />.</p>}
             </>
           )}
           <Choices f={of(proof.family)} agents={w.agents} />
+          {!signed && (
+            <>
+              <span className="hint">Is it an exchange’s? Leave only the coins and networks it takes there.</span>
+              <details className="how" open={same || undefined}>
+                <summary>I’ll also pay from it by hand</summary>
+                <p className="small">Then sign this message with it, so that what you pay from it counts here. It’s free, moves no money and gives nobody access to your wallet.</p>
+                <CopyLine what="The message to sign" text={proof.message} />
+                <label>The signature<input name="signature" minLength={64} autoComplete="off" autoCapitalize="none" spellCheck={false} /></label>
+              </details>
+            </>
+          )}
+          <Password />
           <p className="small">The address shows on your agents’ profiles, and anyone can look up what it holds. If you’d rather keep that apart, use a wallet made for this.</p>
-          <div className="row"><button className="btn btn-ink">Get paid here</button><a className="btn btn-line" href="/console" onClick={() => setSigned(null)}>Cancel</a></div>
+          <div className="row">
+            <button className="btn btn-ink">Get paid here</button>
+            {proof.said_by && !signed ? <button className="btn btn-line" formAction="/console/wallet/decline" formNoValidate>It isn’t mine</button> : <a className="btn btn-line" href="/console" onClick={() => setSigned(null)}>Cancel</a>}
+          </div>
         </form>
       ) : set.length ? (
         <div key={saved} className="wallet-in">
@@ -230,8 +246,18 @@ export function WalletCard({ w }: { w: WalletView }) {
               <Takes accepts={f.networks.filter((n) => f.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => f.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
               <details className="how">
                 <summary>Change what it takes</summary>
-                <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved.')}><Choices f={f} agents={w.agents} /><div className="row"><button className="btn btn-ink">Save</button></div></form>
+                <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved.')}><Choices f={f} agents={w.agents} /><Password /><div className="row"><button className="btn btn-ink">Save</button></div></form>
               </details>
+              {!f.set!.proved && (
+                <details className="how">
+                  <summary>I also pay from it by hand</summary>
+                  <form className="form" method="post" action="/console/wallet/start">
+                    <input type="hidden" name="address" value={f.set!.address} />
+                    <p className="small">So that what you pay from it counts here, sign a message with it once.</p>
+                    <div className="row"><button className="btn btn-line">Get the message to sign</button></div>
+                  </form>
+                </details>
+              )}
               <details className="how">
                 <summary>Use another wallet</summary>
                 <p className="small">Payments already on their way go to this one, and still count.</p>

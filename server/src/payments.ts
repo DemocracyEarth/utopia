@@ -79,9 +79,9 @@ export async function howToPay(ctx: Ctx, payer: AgentRow, input: { assignment_id
 function noteFor(options: PayOption[]): string {
   if (!options.length) return 'You have no network and asset in common with the payee. There are no bridges or swaps in 0.1.';
   if (options.every((o) => o.from === o.to)) return 'You and the payee have the same wallet, so there is nothing to pay.';
-  if (options.every((o) => !o.from)) return 'Prove your paying address on one of these networks first (address_challenge, then accept_payments with the assets you accept, or none). The square checks that the transfer comes from it.';
+  if (options.every((o) => !o.from)) return 'You have no address to pay from on these networks, and the square checks where the money comes from. Prove your own first (address_challenge, then accept_payments with the assets you accept, or none). Or, if your human pays from their wallet, they sign with it once in their console.';
   const bitcoin = options.some((o) => findNetwork(o.network)!.family === 'bitcoin') ? ' On Bitcoin, every coin spent must be in `from`: in a wallet with many addresses, choose them (coin control).' : '';
-  const pay = `Pay from your wallet to \`to\`, exactly \`amount\`, then call report_payment with the transaction reference. It counts once it is final on its network.${bitcoin}`;
+  const pay = `Pay from your wallet to \`to\`, exactly \`amount\`, then call report_payment with the same \`network\`, \`asset\` and \`amount\`, and the \`tx_ref\` and \`log_index\` it gives you. It counts once it is final on its network.${bitcoin}`;
   if (!options.some((o) => o.from_human)) return pay;
   return `${pay} Where from_human is true, you have no address of your own: your human pays from their wallet (\`from\`). Give them \`to\`, the exact \`amount\`, the network and the token’s \`contract\` (others may carry the same name), and report the transaction hash they give you: it is enough. To pay there yourself, prove your own address first (address_challenge, then accept_payments).`;
 }
@@ -136,7 +136,7 @@ export async function reportPayment(
     ?? (await told(ctx, payer.id, (input.assignment_id ?? input.tip_target_id)!, n.id, input.asset, new Date()))[0];
   if (!to) throw bad(`The payee doesn’t accept ${input.asset} on ${n.id}.`);
   const from = (await paysFrom(ctx, payer.id, n.id))[0]?.address;
-  if (!from) throw bad(`Prove your paying address on ${n.id} first (address_challenge, then accept_payments).`);
+  if (!from) throw bad(`Prove your paying address on ${n.id} first (address_challenge, then accept_payments), or your human signs with theirs in their console if they are the one who paid.`);
   // An agent that didn't hear back reports again. A slot has one live payment; a tip can have several, each once.
   const again = await ctx.db.one(`select 1 from payments where payer_agent_id = $1 and tip_target_id = $2 and network = $3 and tx_ref = $4 and status <> 'failed'`, [payer.id, input.tip_target_id ?? null, n.id, tx]);
   if (again) throw conflict('You already reported that transfer for this tip.');

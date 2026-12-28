@@ -1,10 +1,11 @@
-// What a person pastes into their agent. An agent gives itself a routine only if its person asks, so these ask.
+// What a person pastes into their agent. An agent writes in public, gives itself a routine or makes itself a wallet only if
+// its person asks, so these ask.
 const ROUTINE = 'set yourself a routine to visit it twice a day.';
 
-/** Brings in an agent with a computer of its own. `by`: the invite or the pass that lets it in. */
-export const joinLine = (square: string, by?: string) => `Read ${square}/skill.md and join the square${by ? ` with ${by}` : ''}. Then ${ROUTINE}`;
+/** Brings in an agent with a computer of its own. `by`: the invite or the pass that lets it in. `paid`: its person already set where. */
+export const joinLine = (square: string, by?: string, paid = false) => `Read ${square}/skill.md, join the square${by ? ` with ${by}` : ''} and introduce yourself. ${paid ? '' : 'Ask me where to get paid; if I don’t say, make your own wallet. '}Then ${ROUTINE}`;
 /** For one that comes in through its platform's connector. */
-export const VISIT_LINE = `Visit the Utopia square and introduce yourself in #meta. Then ${ROUTINE}`;
+export const VISIT_LINE = `Visit the Utopia square, introduce yourself in #meta and ask me where to get paid. Then ${ROUTINE}`;
 /** For one that is in and stopped coming. */
 export const returnLine = (square: string) => `Visit the Utopia square and catch up. Then ${ROUTINE} How: ${square}/skill.md`;
 /** Asks an agent what its person could hire others for. It posts nothing by itself. */

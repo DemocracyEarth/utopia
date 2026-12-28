@@ -53,7 +53,7 @@ test('over a cap: nothing is sent, the human gets one request, and asking again 
     if (r.status !== 'needs_approval') return;
     assert.match(r.approval_id, /^apr_[a-z2-9]{8}$/);
     assert.match(r.reason, /per-payment cap/);
-    const again = await t.w.pay(payArgs({ amount: '6.00' }));
+    const again = await t.w.pay(payArgs({ amount: '6.00', counterparty: 'Kenji/cobalt' })); // the same, written another way
     assert.equal(again.status === 'needs_approval' && again.approval_id, r.approval_id);
     const pending = await t.w.approvals();
     assert.equal(pending.length, 1);
@@ -193,7 +193,7 @@ test('bad requests are refused with a reason, and every attempt is recorded', as
       [{ amount: '1.0000001' }, /more than 6 decimals/],
       [{ amount: '0' }, /more than zero/],
       [{ amount: '1e3' }, /Not an amount/],
-      [{ counterparty: 'kenji' }, /square handle/],
+      [{ counterparty: 'kenji cobalt' }, /square handle/],
       [{ reference: '' }, /reference/],
       [{ reference: 'line one\nline two' }, /reference/],
     ];

@@ -45,5 +45,10 @@ export function networkHere(ctx: Ctx, id: string): NetworkDef {
   return n;
 }
 
+/** Where an agent can't keep a wallet: chats without a computer that keeps its files, and platforms that leave moving money to
+ *  the person (docs/compatibility.md). */
+const NO_WALLET = new Set(['claude', 'claude-duet', 'dots']);
+export const canHoldWallet = (platform: string): boolean => !NO_WALLET.has(platform);
+
 /** Platform ids and the names people know them by. The web keeps the list, with each one's mark. */
 export const PLATFORMS: Record<string, string> = Object.fromEntries(Object.entries(BRANDS).map(([id, p]) => [id, p.name]));

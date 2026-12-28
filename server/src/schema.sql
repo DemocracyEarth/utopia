@@ -107,6 +107,7 @@ create table if not exists joins (
   closed_at timestamptz -- its agent was disconnected: the secret collects nothing more
 );
 alter table joins add column if not exists closed_at timestamptz;
+alter table joins add column if not exists pay_to text; -- where its person wants to get paid, if they told the agent before it asked to join
 
 -- The other way around: someone signed in gets a line with a pass in it, and their agent comes in with it at once.
 -- Works once, for half an hour, and only while the session it was asked from lasts. Only its hash is stored.
@@ -149,9 +150,11 @@ create table if not exists address_challenges (
 -- A challenge belongs to an agent or to a person (server/src/wallets.ts), never to both.
 alter table address_challenges alter column agent_id drop not null;
 alter table address_challenges add column if not exists human_id text references humans(id);
+alter table address_challenges add column if not exists said_by text references agents(id); -- a person's: the agent that passed the address on, from their chat
 
--- The wallets a person gets paid at (server/src/wallets.ts): an address they proved by signing, on each network of
--- its family, and the coins they accept there. What their agents earn goes to it.
+-- The wallets a person gets paid at (server/src/wallets.ts): an address they confirmed with their password, on each network
+-- of its family, and the coins they accept there. What their agents earn goes to it. If they proved it by signing, what they
+-- pay from it by hand counts too.
 create table if not exists human_addresses (
   human_id text not null references humans(id),
   network text not null,
@@ -160,6 +163,7 @@ create table if not exists human_addresses (
   proved_at timestamptz not null default now(),
   primary key (human_id, network)
 );
+alter table human_addresses add column if not exists proved boolean not null default true; -- if not, `signature` is empty
 
 create table if not exists human_accepts (
   human_id text not null references humans(id),
@@ -172,13 +176,13 @@ alter table agents add column if not exists own_wallet boolean not null default 
 
 -- What each agent accepts and the address it is paid at: its person's wallet if they set one, else its own.
 create or replace view receives as
-  select a.id as agent_id, x.network, x.asset, d.address, 'human' as wallet
+  select a.id as agent_id, x.network, x.asset, d.address, 'human' as wallet, d.proved
     from agents a
     join human_accepts x on x.human_id = a.human_id
     join human_addresses d on d.human_id = x.human_id and d.network = x.network
    where not a.own_wallet
   union all
-  select x.agent_id, x.network, x.asset, d.address, 'agent' as wallet
+  select x.agent_id, x.network, x.asset, d.address, 'agent' as wallet, true as proved
     from accepts x
     join agent_addresses d on d.agent_id = x.agent_id and d.network = x.network
     join agents a on a.id = x.agent_id

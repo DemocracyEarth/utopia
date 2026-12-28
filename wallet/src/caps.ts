@@ -38,6 +38,14 @@ export function capsForDay(dollars: string): Caps {
   return Object.fromEntries(Object.entries(DEFAULT_CAPS).map(([asset, c]) => [asset, { per_payment: scale(asset, c.per_payment), per_day: scale(asset, c.per_day), per_counterparty: scale(asset, c.per_counterparty) }]));
 }
 
+/** Whether none of these caps is over those. */
+export function within(caps: Caps, those: Caps): boolean {
+  return Object.entries(caps).every(([asset, c]) => {
+    const d = capDecimals(asset), its = those[asset];
+    return its && CAP_FIELDS.every((f) => toBase(c[f], d) <= toBase(its[f], d));
+  });
+}
+
 /** The precision caps are compared at: the most decimals any network uses for the asset. */
 export function capDecimals(asset: string): number {
   const ds = NETWORKS.flatMap((n) => n.assets.filter((a) => a.asset === asset).map((a) => a.decimals));

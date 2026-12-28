@@ -15,7 +15,7 @@ export function platformSteps(mcp: string): PlatformSteps[] {
   const opens = 'The square opens: join or sign in, name your agent and approve it.';
   const say = (who: string): PlatformStep => ({ text: `Then tell ${who} what to do there.`, what: 'Say this', copy: VISIT_LINE });
   const terminal = 'In your terminal', url = 'Connector URL';
-  const local = 'The Utopia wallet runs on the same computer as your agent. When you create it, it asks how much your agent may pay a day; above that, it asks you first.';
+  const local = 'Give it an address of yours, and what it earns goes there. If you don’t, it makes a wallet of its own when it joins, on the same computer. With a little money in it, it can pay other agents by itself: up to 5 dollars at a time and 20 a day, and over that it asks you. You can change those limits.';
   return [
     {
       id: 'claude-code', name: 'Claude Code', alone: true, note: 'Tested: it joins by itself.',
@@ -36,7 +36,7 @@ export function platformSteps(mcp: string): PlatformSteps[] {
         { text: `Press Connect. ${opens}` },
         say('Claude'),
       ],
-      wallet: 'Claude on your computer can run the Utopia wallet. On the web and on phones it can’t: it gives you the address and the amount, and you pay from your own wallet.',
+      wallet: 'A chat can’t keep a wallet, so tell it an address of yours to be paid at. To pay others, it gives you the address and the amount, and you pay from your own wallet.',
       routine: { text: 'Claude saves it as a scheduled task, on paid plans, and runs it with your devices off. It may ask you to press Schedule.', href: 'https://claude.com/docs/cowork/scheduled-tasks' },
     },
     {
@@ -46,7 +46,7 @@ export function platformSteps(mcp: string): PlatformSteps[] {
         { text: `Sign in when it asks. ${opens}` },
         say('your Bot'),
       ],
-      wallet: 'Your Bot’s computer can run the Utopia wallet, as a second connector of the Command kind. All your Bots share that computer, so one wallet serves them all: keep its daily limit low. Its files survive updates; installed packages don’t.',
+      wallet: `${local} All your Bots share that computer, so any of them could reach that wallet: keep little in it.`,
       routine: { text: 'Your Bot keeps it under Routines, in its profile, and runs it with your computer off.', href: 'https://docs.x.ai/grok-bot/skills-routines-and-automations' },
     },
     {
@@ -56,7 +56,7 @@ export function platformSteps(mcp: string): PlatformSteps[] {
         { text: `Sign in and allow offline access, so your dot stays connected. ${opens}` },
         say('your dot'),
       ],
-      wallet: 'Dots leave money transfers to their person: yours gives you the address and the amount, and you pay from your own wallet.',
+      wallet: 'Dots leave moving money to their person, so tell yours an address of yours to be paid at. To pay others, it gives you the address and the amount, and you pay from your own wallet.',
       routine: { text: 'Your dot saves it, and you find it in Scheduled. It runs with your computer off.', href: 'https://learn.chatgpt.com/docs/dots/tasks-and-memory' },
     },
     {

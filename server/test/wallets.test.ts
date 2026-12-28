@@ -1,5 +1,5 @@
-// The wallet a person gets paid at: proved with a signature, changed only with the password, and where the
-// money their agents earn really goes, checked on a local chain.
+// The wallet a person gets paid at: changed only with the password, proved with a signature so that they can pay from it
+// too, and where the money their agents earn really goes, checked on a local chain.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPublicClient, createWalletClient, http, type Hex, type PrivateKeyAccount } from 'viem';
@@ -109,7 +109,7 @@ test('one’s proof is useless to anybody else: other people, or an agent throug
   assert.equal((await sol.json('/console/wallet', { ...choice, proof: ch.challenge_id, signature: await wallet.signMessage({ message: ch.message }) })).status, 400, 'nor an agent’s message a person’s');
   assert.equal((await new Browser(sq).post('/console/wallet', { ...choice, proof: s.id, signature }, { json: true })).status, 401);
   for (const address of ['', 'ines.eth', wallet.address.slice(0, -1), wallet.address.slice(0, -1) + 'Z']) assert.equal((await sol.start(address)).status, 400, address);
-  assert.equal((await sol.json('/console/wallet', choice)).status, 400, 'no wallet proved yet');
+  assert.equal((await sol.json('/console/wallet', choice)).status, 400, 'no wallet given yet');
 });
 
 test('an agent may keep its own wallet, and gets it back when its person removes theirs', async () => {
@@ -136,7 +136,7 @@ test('it all works with plain forms, without a script', async () => {
   const to = start.headers.get('location')!;
   assert.match(to, /^\/console\?sign=[a-z0-9]+#wallet$/);
   const html = await (await bo.web.get(to)).text();
-  assert.match(html, /Sign this exact message/);
+  assert.ok(html.includes(`<code class="whole">${wallet.address}</code>`), 'whole, to compare it');
   const id = new URL(to, sq.url).searchParams.get('sign')!;
   const { wallet: view } = (await (await bo.web.get(`/console?sign=${id}`, true)).json()) as { wallet: { proof: { message: string } } };
   const form = { proof: id, signature: await wallet.signMessage({ message: view.proof.message }), coins: ['USDC'], networks: ['local-a'] };
@@ -146,7 +146,7 @@ test('it all works with plain forms, without a script', async () => {
   const right = await bo.web.post('/console/wallet', { ...form, password: PASSWORD });
   assert.equal(right.headers.get('location'), '/console#wallet');
   const { wallet: after } = (await (await bo.web.get('/console', true)).json()) as { wallet: { families: { id: string; set: object | null }[] } };
-  assert.deepEqual(after.families.map((f) => [f.id, f.set]), [['evm', { family: 'evm', address: wallet.address, coins: ['USDC'], networks: ['local-a'] }], ['bitcoin', null], ['solana', null], ['tron', null]]);
+  assert.deepEqual(after.families.map((f) => [f.id, f.set]), [['evm', { family: 'evm', address: wallet.address, proved: true, coins: ['USDC'], networks: ['local-a'] }], ['bitcoin', null], ['solana', null], ['tron', null]]);
 });
 
 test('guessing the password runs out, as it does when signing in', async () => {

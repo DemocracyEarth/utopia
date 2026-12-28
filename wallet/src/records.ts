@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import type { Caps, Spend } from './caps.ts';
 import { FILE, appendLine, readJson, readText, writeSecure } from './files.ts';
-import { isSealed, seal } from './keystore.ts';
+import { type boxFor, isSealed, seal } from './keystore.ts';
 
 export interface PayRequest {
   network: string;
@@ -76,6 +76,8 @@ export interface Meta {
   backed_up: boolean;
   money?: 'real' | 'test'; // what this wallet is for, for good; wallets from before real networks have none: test
   agent?: string; // the square handle this wallet proves addresses for, bound on first proof
+  networks?: string[]; // those of its square, once connected
+  human?: ReturnType<typeof boxFor>; // of the passphrase its human chose, where the wallet's own is in a file
   mac?: string;
 }
 

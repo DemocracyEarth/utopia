@@ -90,14 +90,14 @@ test('a wallet is for real money or for test coins, from its first day and for g
     }
   };
   try {
-    // With nothing said it is for real money, and asks before every payment until the human sets its limits.
+    // With nothing said it is for real money, with the usual limits: over them it asks.
     assert.equal((await createWallet({ home: real.home, passphrase: PASS })).money, 'real');
     await open(real.home, undefined, async (w) => {
       assert.deepEqual(w.networks.map((n) => n.id), ['base', 'arbitrum', 'optimism', 'polygon', 'ethereum', 'solana', 'bitcoin', 'tron']);
-      assert.deepEqual(await w.caps(), { caps: {}, valid: true });
-      const r = await w.pay(payArgs({ network: 'base', amount: '0.01' })); // decided before the network is asked anything
+      assert.deepEqual(await w.caps(), { caps: DEFAULT_CAPS, valid: true });
+      const r = await w.pay(payArgs({ network: 'base', amount: '5.01' })); // decided before the network is asked anything
       assert.equal(r.status, 'needs_approval');
-      assert.match('reason' in r ? r.reason : '', /no caps are set for USDC/);
+      assert.match('reason' in r ? r.reason : '', /5\.01 USDC is over the per-payment cap of 5\.00 USDC/);
     });
     await assert.rejects(open(real.home, ['base-sepolia'], async () => {}), /for real money, and Base Sepolia are test networks/);
     await assert.rejects(open(real.home, ['base', 'base-sepolia'], async () => {}), /never both/);

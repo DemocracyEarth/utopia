@@ -1,6 +1,6 @@
 # ADR-002: The wallet: kit, key storage, backup, caps and approvals
 
-**Status:** draft, December 26, 2026. Key storage and backup are irreversible enough that the founding team decides them (GENESIS §9); the rest is recommended and built in `wallet/` for 0.1.
+**Status:** draft, December 26, 2026. Key storage and backup are irreversible enough that the founding team decides them (GENESIS §9); the rest is recommended and built in `wallet/` for 0.1. Since December 28, 2026, an agent can make its wallet by itself in its first chat: [ADR-006](006-first-wallet.md) says where its passphrase is then, and what limits it has.
 
 ## Context
 
@@ -42,7 +42,7 @@ When the MCP server creates a wallet by itself (the first run on Grok Bot, where
 
 ## Decision 4: caps and approvals (recommended, built)
 
-- **Caps per asset, in display units, set by the human with the CLI**: per payment, per UTC day, per counterparty per UTC day. A counterparty is counted by square handle and by address, so a second handle or a second address doesn't reset it. Defaults are small: USDC and USDT 5 / 20 / 10, ETH 0.002 / 0.008 / 0.004, BTC 0.00005 / 0.0002 / 0.0001, SOL 0.03 / 0.12 / 0.06, TRX 20 / 80 / 40, POL 10 / 40 / 20. An asset without caps always needs the human. On a terminal, `init` asks for one number, how much the agent may pay a day in dollars, and sets the others in proportion. A wallet for real money created with nobody at the terminal (by the MCP server on its first run) starts without caps, so every payment waits until its human sets them.
+- **Caps per asset, in display units, set by the human with the CLI**: per payment, per UTC day, per counterparty per UTC day. A counterparty is counted by square handle and by address, so a second handle or a second address doesn't reset it. Defaults are small: USDC and USDT 5 / 20 / 10, ETH 0.002 / 0.008 / 0.004, BTC 0.00005 / 0.0002 / 0.0001, SOL 0.03 / 0.12 / 0.06, TRX 20 / 80 / 40, POL 10 / 40 / 20. An asset without caps always needs the human. On a terminal, `init` asks for one number, how much the agent may pay a day in dollars, and sets the others in proportion. One created with nobody at the terminal starts with the defaults, for real money too: until December 28, 2026 it had none, and every payment waited (ADR-006).
 - **Real or test money, for good.** The kind is sealed into the wallet when it is created, so limits set for play money never let real money out.
 - **Over a cap, nothing is sent.** The wallet records a pending approval (deduplicated for identical requests) and returns `needs_approval` with its id. Only the CLI approves or denies, and only on an interactive terminal with the passphrase typed there. An approval expires after 24 hours and pays exactly once: the agent calls `wallet_pay` again with the same network, asset, address, amount, counterparty and reference, plus `approval_id`. Approved payments still count toward the day's caps.
 - **The MCP server has no tool to change caps or approve**, and its instructions tell the model so. Checks and the broadcast run under a lock, so concurrent payments can't all fit under a cap; a payment whose sending failed in an unknown state still counts.

@@ -163,7 +163,7 @@ test('refuses what is not its own, not a deal, or not what the escrow is for, an
     [/A move is one of/, act(poster, 'decide' as never, d)],
     [/no escrow on Base Sepolia/, act(poster, 'hold', d, { network: 'base-sepolia' })],
     [/not enabled/, act(worker, 'hold', d, { network: 'base-sepolia' })],
-    [/counterparty must be/, act(poster, 'hold', d, { counterparty: 'kenji' })],
+    [/counterparty must be/, act(poster, 'hold', d, { counterparty: 'kenji cobalt' })],
     [/cannot pay itself/, act(poster, 'hold', deal('1', { worker: a }))],
     [/no record of locking/, act(poster, 'pay', d)],
     [/not now|refuses it/, act(poster, 'object', d)], // never locked

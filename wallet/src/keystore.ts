@@ -3,8 +3,9 @@
 // that editing those files without the passphrase is detected rather than obeyed.
 import WDK from '@tetherto/wdk';
 import { decrypt, encrypt, type EncryptedPayload } from '@tetherto/wdk-utils';
-import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
-import { WalletError } from './files.ts';
+import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
+import { join } from 'node:path';
+import { FILE, WalletError, readText } from './files.ts';
 
 // OWASP's scrypt floor for passwords: N=2^17, r=8, p=1 (128 MiB, a few hundred milliseconds).
 const SCRYPT = { N: 2 ** 17, r: 8, p: 1 };
@@ -37,6 +38,27 @@ export function openSeed(file: KeystoreFile, passphrase: string): string {
     return decrypt(file.box, passphrase);
   } catch {
     throw new WalletError('Wrong passphrase, or the keystore is damaged.');
+  }
+}
+
+// ---------- Passphrases ----------
+
+export const newPassphrase = (): string => randomBytes(24).toString('base64url');
+
+/** The passphrase of a wallet that an agent made by itself. It lies beside the wallet, so it keeps nobody out who reads
+ *  this folder: what protects that wallet is how little it holds. */
+export const keptPassphrase = async (home: string): Promise<string | undefined> => (await readText(join(home, FILE.passphrase)))?.trim() || undefined;
+
+/** Shows later that somebody knows a passphrase, without keeping it: a box that only it opens. */
+export function boxFor(passphrase: string): EncryptedPayload {
+  if (passphrase.length < MIN_PASSPHRASE) throw new WalletError(`The passphrase must have at least ${MIN_PASSPHRASE} characters.`);
+  return encrypt('utopia-wallet', passphrase, SCRYPT);
+}
+export function opens(box: EncryptedPayload, passphrase: string): boolean {
+  try {
+    return decrypt(box, passphrase) === 'utopia-wallet';
+  } catch {
+    return false;
   }
 }
 

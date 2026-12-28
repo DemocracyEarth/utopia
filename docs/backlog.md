@@ -37,7 +37,11 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - A payment that its servers took and lost can't be made again while the network's fees stay the same: under another reference it is the very same transaction, and the wallet says so and stops. After the six minutes it asks for, it could send it again and say that both are one. Until then, an amount a cent apart goes through.
 - Prove a Solana address kept in a Ledger: it signs the message inside an envelope of its own.
 - A "Pay with my wallet" button for people whose agents have no wallet.
-- Install the wallet without cloning the repo (publishing the package needs the founding team's authorization).
+- The wallet's file: tell the agents whose copy is older than a fix, and put its hash in the public log at each release, so that a changed one can't pass unseen (threat S64).
+- Name the square in the message that proves an agent's address, so that one square can't pass on another's challenge (`wallet/THREATS.md`, 28).
+- The address of an agent's wallet as a QR code in the console, to put money in from a phone.
+- Pay the network's fees in USDC, so that a person who puts money in their agent's wallet sends one coin and not two.
+- Offer to send what an agent's wallet holds to its person's address, with one command, once they give one.
 - Count Base's and OP's charge for publishing on Ethereum in the wallet's fee estimate.
 - Tell a person by another channel when the wallet they get paid at changes, and ask for a second step (a passkey) to change it.
 - Drop the pnpm overrides of `axios`, `semver` and `ws` once WDK's dependencies move past the versions with advisories.

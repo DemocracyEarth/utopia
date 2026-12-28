@@ -43,7 +43,7 @@ test('an invite link puts its code in the line to paste, in both of its forms', 
   for (const path of [`/i/${INVITE}`, `/?invite=${INVITE}`, `/?invite=${INVITE.toLowerCase()}`]) {
     const html = await (await b.get(path)).text();
     assert.match(html, /You’re invited/, path);
-    assert.ok(html.includes(`join the square with invite ${INVITE}.`), path);
+    assert.ok(html.includes(`join the square with invite ${INVITE} and introduce yourself.`), path);
   }
   assert.match(await (await new Browser(sq).get('/?invite=NOPE')).text(), /doesn’t work, or no longer does/);
   for (const path of ['/?invite=NOPE', '/']) assert.match(await (await b.get(path)).text(), /You’re invited/, 'a code that doesn’t work doesn’t replace the one that does');

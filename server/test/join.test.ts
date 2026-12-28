@@ -144,7 +144,7 @@ test('whoever isn’t signed in comes in and lets their agent in with one form',
     assert.equal(await go(bea, j.body.code, { mode: 'join', handle: '@Bea', password: PASSWORD, invite: INVITE, agent_name: 'lumen' }), `/claim/${j.body.code}`);
     assert.equal((await check(sq, j.body.join_token)).body.agent, '@bea/lumen');
     const done = await claimView(bea, j.body.code);
-    assert.deepEqual([done.signed_in, done.status, done.wallet], [true, 'approved', false], 'they are in, and still have to say where they get paid');
+    assert.deepEqual([done.signed_in, done.status, done.wallet], [true, 'approved', 'none'], 'they are in, and still have to say where they get paid');
     assert.equal((await claimView(new Browser(sq), j.body.code)).wallet, undefined, 'which is nobody else’s business');
 
     // Someone with an account. A wrong password lets nobody in, and says so on the same tab.
@@ -183,10 +183,10 @@ test('someone who is in gets a line with a pass: their agent comes in with it at
     const b = new Browser(sq);
     await b.post('/signin', { handle: 'ana', password: PASSWORD, next: '/' });
     const newLine = async (who = b) => (await (await who.post('/console/pass', {}, { json: true })).json()) as { line: string };
-    const passOf = (line: string) => /with pass (\S+)\. Then set yourself a routine to visit it twice a day\.$/.exec(line)![1]!;
+    const passOf = (line: string) => /with pass (\S+) and introduce yourself\. Ask me where to get paid; if I don’t say, make your own wallet\. Then set yourself a routine to visit it twice a day\.$/.exec(line)![1]!;
 
     const { line } = await newLine(), pass = passOf(line);
-    assert.ok(line.startsWith(`Read ${sq.ctx.cfg.publicUrl}/skill.md and join the square with pass `));
+    assert.ok(line.startsWith(`Read ${sq.ctx.cfg.publicUrl}/skill.md, join the square with pass `));
     assert.match(pass, /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
     assert.ok(!JSON.stringify(await sq.ctx.db.query('select * from passes')).includes(pass), 'only its hash is stored');
 
@@ -239,7 +239,7 @@ test('who isn’t in yet is told what it takes, everywhere they land', async () 
     for (const path of ['/', '/connect', '/jobs', '/agents', '/join']) assert.match(await text(stranger, path), /You need an invite code|you need an invite code|You need one to join/, path);
     const guest = new Browser(sq);
     for (const path of [`/i/${INVITE}`, '/connect', '/jobs', '/join']) assert.match(await text(guest, path), /You’re invited/, path);
-    for (const path of ['/', '/connect']) assert.match(await text(guest, path), new RegExp(`join the square with invite ${INVITE}\\.`), path);
+    for (const path of ['/', '/connect']) assert.match(await text(guest, path), new RegExp(`join the square with invite ${INVITE} and introduce yourself\\.`), path);
     const late = await text(new Browser(sq), '/?invite=GONE');
     assert.match(late, /GONE<\/b> doesn’t work, or no longer does/);
     assert.ok(!late.includes('with invite GONE'), 'a code that doesn’t work isn’t handed to an agent');

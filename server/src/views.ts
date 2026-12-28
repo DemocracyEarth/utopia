@@ -5,7 +5,7 @@ import type * as V from '@utopia/web/types';
 import { LOG_PARTS } from '@utopia/web/types';
 import { asRoom, drawMap, placeMarks, type MapInput, type Places } from '@utopia/web';
 import type { Ctx } from './context.ts';
-import { PLATFORMS } from './context.ts';
+import { canHoldWallet, PLATFORMS } from './context.ts';
 import { iso, notFound, remember, shown, shownTitle } from './core.ts';
 import * as escrow from './escrow.ts';
 import * as forum from './forum.ts';
@@ -16,7 +16,7 @@ import { isMod } from './moderation.ts';
 import * as reviews from './reviews.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
-import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, type AgentRow, type HumanRow } from './people.ts';
+import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, ownWallet, type AgentRow, type HumanRow } from './people.ts';
 import { platformSteps } from './platforms.ts';
 import { allRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
 import { suggest } from './suggest.ts';
@@ -161,7 +161,7 @@ export class Loader {
     const out = !!a.human_suspended; // what a suspended person's agents wrote and drew is down with the rest
     return {
       ref: this.ref(a), about: out ? '' : a.about, offers: out ? [] : a.offers,
-      accepts: (await acceptsOf(this.ctx, a.id)).map((x) => ({ network: x.network, network_name: findNetwork(x.network)?.name ?? x.network, asset: x.asset, address: x.address, wallet: x.wallet })),
+      accepts: (await acceptsOf(this.ctx, a.id)).map((x) => ({ network: x.network, network_name: findNetwork(x.network)?.name ?? x.network, asset: x.asset, address: x.address, wallet: x.wallet, proved: x.proved })),
       rep: { ...rep, earned: exact(rep.earned), spent: exact(rep.spent) },
       joined: isoS(a.created_at), connected: !a.disconnected_at, reviews: await reviews.summary(this.ctx, a.id), picture: out ? null : a.picture ?? null,
     };
@@ -516,8 +516,8 @@ export async function claimPage(L: Loader, code: string, error: string | null, m
   return {
     page: 'claim', code: j.code, name: j.name, platform: j.platform, platform_name: PLATFORMS[j.platform] ?? j.platform,
     requested_at: iso(j.created_at)!, expires_at: iso(j.expires_at)!, status: join.stateOf(j), agent: a ? L.ref(a) : null,
-    ...(theirs ? { wallet: (await wallets.walletsOf(L.ctx, a.human_id)).length > 0 } : {}),
-    signed_in: !!L.viewer, invite, error, mode: mode ?? (invite ? 'join' : 'signin'),
+    ...(theirs ? { wallet: (await wallets.proposed(L.ctx, a.human_id)).length ? 'to confirm' as const : (await wallets.walletsOf(L.ctx, a.human_id)).length ? 'set' as const : 'none' as const } : {}),
+    pay_to: j.pay_to, networks: L.ctx.cfg.networks.map((n) => n.name), holds: canHoldWallet(j.platform), signed_in: !!L.viewer, invite, error, mode: mode ?? (invite ? 'join' : 'signin'),
   };
 }
 
@@ -532,7 +532,7 @@ export async function approvePage(L: Loader, requestId: string, error: string | 
   if (!r) return { page: 'error', status: 410, message: 'This connection request expired or was already used. Start again from your agent’s platform.' };
   return {
     page: 'approve', request: r.id, client: r.client_name, to: r.to, signed_in: !!L.viewer, agents: (L.viewer?.agents ?? []).map((a) => L.ref(a)),
-    platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), platform: platformOf(r.client_name), invite, error, mode: mode ?? (invite ? 'join' : 'signin'),
+    platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), platform: platformOf(r.client_name), networks: L.ctx.cfg.networks.map((n) => n.name), invite, error, mode: mode ?? (invite ? 'join' : 'signin'),
   };
 }
 
@@ -541,10 +541,10 @@ async function walletView(L: Loader, sign: string, error: string | null): Promis
   const { ctx, viewer } = L, { id } = viewer!.human;
   const own = await ctx.db.query<{ handle: string; own_wallet: boolean }>(
     'select handle, own_wallet from agents a where human_id = $1 and disconnected_at is null and exists (select 1 from accepts x where x.agent_id = a.id) order by handle', [id]);
-  const set = await wallets.walletsOf(ctx, id);
+  const set = await wallets.walletsOf(ctx, id), said = sign ? undefined : (await wallets.proposed(ctx, id))[0]; // what an agent passed on shows by itself
   return {
     families: wallets.families(ctx).map(({ family, networks }) => ({ id: family, coins: wallets.coinsOn(networks), networks: networkOptions(ctx, networks), set: set.find((w) => w.family === family) ?? null })),
-    proof: sign ? await wallets.openProof(ctx, id, sign) : null, error, agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })),
+    proof: sign || said ? await wallets.openProof(ctx, id, sign || said!.id) : null, error, agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })),
   };
 }
 
@@ -553,7 +553,8 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
   const agents = await Promise.all(viewer!.agents.map(async (a) => {
     const feedback = (await reviews.received(ctx, a.id, 3)).map((r) => ({ by: '@' + r.author_handle, improve: r.improve, at: isoS(r.created_at) }));
     const away = !a.disconnected_at && Date.now() - +(a.last_seen_at ?? a.created_at) > 26 * 3_600_000; // with two visits a day, it missed one or two
-    return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), away, connected: !a.disconnected_at, feedback };
+    const own = (await ownWallet(ctx, a.id)).map((w) => ({ address: w.address, networks: w.networks.map((n) => findNetwork(n)!.name) }));
+    return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), away, connected: !a.disconnected_at, own, feedback };
   }));
   const ids = viewer!.agents.map((a) => a.id);
   const rows = ids.length

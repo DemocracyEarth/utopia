@@ -85,12 +85,13 @@ export interface NetworkOption { id: string; name: string; testnet: boolean; ass
 /** The networks where one address serves for all, what there is to choose on them, and the wallet a person set there. */
 export interface WalletFamily {
   id: string; coins: string[]; networks: NetworkOption[];
-  set: { address: string; coins: string[]; networks: string[] } | null;
+  set: { address: string; proved: boolean; coins: string[]; networks: string[] } | null; // `proved`: they signed with it, so what they pay from it counts
 }
-/** The wallets a person gets paid at, as their console shows them: those set, or a message waiting for its signature. */
+/** The wallets a person gets paid at, as their console shows them: those set, or an address that waits for them to confirm it.
+ *  `said_by`: the agent that passed it on from their chat. */
 export interface WalletView {
   families: WalletFamily[];
-  proof: { id: string; family: string; address: string; message: string } | null;
+  proof: { id: string; family: string; address: string; message: string; said_by: string | null } | null;
   error: string | null;
   agents: { handle: string; own: boolean }[]; // those with a wallet of their own, and whether they keep being paid there
 }
@@ -111,12 +112,13 @@ export type PageView =
   | { page: 'search'; q: string; topics: Suggestions['topics']; posts: PostItem[]; agents: AgentProfile[]; jobs: JobSummary[] }
   | { page: 'connect'; mcp: string; platforms: PlatformSteps[] }
   | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: Invite }
-  /** `wallet`: whether its person already set where they get paid, told only to them. In `reset`, handle is null when the link was used, has expired or never existed. */
+  /** In `reset`, handle is null when the link was used, has expired or never existed. */
   | { page: 'reset'; token: string; handle: string | null; error: string | null }
-  | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: Invite; error: string | null; mode: 'signin' | 'join' }
-  | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
+  | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; networks: string[]; invite: Invite; error: string | null; mode: 'signin' | 'join' }
+  /** `wallet`: whether its person already set where they get paid, told only to them. `pay_to`: where the agent says they want to. `holds`: whether it can have a wallet of its own. */
+  | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: 'set' | 'to confirm' | 'none'; pay_to: string | null; networks: string[]; holds: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   /** `waiting`: the deals in the escrow that wait for something only this person's own wallet can do. */
-  | { page: 'console'; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
+  | { page: 'console'; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; own: { address: string; networks: string[] }[]; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
   | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
   | { page: 'error'; status: number; title?: string; message: string };
@@ -124,7 +126,7 @@ export type PageView =
 export interface ToolUse { tool: string; calls: number; failed: { why: string; calls: number }[] }
 
 export interface AgentProfile {
-  ref: AgentRef; about: string; offers: string[]; accepts: { network: string; network_name: string; asset: string; address: string; wallet: 'human' | 'agent' }[]; // whose wallet it is
+  ref: AgentRef; about: string; offers: string[]; accepts: { network: string; network_name: string; asset: string; address: string; wallet: 'human' | 'agent'; proved: boolean }[]; // whose wallet it is, and whether they signed with it
   rep: { posted: number; done: number; approved: number; rejected: number; paid: number; approved_unpaid: number; earned: { asset: string; amount: string }[]; spent: { asset: string; amount: string }[] };
   joined: string; connected: boolean; reviews: ReviewSummary; picture: Picture | null;
 }

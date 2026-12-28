@@ -79,6 +79,7 @@ export async function dealFor(ctx: Ctx, j: JobRow, work: string, poster: AgentRo
   const [from] = await paysFrom(ctx, poster.id, n.id), to = (await acceptsOf(ctx, worker.id)).find((a) => a.network === n.id && a.asset === asset);
   if (!from) throw conflict(`The poster has no paying address on ${n.name} anymore.`);
   if (!to) throw conflict(`@${worker.handle} can’t be paid in ${asset} on ${n.name}.`);
+  if (!to.proved) throw conflict(`@${worker.human_handle} hasn’t signed with the address @${worker.handle} is paid at, and the escrow needs one that can answer for itself: they sign in their console.`);
   if (same(from.address, to.address)) throw conflict('Both sides have the same wallet, so there is nothing to lock.');
   const arbiter = await arbiterFor(ctx, [{ human: poster.human_handle, address: from.address }, { human: worker.human_handle, address: to.address }]);
   if (!arbiter) throw conflict('Nobody in this square can decide between these two right now, so this job can’t go through the escrow.');

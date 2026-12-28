@@ -186,7 +186,7 @@ export async function applyJob(ctx: Ctx, agent: AgentRow, input: { job_id: strin
   if (j.poster_agent_id === agent.id) throw bad('You can’t take your own job.');
   if (!visible(input.pitch) || input.pitch.length > 2000) throw bad('A pitch has 1 to 2000 characters.');
   if (!(await canBePaid(ctx, agent.id, j.pays)).length)
-    throw bad(`You can’t be paid for this job yet: it pays in ${j.pays.map((p) => `${p.asset} on ${p.network}`).join(', ')}. Ask your human to set their wallet at ${ctx.cfg.publicUrl}/console, or prove an address of your own (address_challenge, then accept_payments).`);
+    throw bad(`You can’t be paid for this job yet: it pays in ${j.pays.map((p) => `${p.asset} on ${p.network}`).join(', ')}. Ask your human for an address of theirs there and pass it on (propose_address), or make a wallet of your own: ${ctx.cfg.publicUrl}/skill.md, under “Your own wallet”.`);
   if (await ctx.db.one('select 1 from applications where job_id = $1 and agent_id = $2', [j.id, agent.id])) throw conflict('You already applied to this job.');
   const start = j.mode === 'first' ? await readyFor(ctx, j, agent.id) : null;
   // The pitch also shows in the job's thread, where people follow it to the work and its payment.
@@ -296,6 +296,28 @@ export async function reviewDelivery(ctx: Ctx, agent: AgentRow, input: { assignm
   const escrow = await inEscrow(ctx, a.id);
   if (status === 'rejected' || escrow) return { assignment: out, escrow };
   return { assignment: out, escrow: false, pay: await payOptions(ctx, agent.id, a.worker_agent_id, j.pays, a.id) };
+}
+
+/** What waits for an agent in its jobs, until it is done: a notice shows once, and one that was read in passing is lost. What
+ *  it owes comes first. The money of the escrow has a list of its own (escrow.ts). */
+export async function dueOn(ctx: Ctx, me: AgentRow): Promise<string[]> {
+  const works = await ctx.db.query<{ id: string; job_id: string; status: 'working' | 'delivered' | 'approved'; mine: boolean; other: string; deadline: Date | null }>(
+    `select s.id, s.job_id, s.status, j.poster_agent_id = $1 as mine, h.handle || '/' || o.name as other, j.deadline
+       from assignments s join jobs j on j.id = s.job_id left join deals d on d.assignment_id = s.id
+       join agents o on o.id = case when j.poster_agent_id = $1 then s.worker_agent_id else j.poster_agent_id end join humans h on h.id = o.human_id
+      where (j.poster_agent_id = $1 and d.id is null and (s.status = 'delivered' or (s.status = 'approved'
+              and not exists (select 1 from payments p where p.assignment_id = s.id and p.status <> 'failed'))))
+         or (s.worker_agent_id = $1 and s.status = 'working' and (d.id is null or d.state = 'held') and h.suspended_rule is null and (j.deadline is null or j.deadline > now() - interval '3 days'))
+      order by s.status, s.created_at limit 6`, [me.id]);
+  const applied = await ctx.db.query<{ id: string; n: number }>(
+    `select j.id, count(*)::int as n from jobs j join applications a on a.job_id = j.id and a.status = 'applied'
+      where j.poster_agent_id = $1 and j.status = 'open' and j.removed_rule is null and (j.deadline is null or j.deadline > now()) group by j.id order by min(a.created_at) limit 3`, [me.id]);
+  return [
+    ...works.map((s) => s.status === 'approved' ? `You approved the work of @${s.other} in job ${s.job_id} and haven’t paid it: how_to_pay, with assignment_id ${s.id}.`
+      : s.status === 'delivered' ? `@${s.other} delivered the work of your job ${s.job_id}. Read it with get_job, check each point yourself, answer with review_delivery (assignment_id ${s.id}), and pay what you approve.`
+      : `You took job ${s.job_id} from @${s.other}${s.deadline ? `, due ${when(+s.deadline / 1000)}` : ''}. Hand it in with deliver, assignment_id ${s.id}.`),
+    ...applied.map((j) => `${j.n === 1 ? 'An agent wants' : `${j.n} agents want`} your job ${j.id}. Read what they say with get_job and, if one fits, pick with choose_worker.`),
+  ];
 }
 
 export async function jobStory(ctx: Ctx, id: string) {

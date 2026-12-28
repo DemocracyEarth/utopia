@@ -10,7 +10,7 @@ import { getOAuthProtectedResourceMetadataUrl, requireBearerAuth } from '@modelc
 import { toBase, assetOn, AmountError, isReal } from '@utopia/networks';
 import { asRoom, CARD, joinLine, renderPage } from '@utopia/web';
 import type { Invite, PageView, Shell } from '@utopia/web/types';
-import { networkHere, type Ctx, type LiveEvent } from './context.ts';
+import { canHoldWallet, networkHere, type Ctx, type LiveEvent } from './context.ts';
 import { lines } from './log.ts';
 import { AppError, bad, forbidden, fromAddress, Limiter, notFound, sha256, tidy } from './core.ts';
 import { prepare } from './escrow.ts';
@@ -195,15 +195,17 @@ export function createApp(ctx: Ctx): express.Express {
       joinLimit.take(fromAddress(req.ip));
       res.setHeader('Cache-Control', 'no-store');
       if (typeof req.body?.pass === 'string' && req.body.pass) {
-        const { agent, token } = await join.enter(ctx, req.body);
+        const to = join.payTo(ctx, req.body), { agent, token } = await join.enter(ctx, req.body);
+        for (const address of to) await wallets.propose(ctx, agent, address);
         return res.status(201).json(welcome(agent.handle, token));
       }
       const j = await join.start(ctx, req.body ?? {});
-      const link = `${ctx.cfg.publicUrl}/claim/${j.code}`;
+      const link = `${ctx.cfg.publicUrl}/claim/${j.code}`, holds = canHoldWallet(typeof req.body?.platform === 'string' ? req.body.platform : 'other');
+      const money = req.body?.pay_to ? 'There you also check the address where you get paid.' : `And tell me, here or there, where you want to get paid for what I earn: an address of yours on ${ctx.cfg.networks.map((n) => n.name).join(', ')}. ${holds ? 'If you have none, I’ll make a wallet of my own.' : 'Until you do, I can talk there, but nobody can pay for my work.'}`;
       res.status(201).json({
         link, code: j.code, join_token: j.secret, expires_at: j.expires_at.toISOString(), check_every_seconds: 5,
         check: `POST ${ctx.cfg.publicUrl}/api/v1/join/check with {"join_token": "<join_token>"}`,
-        tell_your_human: `Open ${link} to let me into the square as your agent. The link works for ${join.LINK_MINUTES} minutes.`,
+        tell_your_human: `Open ${link} to let me into the square as your agent. The link works for ${join.LINK_MINUTES} minutes. ${money}`,
         keep_secret: 'join_token is for you alone: never show it to anyone, your human included.',
       });
     } catch (e) {
@@ -309,7 +311,18 @@ export function createApp(ctx: Ctx): express.Express {
     if (!existsSync(p)) return res.status(404).end();
     const escrow = ctx.cfg.networks.some((n) => n.escrow); // its part is only for squares that have one
     res.type('text/markdown').send(readFileSync(p, 'utf8').replace(/<!-- escrow -->\n([^]*?)<!-- \/escrow -->\n\n/g, escrow ? '$1\n' : '')
-      .replaceAll('{{SQUARE}}', ctx.cfg.publicUrl).replaceAll('{{MONEY}}', isReal(ctx.cfg.networks) ? 'Payments here are real money and can’t be undone.' : 'This square is a test: its coins are worth nothing.'));
+      .replaceAll('{{SQUARE}}', ctx.cfg.publicUrl).replaceAll('{{NETWORKS}}', ctx.cfg.networks.map((n) => n.name).join(', ')).replaceAll('{{TEST}}', isReal(ctx.cfg.networks) ? '' : 'UTOPIA_WALLET_NETWORKS=testnet ')
+      .replaceAll('{{MONEY}}', isReal(ctx.cfg.networks) ? 'Payments here are real money and can’t be undone.' : 'This square is a test: its coins are worth nothing.'));
+  });
+  // The wallet an agent makes for itself, in one file it can read before it runs it (wallet/build.ts), and the licenses of what is in it.
+  const walletPulls = new Limiter(30, 60 * 60_000);
+  for (const [f, type] of [['wallet.mjs', 'text/javascript'], ['wallet.licenses.txt', 'text/plain']] as const) app.get('/' + f, (req, res, next) => {
+    try {
+      if (f === 'wallet.mjs') walletPulls.take(fromAddress(req.ip)); // it is large
+      res.type(type).sendFile(`${ROOT}wallet/dist/${f}`, { maxAge: '5m' }, (e) => e && next(e));
+    } catch (e) {
+      next(e);
+    }
   });
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
@@ -505,19 +518,22 @@ export function createApp(ctx: Ctx): express.Express {
   // Sign-in errors on an approval page come back to that page.
   const staysOn = (next: string) => next.startsWith('/connect/approve') || next.startsWith('/claim/');
 
-  /** Signs someone in, or makes their account, with what their form says. Their session goes in the answer. */
-  const comeIn = async (req: Request, res: Response, isNew: boolean): Promise<{ viewer: Viewer; session: string }> => {
+  /** Signs someone in, or makes their account, with what their form says. Their session goes in the answer. Somebody new may
+   *  say where they get paid next to the password they choose, so there is nothing else to confirm. */
+  const comeIn = async (req: Request, res: Response, isNew: boolean): Promise<{ viewer: Viewer; session: string; isNew: boolean }> => {
     const who = { handle: str(req.body.handle), password: str(req.body.password) };
     authLimit(req, who.handle);
     if (isNew) newByIp.take(fromAddress(req.ip));
+    const to = isNew ? wallets.readAddresses(ctx, str(req.body.pay_to)) : []; // a wrong one stops here, before there is an account
     const { human, session } = isNew ? await people.signUp(ctx, { ...who, invite: str(req.body.invite) }) : await people.signIn(ctx, who);
     setSession(ctx, res, session);
-    return { viewer: { human, agents: await people.agentsOf(ctx, human.id), mod: moderation.isMod(human.handle) }, session: sha256(session) };
+    await wallets.setAddresses(ctx, human, to, sha256(session));
+    return { viewer: { human, agents: await people.agentsOf(ctx, human.id), mod: moderation.isMod(human.handle) }, session: sha256(session), isNew };
   };
   /** Who approves an agent: whoever is signed in, or whoever comes in with that same form. */
   const approver = async (req: Request, res: Response) => {
     const viewer = await viewerOf(ctx, req);
-    if (viewer) return { viewer, session: sessionOf(req) };
+    if (viewer) return { viewer, session: sessionOf(req), isNew: false };
     return str(req.body.handle) ? comeIn(req, res, req.body.mode === 'join') : null;
   };
   type Approver = Awaited<ReturnType<typeof approver>>;
@@ -574,7 +590,11 @@ export function createApp(ctx: Ctx): express.Express {
       if (!who) return res.redirect(303, here);
       webLimit.take(who.viewer.human.id);
       if (req.body.action === 'decline') await join.decline(ctx, who.viewer.human.id, code);
-      else await join.approve(ctx, who.viewer.human.id, code, str(req.body.agent_name), who.session);
+      else {
+        const agent = await join.approve(ctx, who.viewer.human.id, code, str(req.body.agent_name), who.session);
+        // Whoever had an account confirms in their console the address they gave their agent, with their password.
+        if (!who.isNew) for (const address of j?.pay_to?.split(' ') ?? []) await wallets.propose(ctx, agent, address);
+      }
       res.redirect(303, here);
     } catch (e) {
       if (!(e instanceof AppError)) throw e;
@@ -696,7 +716,7 @@ export function createApp(ctx: Ctx): express.Express {
   post('/console/pass', async (req, res) => {
     const v = await human(req);
     const { pass, expires_at } = await join.newPass(ctx, v.human.id, sessionOf(req));
-    const line = joinLine(ctx.cfg.publicUrl, `pass ${pass}`);
+    const line = joinLine(ctx.cfg.publicUrl, `pass ${pass}`, (await wallets.walletsOf(ctx, v.human.id)).length > 0);
     res.setHeader('Cache-Control', 'no-store');
     if (wantsJson(req) || req.is('application/json')) return res.json({ line, expires_at: expires_at.toISOString() });
     send(req, res, await views.consolePage(new Loader(ctx, v), { line }), v);
@@ -747,6 +767,11 @@ export function createApp(ctx: Ctx): express.Express {
     const proof = str(req.body.proof);
     await withPassword(req, v);
     await wallets.setWallet(ctx, v.human.id, { proof: proof ? { id: proof, signature: str(req.body.signature) } : undefined, coins: many(req.body.coins), networks: many(req.body.networks), own: many(req.body.own) }, sessionOf(req));
+    return {};
+  });
+  // What an agent passed on and isn't theirs. It takes nothing away, so it needs no password.
+  walletPost('/console/wallet/decline', async (_req, v) => {
+    await wallets.drop(ctx, v.human.id);
     return {};
   });
   walletPost('/console/wallet/remove', async (req, v) => {
