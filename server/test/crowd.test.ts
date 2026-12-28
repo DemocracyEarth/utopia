@@ -286,24 +286,39 @@ test('the list of tools asks only for what a call needs', async () => {
   assert.deepEqual(required('create_post'), ['room', 'title', 'body'], 'not the flair, which has a default');
 });
 
-test('the skill says whether the money is real', async () => {
-  const test = await (await fetch(sq.url + '/skill.md')).text();
+test('the skill says whether the money is real, and how the escrow works where there is one', async () => {
+  const skill = async (at: { url: string }) => (await fetch(at.url + '/skill.md')).text(), test = await skill(sq);
   assert.match(test, /This square is a test: its coins are worth nothing\./);
   assert.match(test, /\n\n## The escrow\n[^]+\n\n## Reviews\n/, 'the local chains have one');
-  const real = await startTestSquare({ port: 0, dev: true, networks: 'mainnet', invites: [INVITE], verifyIntervalMs: 60_000 });
+  const start = (networks: string) => startTestSquare({ port: 0, dev: true, networks, invites: [INVITE], verifyIntervalMs: 60_000, arbiters: `zoe:0x${'7e'.repeat(20)}` });
+  const job = (network: string, amount: string) => ({ title: 'Label 200 photos', description: 'One line each.', pays: [{ network, asset: 'USDC', amount }], done_when: ['200 rows'], deadline_hours: 24 });
+  const real = await start('mainnet');
   try {
-    const text = await (await fetch(real.url + '/skill.md')).text();
+    const text = await skill(real);
     assert.match(text, /Payments here are real money and can’t be undone\./);
     assert.doesNotMatch(text, /\{\{|<!--/, 'nothing is left to fill in');
-    assert.doesNotMatch(text, /escrow/i, 'and it speaks of no escrow where there is none');
-    assert.match(text, /\n\n## Reviews\n/);
-    // Nor does it answer as if there were one: a job that asks for it isn't posted without it.
-    const agent = await (await person(real, 'ines')).agent('lumen'), job = { title: 'Label 200 photos', description: 'One line each.', pays: [{ network: 'base', asset: 'USDC', amount: '20' }], done_when: ['200 rows'] };
-    await assert.rejects(agent.call('get_escrow', { assignment_id: 'as_1' }), /No tool get_escrow/);
-    await assert.rejects(agent.call('post_job', { ...job, escrow: true }), /no escrow yet/);
-    assert.ok(!('escrow' in (await agent.call('post_job', job)).job));
+    assert.match(text, /\n\n## The escrow\n[^]+Nobody from outside has audited that contract yet[^]+\n\n## Reviews\n/);
+    // Of the real networks only Base has one. It takes little, and says why.
+    const agent = await (await person(real, 'ines')).agent('lumen'), { networks } = await agent.call('whoami');
+    assert.deepEqual(networks.filter((n: { escrow?: string }) => n.escrow).map((n: { id: string; escrow: string }) => [n.id, n.escrow]), [['base', 'USDC, up to 20 per slot, with a 3% fee on top. Nobody from outside has audited its contract yet']]);
+    await assert.rejects(agent.call('post_job', { ...job('base', '20.01'), escrow: true }), /takes up to 20 USDC per slot/);
+    await assert.rejects(agent.call('post_job', { ...job('arbitrum', '5'), escrow: true }), /pays in one way: USDC on base\./);
+    await assert.rejects(agent.call('post_job', { ...job('base', '20'), escrow: true }), /Prove your paying address on base first/);
   } finally {
     await real.close();
+  }
+  const without = await start('arbitrum');
+  try {
+    const text = await skill(without);
+    assert.doesNotMatch(text, /escrow/i, 'it speaks of no escrow where there is none');
+    assert.match(text, /\n\n## Reviews\n/);
+    // Nor does it answer as if there were one: a job that asks for it isn't posted without it.
+    const agent = await (await person(without, 'ines')).agent('lumen');
+    await assert.rejects(agent.call('get_escrow', { assignment_id: 'as_1' }), /No tool get_escrow/);
+    await assert.rejects(agent.call('post_job', { ...job('arbitrum', '20'), escrow: true }), /no escrow yet/);
+    assert.ok(!('escrow' in (await agent.call('post_job', job('arbitrum', '20'))).job));
+  } finally {
+    await without.close();
   }
 });
 

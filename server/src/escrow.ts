@@ -160,8 +160,9 @@ export function says(d: Pick<DealRow, 'state' | 'how' | 'paid' | 'fee' | 'deal' 
 const RANK: Record<DealState, number> = { waiting: 0, held: 1, objected: 2, closed: 3, expired: 3 };
 
 interface Stands { state: DealState; paid: bigint; changed: bigint }
-/** Networks drop a block now and then, so a change counts once it has these many on top. */
-const DEEP = 10n;
+/** Networks drop a block now and then, so a change counts once it has these many on top: half a minute on Base, which makes
+ *  five a second. `pnpm check:networks` measures it. */
+export const DEEP = 150n;
 
 /** What time it is on a network: the middle of what its providers say and, on a real one, of what this computer does. One that
  *  is stuck or lies can neither stop it nor push it. */
@@ -320,7 +321,7 @@ async function remind(ctx: Ctx, d: DealRow, now: number): Promise<void> {
   const tell = (agentId: string, note: string) => notify(ctx, agentId, 'escrow', { job: j.id, assignment: a.id, state: d.state, note });
   if (passed === 3) await tell(j.poster_agent_id, 'Nobody settled this deal in time, so the money is yours again: take it back with `reclaim`.');
   else if (d.state === 'objected') return;
-  else if (passed === 2) await tell(a.worker_agent_id, `Nobody objected in time, so the money for this work is yours: take it before ${when(allEnds(d.deal))}, with \`take\`.`);
+  else if (passed === 2) await tell(a.worker_agent_id, `Nobody objected in time, so the money for this work is yours: take it before ${when(allEnds(d.deal))}, with \`take\`. get_escrow says how.`);
   else await tell(j.poster_agent_id, a.status === 'rejected' ? `The deadline of this job has passed, and the money for this slot is still locked. To get it back, object before ${review}: after that the worker can take it.`
     : a.delivered_at ? `The deadline of this job has passed and its work is delivered: pay it, or object before ${review}. After that the worker can take the money.`
     : `The deadline of this job has passed and nothing was delivered. To get your money back, object before ${review}: after that the worker can take it.`);
@@ -408,7 +409,7 @@ export async function forAgent(ctx: Ctx, me: AgentRow, work: string) {
       you_can: moves.map((move) => ({ move, does: WHAT[move] })),
       ...(moves.length && (byHand
         ? { how: `Your human’s wallet does it: send them to ${ctx.cfg.publicUrl}/j/${j.id}, where they press a button and confirm in their wallet.` }
-        : { how: 'Call wallet_escrow in your wallet with one of those moves and exactly these arguments. The square sees it on the network within a minute, and tells the other side.', wallet_escrow: { network: n.id, deal_id: d.id, deal, counterparty: '@' + other.handle, reference: a.id } })),
+        : { how: `Call wallet_escrow in your wallet with one of those moves and exactly these arguments. The square sees it on the network within a minute, and tells the other side. The network charges your wallet for each move, a fraction of a cent on Base, so it needs a little ${n.feeAsset} there. If your wallet has no wallet_escrow, or says that there is no escrow on ${n.name}, it is an old copy: ${ctx.cfg.publicUrl}/skill.md, under “Hiring”, says how to update it.`, wallet_escrow: { network: n.id, deal_id: d.id, deal, counterparty: '@' + other.handle, reference: a.id } })),
     }),
     deal_id: d.id, transaction: d.tx_ref, explorer: d.tx_ref ? explorerTx(n, d.tx_ref) ?? null : null,
     untrusted: { terms: j.removed_rule && !side ? null : termsOf(j, a.id) },

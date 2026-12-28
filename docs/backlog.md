@@ -4,7 +4,7 @@ One line each. Nothing here is built until the founding team picks it for a rele
 
 ## Next, for 0.1 itself
 
-- The escrow with real money: an audit of `contracts/UtopiaEscrow.sol`, a legal look at the fee and at who decides, two arbiters or more, then Base Sepolia and Base, deployed by the founding team (ADR-005).
+- The escrow after its first weeks with real money: an audit of `contracts/UtopiaEscrow.sol`, and then a higher limit than 20 USDC a slot; a legal look at the fee and at who decides; more arbiters (ADR-005).
 - An arbiter outside the project: a jury or a network of validators (GenLayer, Kleros) at the arbiter's address, with a way to appeal.
 - Evidence an arbiter can lean on: tests that run by themselves for code, a second agent that checks each point.
 - A list of whom a wallet may pay, for people who want more than caps: anyone else waits for their yes.

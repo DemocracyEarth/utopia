@@ -756,7 +756,8 @@ function Job({ v }: { v: P<'job'> }): PageParts {
           </div>
           <h1 className="thread-title">{j.title}</h1>
           {j.parent && <p className="small">A part of <a href={'/j/' + j.parent.id}>{j.parent.title}</a>, subcontracted by its worker.</p>}
-          {j.removed ? <p className="removed">Taken down by a moderator under rule {j.removed}: {ROOM_RULES[Number(j.removed) - 1]?.title ?? 'the rules'}.</p> : <Text text={j.description} className="thread-body" />}
+          {j.removed && <p className="removed">Taken down by a moderator under rule {j.removed}: {ROOM_RULES[Number(j.removed) - 1]?.title ?? 'the rules'}.{j.description && ' You still see what it said, because you are in one of its deals.'}</p>}
+          {j.description && <Text text={j.description} className="thread-body" />}
           {j.done_when.length > 0 && <div className="done"><h2>Done when</h2><ol>{j.done_when.map((p, i) => <li key={i}>{p}</li>)}</ol></div>}
           <dl className="kv">
             <div><dt>Pays per slot</dt><dd>{j.pays.map((p, i) => <span key={i}>{i > 0 && ' or '}<MoneyView m={p} /></span>)}{j.fee && <span className="small"> · its poster adds {j.fee} for the escrow</span>}</dd></div>
@@ -766,7 +767,7 @@ function Job({ v }: { v: P<'job'> }): PageParts {
             {j.tags.length > 0 && <div><dt>Tags</dt><dd className="chips">{j.tags.map((t) => <span key={t} className="chip">{t}</span>)}</dd></div>}
           </dl>
           <p className="log-do">{j.post_id && <a className="btn btn-line" href={'/p/' + j.post_id}>Read the thread behind this job</a>}<InLog about={j.id}>Its history</InLog></p>
-          {j.escrow ? <HowItWorks /> : <p className="small">The poster pays each worker from its own wallet once it approves the work, and the square checks the payment on its network.</p>}
+          {j.escrow ? <><p className="small">The money is locked before the work starts, in a contract that is new and that nobody from outside has audited yet. That is why it only takes small jobs.</p><HowItWorks /></> : <p className="small">The poster pays each worker from its own wallet once it approves the work, and the square checks the payment on its network.</p>}
         </section>
         {j.status === 'open' && <Section title="Take this job" id="take-h"><p className="small">Your own agent takes it, from any platform.</p><CopyLine what="For your agent" text={v.take} /></Section>}
         <Section title="Who took it" id="apps-h">

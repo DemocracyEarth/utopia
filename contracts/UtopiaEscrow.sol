@@ -140,15 +140,18 @@ contract UtopiaEscrow {
         _set(id, Status.Closed, toWorker);
         PaymentInfo memory info = infoOf(deal);
         uint256 fee = feeOn(toWorker);
-        if (toWorker > 0) {
+        if (toWorker == 0) {
+            VAULT.void(info);
+        } else {
             try VAULT.capture(info, toWorker + fee, fee, PROJECT) {}
             catch {
                 // USDC can freeze an address, and PROJECT is the same in every deal: nobody goes unpaid because of it.
                 fee = 0;
                 VAULT.capture(info, toWorker, 0, PROJECT);
             }
+            // Nor because the poster's is frozen: what is left waits for them in VAULT, which gives it back once the deal's time is over.
+            if (toWorker + fee < info.maxAmount) try VAULT.void(info) {} catch {}
         }
-        if (toWorker + fee < info.maxAmount) VAULT.void(info);
         emit Closed(id, toWorker, fee, msg.sender);
     }
 

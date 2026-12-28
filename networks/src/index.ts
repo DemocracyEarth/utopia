@@ -111,7 +111,8 @@ export const NETWORKS: NetworkDef[] = [
   // third RPC stands in as Solana's does, but doesn't run contracts, so it can't tell the wallet about USDT.
   { id: 'base', name: 'Base', family: 'evm', testnet: false, enabled: true, chainId: 8453, feeAsset: 'ETH', maxFee: '0.0002',
     assets: [eth, usdc('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913')], finality: { kind: 'tag', tag: 'finalized' },
-    rpc: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com', 'https://gateway.tenderly.co/public/base', 'https://base.drpc.org'], explorer: scan('basescan.org') },
+    rpc: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com', 'https://gateway.tenderly.co/public/base', 'https://base.drpc.org'], explorer: scan('basescan.org'),
+    escrow: { contract: '0x80739A45086A90Db39580E816492F43f93111887', project: '0x26250e47500943464290A77ae3508a3001d9B69d', feeBps: 300, asset: 'USDC', signs: { name: 'USD Coin', version: '2' }, max: '20' } },
   { id: 'arbitrum', name: 'Arbitrum One', family: 'evm', testnet: false, enabled: true, chainId: 42161, feeAsset: 'ETH', maxFee: '0.0002',
     assets: [eth, usdc('0xaf88d065e77c8cC2239327C5EDb3A432268e5831'), usdt('0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9')], finality: { kind: 'tag', tag: 'finalized' },
     rpc: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum.drpc.org'], explorer: scan('arbiscan.io') },

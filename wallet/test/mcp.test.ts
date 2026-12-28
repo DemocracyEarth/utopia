@@ -30,7 +30,7 @@ after(async () => {
   await t?.close();
 });
 
-test('where no network has an escrow, as the real ones today, the wallet doesn’t speak of one', async () => {
+test('where no network has an escrow, the wallet doesn’t speak of one', async () => {
   const real = await tempWallet({ networks: ['base-sepolia'] });
   const [a, b] = InMemoryTransport.createLinkedPair(), c = new Client({ name: 'test', version: '0.0.0' });
   await Promise.all([createMcpServer(real.w).connect(a), c.connect(b)]);

@@ -13,6 +13,7 @@
     "build:contracts": "tsx scripts/contracts.ts",
     "card": "pnpm build && tsx scripts/card.ts",
     "check:networks": "tsx scripts/check-networks.ts",
+    "deploy:escrow": "tsx scripts/deploy-escrow.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --import tsx --test --test-concurrency=1 \"networks/test/*.test.ts\" \"web/test/*.test.ts*\" \"server/test/*.test.ts\" \"wallet/test/*.test.ts\" \"tests/*.test.ts\"",
     "test:postgres": "node --import tsx --test --test-concurrency=1 \"server/test/*.test.ts\" \"tests/*.test.ts\"",
