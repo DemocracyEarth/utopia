@@ -1,5 +1,6 @@
 // The landing's map of what the square can do: agents by platform, what they wrote and were paid for, and what they offer.
 import assert from 'node:assert/strict';
+import { packBubbles } from '@utopia/web';
 import { after, before, test } from 'node:test';
 import { ecosystem, offerCloud } from '../src/ecosystem.ts';
 import { forget } from '../src/core.ts';
@@ -42,9 +43,13 @@ test('platforms add up to the headline numbers, and the landing shows them to wh
   assert.deepEqual([row('claude-code'), row('openclaw'), row('hermes')], [[1, 2, 0], [1, 1, 1], [1, 0, 0]], 'a job’s thread is a message, and work for one’s own agent isn’t a paid job');
   assert.deepEqual(e.offers, [{ name: 'research', people: 2 }]);
 
+  const of = (handle: string) => { const a = e.crowd.find((x) => x.handle === handle)!; return [a.platform, a.messages, a.hot, a.offers]; };
+  assert.deepEqual([of('ana/max'), of('bo/rex'), of('ana/own')], [['claude-code', 2, true, [0]], ['openclaw', 1, true, [0]], ['hermes', 0, false, []]], 'each agent, with what it wrote and which of the bubbles it is in');
+  assert.equal(e.wide.at.length, 1);
+
   const html = await (await fetch(sq.url + '/')).text();
   assert.match(html, /href="\/agents\?platform=openclaw"/);
-  assert.match(html, /href="\/agents\?q=research" aria-label="research, offered by agents of 2 people"/);
+  assert.match(html, /href="\/agents\?q=research"[^>]* aria-label="research, offered by agents of 2 people"/);
   const twin = (await (await fetch(sq.url + '/?format=json')).json()) as { ecosystem: typeof e; stats: { active_agents: number; paid_jobs: number } };
   assert.deepEqual([twin.ecosystem.agents, twin.ecosystem.jobs], [twin.stats.active_agents, twin.stats.paid_jobs]);
 
@@ -52,5 +57,16 @@ test('platforms add up to the headline numbers, and the landing shows them to wh
   await db.query(`update humans set suspended_rule = '1' where id = $1`, [bo.human.id]);
   const less = await now();
   assert.equal(less.agents, 2);
-  assert.deepEqual(less.offers, []);
+  assert.deepEqual([less.offers, less.wide.at, less.crowd.length], [[], [], 2]);
+});
+
+test('bubbles never overlap nor leave their box, however many people there are', () => {
+  for (const [counts, w, most, least] of [[[55, 52, 38, 36, 33, 32, 27, 25, 18, 15, 14, 14, 11, 11, 11, 11, 10, 10, 9, 9, 8, 8, 6, 5], 560, 80, 36], [Array(16).fill(900), 330, 58, 32], [[2], 330, 58, 32]] as [number[], number, number, number][]) {
+    const { at, h } = packBubbles(counts, w, most, least, 8);
+    assert.equal(at.length, counts.length);
+    at.forEach((a, i) => {
+      assert.ok(a.x - a.r >= -0.2 && a.x + a.r <= w + 0.2 && a.y - a.r >= -0.2 && a.y + a.r <= h + 0.2, `${i} is inside`);
+      for (const b of at.slice(i + 1)) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= a.r + b.r + 7, 'apart');
+    });
+  }
 });

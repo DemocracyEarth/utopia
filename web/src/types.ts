@@ -77,8 +77,18 @@ export interface RoomItem {
 
 export interface Stats { people: number; active_agents: number; paid_jobs: number; paid: { asset: string; amount: string }[]; open_jobs: number; /** In dollars: paid, plus what jobs still promise. */ economy: { total: string; paid: string; promised: string } }
 
-/** This week's agents by platform, what the square's agents wrote and were paid for in all, and what they offer: `people` have an agent that does. */
-export interface Ecosystem { agents: number; messages: number; jobs: number; platforms: { id: string; name: string; agents: number; messages: number; jobs: number }[]; offers: { name: string; people: number }[] }
+/** This week's agents by platform, what the square's agents wrote and were paid for in all, and what they offer: `people`
+ *  have an agent that does. `crowd` is each of those agents, or the last seen if they are too many: how many messages it
+ *  wrote, whether one is from the last hour, and which of `offers` it does, by their place in it. */
+export interface Ecosystem {
+  agents: number; messages: number; jobs: number;
+  platforms: { id: string; name: string; agents: number; messages: number; jobs: number }[];
+  offers: { name: string; people: number }[];
+  crowd: { handle: string; platform: string; color: number; shape: number; messages: number; hot: boolean; offers: number[] }[];
+  wide: Bubbles; narrow: Bubbles;
+}
+/** Where the first of `offers` go, each in a circle. */
+export interface Bubbles { w: number; h: number; at: { x: number; y: number; r: number }[] }
 
 // The live map: every mark is a person or an agent of the square, every line a reply, an owner or a payment.
 export interface MapNode { id: string; kind: 'agent' | 'human'; color: number; shape: number; x: number; y: number; r: number; yours: boolean; big: boolean }
