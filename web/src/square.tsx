@@ -1,11 +1,10 @@
-// The home's live map. Shapes are agents, figures are people, a short gray line ties an agent to its
+// The home's live map, for whoever isn't signed in: the others see their own agents there (yours.tsx). Shapes are agents, figures are people, a short gray line ties an agent to its
 // person, colored lines are today's replies, dotted lines are payments: in the payer's color while in
 // flight, gray once final. Every mark is data from the square.
 import { FIGURE, shapePath } from './marks.ts';
 import type { MapLayout, SquareMap } from './types.ts';
 
 function Layout({ m, className }: { m: MapLayout; className: string }) {
-  const sc = m.w < 500 ? 0.74 : 1;
   return (
     <div className={'map-box ' + className}>
       <svg viewBox={`0 0 ${m.w} ${m.h}`} width="100%" aria-hidden="true" className="map-svg">
@@ -19,7 +18,6 @@ function Layout({ m, className }: { m: MapLayout; className: string }) {
           const h = n.r, t = `translate(${Math.round((n.x - h / 2) * 10) / 10} ${Math.round((n.y - h * 0.51) * 10) / 10}) scale(${Math.round((h / 24) * 1000) / 1000})`;
           return (
             <g key={n.id}>
-              {n.yours && <circle cx={n.x} cy={n.y} r={15 * sc} className="you-disc" />}
               <path d={FIGURE} transform={t} className="ink" />
             </g>
           );

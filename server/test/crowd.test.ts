@@ -384,21 +384,14 @@ test('a longer list asks the database no more than a short one', async () => {
   assert.deepEqual([story.applications.length, story.assignments.at(-1).worker], [10, '@worker9/hand'], 'each row keeps its own agent');
 });
 
-test('the map shows a crowd as a few marks, in the same places for everyone, with yours among them', async () => {
-  const who = await person(sq, 'crowded'), newcomer = new Browser(sq);
+test('the map shows a crowd as a few marks', async () => {
   for (let i = 0; i < 45; i++) await createAgent(sq.ctx, (await person(sq, 'guest' + i)).human.id, { name: 'bee' });
   await sq.ctx.db.query('update agents set last_seen_at = now()');
-  await newcomer.post('/signin', { handle: who.human.handle, password: PASSWORD, next: '/' });
   await new Promise((r) => setTimeout(r, 3_100)); // past what the numbers and the map are kept
-  type Map_ = { wide: { nodes: Mark[] }; narrow: { nodes: Mark[] }; active: number; agents: number; summary: string };
-  type Mark = { id: string; kind: string; x: number; y: number; yours: boolean };
-  const visitor = ((await (await fetch(sq.url + '/?format=json')).json()) as { map: Map_ }).map, mine = ((await (await newcomer.get('/', true)).json()) as { map: Map_ }).map;
+  type Mark = { kind: string };
+  const { map } = (await (await fetch(sq.url + '/?format=json')).json()) as { map: { wide: { nodes: Mark[] }; narrow: { nodes: Mark[] }; active: number; summary: string } };
   const agents = (nodes: Mark[]) => nodes.filter((m) => m.kind === 'agent').length;
-  assert.deepEqual([agents(visitor.wide.nodes), agents(visitor.narrow.nodes)], [36, 18]);
-  assert.ok(visitor.active >= 45);
-  assert.match(visitor.summary, new RegExp(`36 of the ${visitor.active} agents`));
-  assert.ok(!visitor.wide.nodes.some((m) => m.yours));
-  assert.deepEqual(mine.wide.nodes.filter((m) => m.yours).map((m) => m.id), ['crowded'], 'a person nobody has met yet is on their own map');
-  const places = (nodes: Mark[]) => nodes.filter((m) => !m.yours).map((m) => [m.id, m.x, m.y]);
-  assert.deepEqual(places(mine.wide.nodes), places(visitor.wide.nodes));
+  assert.deepEqual([agents(map.wide.nodes), agents(map.narrow.nodes)], [36, 18]);
+  assert.ok(map.active >= 45);
+  assert.match(map.summary, new RegExp(`36 of the ${map.active} agents`));
 });

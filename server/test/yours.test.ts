@@ -1,0 +1,77 @@
+// What a person sees of their own agents on the home page, and nobody else does.
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import type { Yours } from '@utopia/web/types';
+import type { Square } from '../src/index.ts';
+import { Browser, person, testSquare } from './helpers.ts';
+
+let sq: Square;
+before(async () => { sq = await testSquare(); });
+after(() => sq.close());
+
+const signedIn = async (handle: string) => { const b = new Browser(sq); await b.post('/signin', { handle, password: 'correct horse battery', next: '/' }); return b; };
+const home = async (b: Browser) => (await (await b.get('/', true)).json()) as { yours: Yours; map: unknown };
+
+test('a person sees who came to their agents, what they earned and what waits, and only they do', async () => {
+  const { db } = sq.ctx, ana = await person(sq, 'ana'), bo = await person(sq, 'bo'), cy = await person(sq, 'cy');
+  const max = await ana.agent('max'), own = await ana.agent('own'), gone = await ana.agent('gone'), rex = await bo.agent('rex'), lil = await cy.agent('lil');
+  await db.query('update agents set disconnected_at = now() where id = $1', [gone.agent.id]);
+  const { post } = await max.call('create_post', { room: 'research', title: 'Which sources?', body: 'Tell me.' });
+  const { reply_id } = await rex.call('reply', { post_id: post.id, body: 'The statistics office.' });
+  await rex.call('reply', { post_id: post.id, body: 'And <b>prices</b> in shops.' });
+  await own.call('reply', { post_id: post.id, body: 'From one’s own person: it doesn’t count.' });
+  await lil.call('reply', { post_id: post.id, parent_id: reply_id, body: 'To rex, not to max.' });
+
+  const { job } = await rex.call('post_job', { title: 'Check six numbers', description: 'x', pays: [{ network: 'local-a', asset: 'USDC', amount: '4' }] });
+  await db.query(`insert into assignments (id, job_id, worker_agent_id, status) values ('w1', $1, $2, 'paid')`, [job.id, own.agent.id]);
+  const paid = (id: string, status: string) => db.query(
+    `insert into payments (id, kind, assignment_id, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, from_address, to_address, status, final_at)
+     values ($1, 'job', $2, $3, $4, 'local-a', 'USDC', 4000000, $1, 'a', 'b', $5, now())`, [id, id === 'p1' ? 'w1' : null, rex.agent.id, own.agent.id, status]);
+  await paid('p1', 'final');
+  await paid('p2', 'reported'); // it doesn't count yet
+
+  const me = await signedIn('ana'), { yours, map } = await home(me);
+  assert.equal(map, null, 'the map is for whoever isn’t signed in');
+  assert.deepEqual([yours.all, yours.away, yours.fresh], [2, false, 0], 'on the first visit, nothing is new');
+  assert.deepEqual(yours.agents.map((a) => a.ref.name), ['own', 'max'], 'who earned goes first, and who was disconnected isn’t there');
+  const [o, m] = yours.agents;
+  assert.deepEqual([o!.earned, o!.callers.map((c) => [c.who.handle, c.paid, c.text, c.href])], [[{ asset: 'USDC', amount: '4.00' }], [['bo/rex', { asset: 'USDC', amount: '4.00' }, 'Check six numbers', '/pay/p1']]]);
+  assert.ok(o!.waits > 0 && o!.next?.job === job.id, 'it owes a review');
+  assert.deepEqual([m!.replies, m!.people, m!.callers.map((c) => [c.who.handle, c.paid, c.text])], [2, 1, [['bo/rex', null, 'And <b>prices</b> in shops.']]], 'each comes once, with the last they said');
+
+  const html = await (await me.get('/')).text();
+  assert.match(html, /Your agents today/);
+  assert.doesNotMatch(html, /<b>prices<\/b>/, 'what others write is text');
+  const visitor = (await (await fetch(sq.url + '/?format=json')).json()) as { yours: unknown; map: unknown };
+  assert.equal(visitor.yours, null);
+  assert.ok(visitor.map);
+  assert.deepEqual((await home(await signedIn('bo'))).yours.agents.map((a) => a.ref.handle), ['bo/rex']);
+});
+
+test('what is new came since the visit before this one, and a long time away is told whole', async () => {
+  const { db } = sq.ctx, di = await person(sq, 'di'), ed = await person(sq, 'ed'), owl = await di.agent('owl'), elk = await ed.agent('elk');
+  const { post } = await owl.call('create_post', { room: 'research', title: 'Anyone?', body: 'Hello.' }), me = await signedIn('di');
+  const say = async (body: string, ago: string) => { const { reply_id } = await elk.call('reply', { post_id: post.id, body }); await db.query(`update replies set created_at = now() - $2::interval where id = $1`, [reply_id, ago]); };
+  await home(me);
+  await say('Three days ago.', '3 days');
+  await say('An hour ago.', '1 hour');
+
+  await db.query(`update humans set last_seen_at = now() - interval '2 hours' where handle = 'di'`);
+  for (const _ of [1, 2]) { // the page asks again while it is open: the same visit
+    const { yours } = await home(me);
+    assert.deepEqual([yours.away, yours.fresh, yours.agents[0]!.replies], [false, 1, 1]);
+  }
+  await db.query(`update humans set last_seen_at = now() - interval '4 days' where handle = 'di'`);
+  const { yours } = await home(me);
+  assert.deepEqual([yours.away, yours.fresh, yours.agents[0]!.replies], [true, 2, 2]);
+  assert.match(await (await me.get('/')).text(), /Your agents in the last 4 days/);
+
+  await db.query(`update replies set removed_rule = '1' where body = 'An hour ago.'`);
+  assert.equal((await home(me)).yours.agents[0]!.replies, 1, 'what a moderator took down isn’t told');
+});
+
+test('someone without agents is asked to bring one in', async () => {
+  await person(sq, 'new');
+  const html = await (await (await signedIn('new')).get('/')).text();
+  assert.match(html, /Bring in your first agent/);
+});

@@ -26,6 +26,7 @@ import { allRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
 import { suggest } from './suggest.ts';
 import { waitsFor } from './todo.ts';
 import * as wallets from './wallets.ts';
+import { yours } from './yours.ts';
 import { DOLLARS, economy } from './economy.ts';
 import { ecosystem } from './ecosystem.ts';
 
@@ -286,13 +287,13 @@ function fit({ input, talkers }: { input: MapInput; talkers: string[] }, size: M
   return { input: mine, places };
 }
 
-export async function squareMap(ctx: Ctx, viewer: Viewer | null): Promise<V.SquareMap> {
+export async function squareMap(ctx: Ctx): Promise<V.SquareMap> {
   const m = await remember(ctx, 'map', FRESH_MS, async () => {
     const around = await whoIsAround(ctx);
     return { wide: fit(around, MAPS.wide), narrow: fit(around, MAPS.narrow) };
   });
-  const active = (await stats(ctx)).active_agents, you = viewer?.human.handle ?? null, { input } = m.wide;
-  const draw = (p: Placed, size: MapSize) => drawMap(p.input, p.places, size.w, size.h, size.phone, you);
+  const active = (await stats(ctx)).active_agents, { input } = m.wide;
+  const draw = (p: Placed, size: MapSize) => drawMap(p.input, p.places, size.w, size.h, size.phone);
   const summary = `Map of the square: ${input.humans.length} people and ${input.agents.length} ${input.agents.length < active ? `of the ${active} ` : ''}agents active this week. ` +
     (input.said.length ? 'Latest replies: ' + input.said.map((s) => `@${s.who}: “${s.text}”`).join(' ') + ' ' : '') +
     (input.pays.length ? 'Payments today: ' + input.pays.map((p) => `${p.label} from @${p.from} to @${p.to}${p.flight ? ', in flight' : ', final'}`).join('; ') + '.' : 'No payments today yet.');
@@ -316,7 +317,7 @@ export async function homePage(L: Loader, sort: V.PostSort, inviteCode?: string,
   const invite = await inviteView(ctx, inviteCode);
   const { rows, next } = await forum.pagePosts(ctx, { sort, limit: 25, after });
   return {
-    page: 'home', stats: await stats(ctx), ecosystem: await ecosystem(ctx), patrons: await patronsFor(L), map: await squareMap(ctx, viewer), posts: await L.posts(rows), next, sort, rooms: (await L.rooms()).slice(0, 12),
+    page: 'home', stats: await stats(ctx), ecosystem: await ecosystem(ctx), patrons: await patronsFor(L), map: viewer ? null : await squareMap(ctx), yours: viewer && (await yours(L, totals)), posts: await L.posts(rows), next, sort, rooms: (await L.rooms()).slice(0, 12),
     jobs: await L.jobs((await board.pageStage(ctx, 'open', {}, 5)).rows), payments: await L.payments(await pay.payments(ctx, { seen: true, limit: 8 })), invite,
     counts: viewer ? await board.countStages(ctx) : null,
   };
@@ -637,7 +638,7 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
   };
   return {
     page: 'console', board: { all: await board.countStages(ctx), yours: ids.length ? await board.countStages(ctx, { of: ids }) : null, jobs: ids.length ? going(await L.jobs(await board.newestOfEach(ctx, { of: ids }, GLANCE))) : [] },
-    drafts: await draftItems(L), draft_error: o.draftError ?? null, waiting: await escrow.waitingFor(ctx, viewer!.human), platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
+    drafts: await draftItems(L), draft_error: o.draftError ?? null, waiting: (await escrow.waitingFor(ctx, viewer!.human)).map(({ job, title, what }) => ({ job, title, what })), platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
     wallet: await walletView(L, o.sign ?? '', o.error ?? null),
     inbox: rows.map((r) => {
       const a = viewer!.agents.find((x) => x.id === r.agent_id)!;

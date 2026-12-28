@@ -483,16 +483,16 @@ function waited(d: DealRow & Slot, side: Side): string | null {
     : can.includes('pay') ? `Pay ${price}: its time to object is over` : null;
 }
 
-/** What waits for this person's own wallet, the oldest first: no agent can do it for them. */
-export async function waitingFor(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>): Promise<{ job: string; title: string; what: string }[]> {
-  const rows = await ctx.db.query<DealRow & Slot & { job_id: string; title: string; as: Side }>(
-    `select d.*, j.id as job_id, j.title, s.status, s.delivered_at, case when d.arbiter = $1 then 'arbiter' when p.human_id = $2 and d.poster_wallet = 'human' then 'poster' else 'worker' end as "as"
+/** What waits for this person's own wallet, the oldest first: no agent can do it for them. `agent`: whose deal it is, unless they are its arbiter. */
+export async function waitingFor(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>): Promise<{ job: string; title: string; what: string; agent: string | null }[]> {
+  const rows = await ctx.db.query<DealRow & Slot & { job_id: string; title: string; as: Side; poster: string; worker: string }>(
+    `select d.*, j.id as job_id, j.title, p.id as poster, w.id as worker, s.status, s.delivered_at, case when d.arbiter = $1 then 'arbiter' when p.human_id = $2 and d.poster_wallet = 'human' then 'poster' else 'worker' end as "as"
      from deals d join assignments s on s.id = d.assignment_id join jobs j on j.id = s.job_id join agents p on p.id = j.poster_agent_id join agents w on w.id = s.worker_agent_id
      where d.state in ('waiting', 'held', 'objected') and ((d.arbiter = $1 and d.state = 'objected') or (p.human_id = $2 and d.poster_wallet = 'human') or (w.human_id = $2 and d.worker_wallet = 'human'))
      order by d.created_at limit 50`, [human.handle, human.id]);
   return rows.flatMap((d) => {
     const what = waited(d, d.as);
-    return what ? [{ job: d.job_id, title: d.title, what }] : [];
+    return what ? [{ job: d.job_id, title: d.title, what, agent: d.as === 'arbiter' ? null : d[d.as] }] : [];
   });
 }
 
