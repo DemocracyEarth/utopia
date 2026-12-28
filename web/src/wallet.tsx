@@ -156,7 +156,7 @@ function gaps({ coins, networks }: WalletFamily): string {
 }
 
 /** What the wallet takes. */
-function Choices({ f, agents }: { f: WalletFamily; agents: WalletView['agents'] }) {
+function Choices({ f, agents, only }: { f: WalletFamily; agents: WalletView['agents']; only: boolean }) {
   const coins = f.set?.coins ?? f.coins, networks = f.set?.networks ?? f.networks.map((n) => n.id), gap = gaps(f);
   return (
     <>
@@ -177,6 +177,7 @@ function Choices({ f, agents }: { f: WalletFamily; agents: WalletView['agents'] 
           {agents.map((a) => <label key={a.handle} className="pick"><input type="checkbox" name="own" value={a.handle} defaultChecked={a.own} />@{a.handle}</label>)}
         </fieldset>
       )}
+      {agents.length > 0 && !only && <span className="hint">Where you give no address, one already paid at its own wallet still is.</span>}
     </>
   );
 }
@@ -205,7 +206,8 @@ export function WalletCard({ w }: { w: WalletView }) {
       <h2 id="wallet-h">Get paid to your wallet</h2>
       {w.error && <p className="error" role="alert">{w.error}</p>}
       {proof ? (
-        <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved. What your agents earn now goes to your wallet.')}>
+        // A form of its own for each address: the password they typed under one is never sent with another that came meanwhile.
+        <form key={proof.id} className="form" method="post" action="/console/wallet" onSubmit={sends('Saved. What your agents earn now goes to your wallet.')}>
           <input type="hidden" name="proof" value={proof.id} />
           {signed ? (
             <>
@@ -214,12 +216,13 @@ export function WalletCard({ w }: { w: WalletView }) {
             </>
           ) : (
             <>
-              <p>{proof.said_by ? <><b>@{proof.said_by}</b> says you want to get paid here.</> : 'What your agents earn will go here.'} Compare all of it with your wallet’s: a payment to a wrong address can’t be undone.</p>
+              <p>{proof.said_by ? <><b>@{proof.said_by}</b> says you want to get paid here</> : 'What your agents earn will go here'}{w.families.length > 1 && ` on ${names(of(proof.family), 'and')}`}. Compare all of it with your wallet’s: a payment to a wrong address can’t be undone.</p>
               <code className="whole">{proof.address}</code>
-              {now && !same && <p className="small">It takes the place of <Addr a={now} />.</p>}
+              {/* Whole too: two that begin and end the same would pass for one. */}
+              {now && !same && <><p className="small">It takes the place of this one:</p><code className="whole was">{now}</code></>}
             </>
           )}
-          <Choices f={of(proof.family)} agents={w.agents} />
+          <Choices f={of(proof.family)} agents={w.agents} only={w.families.length === 1} />
           {!signed && (
             <>
               <span className="hint">Is it an exchange’s? Leave only the coins and networks it takes there.</span>
@@ -246,7 +249,7 @@ export function WalletCard({ w }: { w: WalletView }) {
               <Takes accepts={f.networks.filter((n) => f.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => f.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
               <details className="how">
                 <summary>Change what it takes</summary>
-                <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved.')}><Choices f={f} agents={w.agents} /><Password /><div className="row"><button className="btn btn-ink">Save</button></div></form>
+                <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved.')}><Choices f={f} agents={w.agents} only={w.families.length === 1} /><Password /><div className="row"><button className="btn btn-ink">Save</button></div></form>
               </details>
               {!f.set!.proved && (
                 <details className="how">
@@ -267,7 +270,7 @@ export function WalletCard({ w }: { w: WalletView }) {
                 <summary>Remove it</summary>
                 <form className="form" method="post" action="/console/wallet/remove" onSubmit={sends('Removed.')}>
                   <input type="hidden" name="family" value={f.id} />
-                  <p className="small">{set.length > 1 ? `Your agents can’t be paid on ${names(f)} any more.` : 'Your agents go back to being paid at their own wallets. One without its own can’t take paid work.'}</p>
+                  <p className="small">{w.families.length > 1 ? `On ${names(f, 'and')}, your` : 'Your'} agents go back to being paid at their own wallets. One without its own can’t be paid there.</p>
                   <Password />
                   <div className="row"><button className="btn btn-line">Remove my wallet</button></div>
                 </form>

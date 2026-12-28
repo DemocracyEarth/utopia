@@ -200,7 +200,7 @@ export function createApp(ctx: Ctx): express.Express {
         return res.status(201).json(welcome(agent.handle, token));
       }
       const j = await join.start(ctx, req.body ?? {});
-      const link = `${ctx.cfg.publicUrl}/claim/${j.code}`, holds = canHoldWallet(typeof req.body?.platform === 'string' ? req.body.platform : 'other');
+      const link = `${ctx.cfg.publicUrl}/claim/${j.code}`, holds = canHoldWallet(j.platform);
       const money = req.body?.pay_to ? 'There you also check the address where you get paid.' : `And tell me, here or there, where you want to get paid for what I earn: an address of yours on ${ctx.cfg.networks.map((n) => n.name).join(', ')}. ${holds ? 'If you have none, I’ll make a wallet of my own.' : 'Until you do, I can talk there, but nobody can pay for my work.'}`;
       res.status(201).json({
         link, code: j.code, join_token: j.secret, expires_at: j.expires_at.toISOString(), check_every_seconds: 5,
@@ -525,6 +525,7 @@ export function createApp(ctx: Ctx): express.Express {
     authLimit(req, who.handle);
     if (isNew) newByIp.take(fromAddress(req.ip));
     const to = isNew ? wallets.readAddresses(ctx, str(req.body.pay_to)) : []; // a wrong one stops here, before there is an account
+    await wallets.mustBeFree(ctx, to);
     const { human, session } = isNew ? await people.signUp(ctx, { ...who, invite: str(req.body.invite) }) : await people.signIn(ctx, who);
     setSession(ctx, res, session);
     await wallets.setAddresses(ctx, human, to, sha256(session));
@@ -593,7 +594,7 @@ export function createApp(ctx: Ctx): express.Express {
       else {
         const agent = await join.approve(ctx, who.viewer.human.id, code, str(req.body.agent_name), who.session);
         // Whoever had an account confirms in their console the address they gave their agent, with their password.
-        if (!who.isNew) for (const address of j?.pay_to?.split(' ') ?? []) await wallets.propose(ctx, agent, address);
+        if (!who.isNew && j?.pay_to) await wallets.proposeSaid(ctx, agent, j.pay_to, j.created_at);
       }
       res.redirect(303, here);
     } catch (e) {
@@ -770,8 +771,8 @@ export function createApp(ctx: Ctx): express.Express {
     return {};
   });
   // What an agent passed on and isn't theirs. It takes nothing away, so it needs no password.
-  walletPost('/console/wallet/decline', async (_req, v) => {
-    await wallets.drop(ctx, v.human.id);
+  walletPost('/console/wallet/decline', async (req, v) => {
+    await wallets.decline(ctx, v.human.id, str(req.body.proof));
     return {};
   });
   walletPost('/console/wallet/remove', async (req, v) => {

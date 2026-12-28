@@ -7,7 +7,7 @@ import { decodeErrorResult, decodeFunctionResult, encodeFunctionData, type Hex }
 import { DEFAULT_CAPS, capDecimals, normalizeCaps, overCaps, spentToday, within, type AssetCaps, type Caps } from './caps.ts';
 import { Chains, type Broadcast, type Chain, type Going, type Settled } from './chains.ts';
 import { CLI, FILE, WalletError, defaultHome, ensureDir, exists, readJson, withLock, writeSecure } from './files.ts';
-import { boxFor, keptPassphrase, newMnemonic, newPassphrase, normalizeMnemonic, opens, openSeed, recordKey, sealSeed, type KeystoreFile } from './keystore.ts';
+import { boxFor, knownPassphrase, newMnemonic, newPassphrase, normalizeMnemonic, opens, openSeed, recordKey, sealSeed, type KeystoreFile } from './keystore.ts';
 import { APPROVAL_TTL_MS, Records, newId, wentOut, type Approval, type ApprovalView, type Meta, type PayRequest, type PaymentRecord } from './records.ts';
 
 export interface PayInput {
@@ -100,12 +100,13 @@ const MATCHED = ['network', 'asset', 'to', 'amount_base', 'counterparty', 'refer
 /** For how long two payments that match in all of that are one. */
 const SAME_MS = 24 * 3600_000;
 
+const CHANGED = `meta.json is missing or was changed outside the CLI: the human can fix it with \`${CLI} agent --reset\`.`;
 const refused = (reason: string) => ({ status: 'refused' as const, reason });
 const clip = (s: string, n = 200) => (s.length > n ? s.slice(0, n) + '…' : s);
 const str = (v: unknown) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
 
 async function passphraseFor(home: string, p: string | undefined): Promise<string> {
-  const v = p ?? (process.env.UTOPIA_WALLET_PASSPHRASE || (await keptPassphrase(home)));
+  const v = p ?? (await knownPassphrase(home));
   if (!v) throw new WalletError('A passphrase is needed: set UTOPIA_WALLET_PASSPHRASE.');
   return v;
 }
@@ -125,6 +126,7 @@ export async function createWallet(opts: { home?: string; passphrase?: string; a
   await ensureDir(home);
   return withLock(home, async () => {
     if (await exists(join(home, FILE.keystore))) throw new WalletError(`A wallet already exists in ${home}.`);
+    if (await exists(join(home, FILE.passphrase))) throw new WalletError(`${home} has the passphrase of a wallet, but not its ${FILE.keystore}. A new wallet would take its place, and nobody could open the old one again. Put that file back, or make the new one in another folder.`);
     const records = new Records(home, recordKey(mnemonic), () => now);
     await records.saveCaps(opts.caps ?? DEFAULT_CAPS);
     await records.saveMeta({ version: 1, created: now.toISOString(), backed_up: opts.mnemonic !== undefined, money });
@@ -306,7 +308,7 @@ export class Wallet {
     if (chain.key(f.address) !== chain.key(address)) return refused(`The proof names ${clip(f.address, 130)}, which is not this wallet's ${chain.net.name} address (${address}).`);
     return withLock(this.home, async () => {
       const { meta, valid } = await this.#records.meta();
-      if (!meta || !valid) return refused(`meta.json is missing or was changed outside the CLI: the human can fix it with \`${CLI} agent --reset\`.`);
+      if (!meta || !valid) return refused(CHANGED);
       if (meta.agent && meta.agent !== f.agent) return refused(`This wallet proves addresses only for ${meta.agent}. The human can change that with \`${CLI} agent --reset\`.`);
       if (!meta.agent) await this.#records.saveMeta({ ...meta, agent: f.agent }); // one agent per wallet: bound on first proof
       return { status: 'signed' as const, network: f.network, address, signature: await chain.sign(message), scheme: chain.scheme };
@@ -721,23 +723,43 @@ export class Wallet {
     return (valid && meta?.agent) || null;
   }
 
+  /** Forgets its agent and its square, for its human to connect it anew. */
   resetAgent(): Promise<void> {
-    return this.#updateMeta({ agent: undefined });
+    return this.#updateMeta({ agent: undefined, square: undefined });
   }
 
-  /** The networks of its square: from now on it opens on those. */
-  setNetworks(networks: string[]): Promise<void> {
-    return this.#updateMeta({ networks });
+  /** The square it was connected to, and stays with; null before that. */
+  async square(): Promise<string | null> {
+    const { meta, valid } = await this.#records.meta();
+    if (!meta || !valid) throw new WalletError(CHANGED);
+    return meta.square ?? null;
   }
 
-  /** Tells the passphrase its human chose from any other; null while they have chosen none. */
+  /** From now on it opens on its square's networks. */
+  setSquare(square: string, networks: string[]): Promise<void> {
+    return this.#updateMeta({ square, networks });
+  }
+
+  /** Tells the passphrase its human chose from any other; null while they have chosen none. It is kept with the seed: were
+   *  it in a file of its own, whoever took that one away for a while could choose again. */
   async human(): Promise<((passphrase: string) => boolean) | null> {
-    const { meta, valid } = await this.#records.meta(), box = valid ? meta?.human : undefined;
+    const box = (await this.#keystore()).human;
     return box ? (p) => opens(box, p) : null;
   }
 
   setHuman(passphrase: string): Promise<void> {
-    return this.#updateMeta({ human: boxFor(passphrase) });
+    const human = boxFor(passphrase);
+    return withLock(this.home, async () => {
+      const keystore = await this.#keystore();
+      if (keystore.human) throw new WalletError('Its human chose a passphrase already.');
+      await writeSecure(join(this.home, FILE.keystore), JSON.stringify({ ...keystore, human }, null, 2) + '\n');
+    });
+  }
+
+  async #keystore(): Promise<KeystoreFile> {
+    const keystore = await readJson<KeystoreFile>(join(this.home, FILE.keystore));
+    if (!keystore) throw new WalletError(`${FILE.keystore} isn’t in ${this.home} any more.`);
+    return keystore;
   }
 
   markBackedUp(): Promise<void> {

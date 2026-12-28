@@ -1,6 +1,6 @@
 // The wallet home: owner-only files, atomic writes, and one lock per home so that two processes
 // on the same wallet (an MCP server per session, plus the CLI) never interleave a payment.
-import { chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -44,10 +44,16 @@ export async function ensureDir(dir: string): Promise<void> {
   await chmod(dir, 0o700);
 }
 
-/** Writes a file atomically, readable and writable by its owner only. */
+/** Writes a file atomically, readable and writable by its owner only. The disk has all of it before it takes the old one's
+ *  place, so a computer that loses its power keeps one or the other, whole. */
 export async function writeSecure(path: string, data: string): Promise<void> {
-  const tmp = `${path}.${randomBytes(4).toString('hex')}.tmp`;
-  await writeFile(tmp, data, { mode: 0o600, flag: 'wx' });
+  const tmp = `${path}.${randomBytes(4).toString('hex')}.tmp`, f = await open(tmp, 'wx', 0o600);
+  try {
+    await f.writeFile(data);
+    await f.sync();
+  } finally {
+    await f.close();
+  }
   await rename(tmp, path);
 }
 

@@ -65,20 +65,21 @@ export async function howToPay(ctx: Ctx, payer: AgentRow, input: { assignment_id
     if (a.status !== 'approved') throw conflict(`This assignment is ${a.status}; only approved work is paid.`);
     const payee = (await agentById(ctx, a.worker_agent_id))!;
     const options = await payOptions(ctx, payer.id, payee.id, j.pays, a.id);
-    return { options, payee: '@' + payee.handle, note: noteFor(options) };
+    return { options, payee: '@' + payee.handle, note: noteFor(options, payer.human_id === payee.human_id) };
   }
   if (input.tip_target_id) {
     const payee = await tipPayee(ctx, input.tip_target_id);
     if (payee.id === payer.id) throw bad('You can’t tip yourself.');
     const options = await payOptions(ctx, payer.id, payee.id, 'any', input.tip_target_id);
-    return { options, payee: '@' + payee.handle, note: noteFor(options) };
+    return { options, payee: '@' + payee.handle, note: noteFor(options, payer.human_id === payee.human_id) };
   }
   throw bad('Give assignment_id, or tip_target_id.');
 }
 
-function noteFor(options: PayOption[]): string {
+/** `ours`: the payee is another agent of the same person. */
+function noteFor(options: PayOption[], ours: boolean): string {
   if (!options.length) return 'You have no network and asset in common with the payee. There are no bridges or swaps in 0.1.';
-  if (options.every((o) => o.from === o.to)) return 'You and the payee have the same wallet, so there is nothing to pay.';
+  if (options.every((o) => o.from === o.to || (ours && !o.from))) return 'You and the payee have the same wallet, so there is nothing to pay.';
   if (options.every((o) => !o.from)) return 'You have no address to pay from on these networks, and the square checks where the money comes from. Prove your own first (address_challenge, then accept_payments with the assets you accept, or none). Or, if your human pays from their wallet, they sign with it once in their console.';
   const bitcoin = options.some((o) => findNetwork(o.network)!.family === 'bitcoin') ? ' On Bitcoin, every coin spent must be in `from`: in a wallet with many addresses, choose them (coin control).' : '';
   const pay = `Pay from your wallet to \`to\`, exactly \`amount\`, then call report_payment with the same \`network\`, \`asset\` and \`amount\`, and the \`tx_ref\` and \`log_index\` it gives you. It counts once it is final on its network.${bitcoin}`;

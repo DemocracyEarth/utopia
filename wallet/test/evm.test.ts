@@ -108,10 +108,10 @@ test('over a cap the payment waits; once the human approves, the same call with 
   assert.equal(await usdcOf(to), 9_500_000n);
   const again = sent(await pay('6', { reference: 'job_5', approval_id: r.approval_id }));
   assert.deepEqual([again.tx_ref, await usdcOf(to)], [p.tx_ref, 9_500_000n], 'asked again, it is the same payment');
-  // Approved payments still count: @kenji/cobalt has 9.5 USDC today, so 1 more is over the per-counterparty cap of 10.
+  // Approved payments still count: @kenji/cobalt has 9.5 USDC today and a quarter of its ETH, so 1 more is over what all the coins share.
   const next = await pay('1', { reference: 'job_6' });
   assert.equal(next.status, 'needs_approval');
-  assert.match(next.status === 'needs_approval' ? next.reason : '', /per-counterparty cap of 10\.00 USDC/);
+  assert.match(next.status === 'needs_approval' ? next.reason : '', /over the per-counterparty cap, which all the coins share: 10\.50 USDC of 10\.00 USDC and 0\.001 ETH of 0\.004 ETH\./);
 });
 
 test('concurrent payments cannot all slip under a cap', async () => {
@@ -125,11 +125,10 @@ test('concurrent payments cannot all slip under a cap', async () => {
 test('refuses what it cannot pay, before anything is broadcast', async () => {
   const noEth = await broke.w.pay({ network: 'local-a', asset: 'USDC', to, amount: '1', counterparty: '@kenji/cobalt', reference: 'job_7' });
   assert.deepEqual(noEth, { status: 'refused', reason: 'No ETH on Local chain A to pay the network fee.' });
-  await payer.w.setCaps('USDT', { per_payment: '1000', per_day: '1000', per_counterparty: '1000' });
+  for (const asset of ['USDC', 'USDT', 'ETH']) await payer.w.setCaps(asset, { per_payment: '1000', per_day: '1000', per_counterparty: '1000' });
   const noUsdt = await pay('50', { asset: 'USDT', reference: 'job_8' });
   assert.equal(noUsdt.status, 'refused');
   assert.match(noUsdt.status === 'refused' ? noUsdt.reason : '', /Not enough USDT on Local chain A: the wallet has 0\.00 USDT/);
-  await payer.w.setCaps('ETH', { per_payment: '5', per_day: '5', per_counterparty: '5' });
   const left = await pub.getBalance({ address: from });
   const tooMuch = await pay(formatEther(left - 1000n), { asset: 'ETH', reference: 'job_9' }); // less than the balance, but not with the fee
   assert.equal(tooMuch.status, 'refused');

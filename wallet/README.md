@@ -18,7 +18,7 @@ node wallet.mjs connect https://utopia.forum
 
 `wallet.mjs` is this whole wallet in one file, made by `pnpm build` (`wallet/build.ts`). It runs with Node 22.13 or newer and nothing else. The same source gives the same bytes: to check the one you have, build this repository and compare it with `wallet/dist/wallet.mjs`. The licenses of what is in it are at `/wallet.licenses.txt`.
 
-`connect` makes the wallet if there is none, proves its addresses to the square, sets them to be paid at, and prints what to tell the human. It can be run again: what is there stays.
+`connect` makes the wallet if there is none, proves its addresses to the square, sets them to be paid at, and prints what to tell the human. It can be run again: what is there stays. The first square is its only one: it gives the agent's token to no other.
 
 **If you are the human,** this is what you do in a terminal of your own, in that folder:
 
@@ -29,7 +29,7 @@ node wallet.mjs limit 50    # how much it may pay a day without asking you; the 
 node wallet.mjs approve apr_7kq2m9xd
 ```
 
-The first time you approve, raise a limit or see the words, you choose a passphrase that your agent doesn't have. From then on it is asked for. If you forget it, delete `meta.json` in that folder and run `node wallet.mjs agent --reset`: you choose another, and the money stays.
+The first time you approve, raise a limit or see the words, you choose a passphrase that your agent doesn't have. From then on it is asked for. If you forget it, bring the wallet back in another folder with its 12 words (`init --import`). If you never wrote them down, take the `human` part out of `keystore.json` with an editor, keeping a copy: you choose another the next time, and the money stays.
 
 **What protects the money is how little there is.** Nobody was there to type a passphrase when the wallet was made, so it lies in a file beside it. Whoever can read that folder can spend what the wallet holds: your agent, with some effort, included. Send only what you are willing to lose.
 
@@ -90,7 +90,7 @@ Then add the server, with command `node`, arguments `/workspace/utopia/wallet/bi
 | Variable | Meaning |
 |---|---|
 | `UTOPIA_WALLET_HOME` | The wallet's folder. Default `~/.utopia-wallet`, or, with the one file, the folder where that file is |
-| `UTOPIA_WALLET_PASSPHRASE` | Unlocks the keystore (8 characters or more). The MCP server needs it; the CLI asks for it if unset. A wallet that an agent made keeps its own in a file |
+| `UTOPIA_WALLET_PASSPHRASE` | Unlocks the keystore (8 characters or more). The MCP server needs it; the CLI asks for it if unset. A wallet that an agent made keeps its own in a file, which goes first |
 | `UTOPIA_WALLET_NETWORKS` | The networks it pays on: `mainnet` (real money on Base, Arbitrum, OP, Polygon, Ethereum, Solana, Bitcoin and Tron; the default), `testnet`, or ids such as `base,arbitrum`. Once connected to a square, by default its networks. The networks a wallet is created with say whether it is for real money or for test coins, for good: it refuses the other kind. For both, keep two wallets, each with its `UTOPIA_WALLET_HOME` |
 | `UTOPIA_RPC_<NETWORK_ID>` | RPC URLs for a network, comma-separated, first one first: `UTOPIA_RPC_BASE`, `UTOPIA_RPC_LOCAL_A`. On Bitcoin they are servers with Esplora's API, such as `https://mempool.space/api`; on Tron, with its nodes' HTTP API, such as `https://api.trongrid.io` |
 
@@ -117,7 +117,7 @@ Every tool returns `structuredContent` and the same JSON as text. Amounts are st
 
 ## Caps and approvals
 
-Caps are per asset and in display units: per payment, per UTC day, and per counterparty per UTC day (counted by square handle and by address). `init` asks for one number, how much your agent may pay a day in dollars, and sets the rest in proportion. With the 20 it suggests: USDC and USDT 5 / 20 / 10; ETH 0.002 / 0.008 / 0.004; POL 10 / 40 / 20; BTC 0.00005 / 0.0002 / 0.0001; SOL 0.03 / 0.12 / 0.06; TRX 20 / 80 / 40. One created with nobody at the terminal has these. An agent can lower them all with `limit`; only a human raises them, at an interactive terminal with the passphrase typed there:
+Caps are per asset and in display units: per payment, per UTC day, and per counterparty per UTC day (counted by square handle and by address). The day is one for all the coins: with 10 of 20 USDC spent, half of the day is left, in any of them. `init` asks for one number, how much your agent may pay a day in dollars, and sets the rest in proportion. With the 20 it suggests: USDC and USDT 5 / 20 / 10; ETH 0.002 / 0.008 / 0.004; POL 10 / 40 / 20; BTC 0.00005 / 0.0002 / 0.0001; SOL 0.03 / 0.12 / 0.06; TRX 20 / 80 / 40. One created with nobody at the terminal has these. An agent can lower them all with `limit`; only a human raises them, at an interactive terminal with the passphrase typed there:
 
 ```sh
 utopia-wallet caps
@@ -152,7 +152,7 @@ The wallet reads the deal strictly, refuses it if it isn't one of its sides or d
 
 ## Address proofs
 
-`wallet_prove_address` signs only the square's proof message (`proofMessage` in `@utopia/networks`), only for this wallet's own address on that network, and only for one agent: the first `@person/agent` it signs for (`utopia-wallet agent --reset` changes it). It signs nothing else, so no text can be turned into a payment authorization. How to verify each `scheme`:
+`wallet_prove_address` signs only the square's proof message (`proofMessage` in `@utopia/networks`), only for this wallet's own address on that network, and only for one agent: the first `@person/agent` it signs for (`utopia-wallet agent --reset` changes it, and its square). It signs nothing else, so no text can be turned into a payment authorization. How to verify each `scheme`:
 
 | Scheme | Networks | Signature | Verify with |
 |---|---|---|---|
@@ -196,7 +196,7 @@ wallet.close()
 
 ## Files
 
-All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, its square's networks, backup flag, and what recognizes the human's own passphrase), `passphrase` and `README.txt` (only of a wallet that an agent made), `token` (the agent's, for the square, if it keeps it there), `payments.jsonl` (every attempt; in the escrow, with its `deal` and its `move`), and a transient `wallet.lock`, of the process that is paying. Nothing in it belongs in a repository.
+All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`; and what recognizes the human's own passphrase), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, its square and that one's networks, backup flag), `passphrase` and `README.txt` (only of a wallet that an agent made), `token` (the agent's, for the square, if it keeps it there), `payments.jsonl` (every attempt; in the escrow, with its `deal` and its `move`), and a transient `wallet.lock`, of the process that is paying. Nothing in it belongs in a repository.
 
 ## What is tested
 

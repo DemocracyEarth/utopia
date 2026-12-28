@@ -2,7 +2,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +87,18 @@ test('address, status, caps and approvals print JSON', async () => {
   assert.deepEqual(JSON.parse((await run('approvals')).stdout), []);
 });
 
+test('a long answer comes whole, however the agent reads it', () => elsewhere({ UTOPIA_WALLET_PASSPHRASE: PASS, UTOPIA_WALLET_NETWORKS: 'local-a', UTOPIA_RPC_LOCAL_A: 'http://127.0.0.1:9' }, async (home) => {
+  assert.equal((await run('init')).code, 0);
+  const paid = Array.from({ length: 200 }, (_, i) => ({ id: `pay_${i}`, at: '2026-12-01T10:00:00.000Z', status: 'sent', maybe_sent: true, confirmed: true, network: 'local-a', asset: 'USDC', amount: '3', amount_base: '3000000', from: '0x' + 'cd'.repeat(20), to: '0x' + 'ab'.repeat(20), to_key: '0x' + 'ab'.repeat(20), counterparty: '@kenji/cobalt', reference: `job_${i}`, tx_ref: '0x' + 'ef'.repeat(32), log_index: 1 }));
+  await writeFile(join(home, 'payments.jsonl'), paid.map((p) => JSON.stringify(p) + '\n').join(''), { mode: 0o600 });
+  const r = await run('wallet_payments', '{"limit":200}');
+  assert.ok(r.stdout.length > 65_536, `${r.stdout.length} ${r.stderr}`);
+  assert.equal(JSON.parse(r.stdout).payments.length, 200);
+  // Whoever stops reading early ends it, without a trace of our code.
+  const cut = await promisify(execFile)('/bin/sh', ['-c', `"${process.execPath}" "${BIN}" wallet_payments '{"limit":200}' | head -c 10`], { env, timeout: 60_000 });
+  assert.deepEqual([cut.stdout.length, cut.stderr], [10, '']);
+}));
+
 test('a wallet nobody was there to set limits for has the usual ones, on real money too, and says what they are', () => elsewhere({ UTOPIA_WALLET_PASSPHRASE: PASS, UTOPIA_WALLET_NETWORKS: 'base', UTOPIA_RPC_BASE: 'http://127.0.0.1:9' }, async () => {
   const r = await run('init');
   assert.equal(r.code, 0, r.stderr);
@@ -125,11 +137,29 @@ test('an agent makes a wallet by itself, lowers its limits and can’t raise the
   assert.equal(await day(), '50');
   assert.ok(!first.text.includes(theirs), 'what they type doesn’t show');
   for (const r of await Promise.all([kept, 'a guess of the agent’s'].map((wrong) => atTerminal(['limit', '900'], ['Your passphrase: ', wrong])))) assert.match(r.text, /isn’t the passphrase you chose/);
+  // Taking a file away for a while doesn't let anybody choose again.
+  const aside = async (file: string, ...typed: [string, string][]) => {
+    await rename(join(home, file), join(home, 'aside'));
+    const r = await atTerminal(['limit', '900'], ...typed);
+    await rename(join(home, 'aside'), join(home, file));
+    return r.text;
+  };
+  assert.match(await aside('passphrase', ['Wallet passphrase: ', kept], ['Your passphrase: ', kept]), /isn’t the passphrase you chose/, 'the wallet’s own, typed, isn’t theirs');
+  assert.match(await aside('meta.json', ['Your passphrase: ', kept]), /isn’t the passphrase you chose/);
   assert.equal(await day(), '50');
   const shown = await atTerminal(['backup'], ['Your passphrase: ', theirs]);
   assert.ok(shown.text.includes(words), 'the words, for them to write down');
   assert.ok(!JSON.parse((await run('status')).stdout).warnings.some((w: string) => /backed up/.test(w)));
   assert.ok(![made, await run('status'), await run('caps')].some((r) => (r.stdout + r.stderr).includes(words) || (r.stdout + r.stderr).includes(kept)), 'an agent is never shown them');
+
+  // Its human can repair what somebody took away. And while its seed is missing, no other wallet takes its folder.
+  await rename(join(home, 'meta.json'), join(home, 'gone'));
+  const again = await atTerminal(['agent', '--reset'], ['Your passphrase: ', theirs]);
+  assert.equal(again.code, 0, again.text);
+  assert.ok((await stat(join(home, 'meta.json'))).size > 0);
+  await rename(join(home, 'keystore.json'), join(home, 'aside'));
+  assert.match((await run('init')).stderr, /has the passphrase of a wallet, but not its keystore\.json.*Put that file back/);
+  assert.equal((await readFile(join(home, 'passphrase'), 'utf8')).trim(), kept);
 }));
 
 test('connect tells the square only addresses and proofs, and says what is wrong when it can’t', () => elsewhere({ UTOPIA_RPC_LOCAL_A: 'http://127.0.0.1:9' }, async (home) => {
@@ -168,6 +198,7 @@ test('connect tells the square only addresses and proofs, and says what is wrong
     assert.match((await run('connect', url)).stderr, /not a Utopia address proof/);
     answer = (tool, input) => ({ body: tool === 'whoami' ? me : { challenge_id: 'x', message: proofMessage({ agent: '@ines/lumen', network: 'local-a', address: tool === 'address_challenge' ? input.address : '', nonce: 'abcdefgh1234', issued: '2026-12-25T12:00:00Z' }) } });
     seen.length = 0;
+    env = { ...env, UTOPIA_WALLET_PASSPHRASE: PASS }; // of some other wallet: this one has its own beside it
     const r = await run('connect', url);
     assert.equal(r.code, 0, r.stderr);
     const out = JSON.parse(r.stdout), kept = (await readFile(join(home, 'passphrase'), 'utf8')).trim();
@@ -177,6 +208,18 @@ test('connect tells the square only addresses and proofs, and says what is wrong
     assert.ok(seen.every((s) => s.auth === 'Bearer uct_secret'));
     assert.ok(!(r.stdout + r.stderr + JSON.stringify(seen.map((s) => s.body))).match(new RegExp(`uct_secret|${kept}`)));
     assert.equal(JSON.parse((await run('status')).stdout).networks.length, 1, 'from now on it opens on its square’s networks');
+
+    // From then on the token goes to that square only, and nothing that isn't a token goes anywhere.
+    seen.length = 0;
+    const { port } = square.address() as AddressInfo, other = new RegExp(`This wallet is connected to ${url}, and your token for it goes nowhere else`);
+    assert.match((await run('connect', `http://localhost:${port}`)).stderr, other);
+    for (const file of ['passphrase', 'keystore.json', 'meta.json']) assert.match((await run('connect', url, '--token-file', join(home, file))).stderr, /isn’t a token of the square.*it was sent nowhere/);
+    await rename(join(home, 'meta.json'), join(home, 'aside'));
+    assert.match((await run('connect', `http://localhost:${port}`)).stderr, /meta\.json is missing or was changed.*agent --reset/, 'nor can it forget which one by losing a file');
+    await rename(join(home, 'aside'), join(home, 'meta.json'));
+    assert.equal(seen.length, 0);
+    me.you.accepts.push({ whose: 'its own wallet' }, { whose: 'its human’s wallet' });
+    assert.match(JSON.parse((await run('connect', url)).stdout).tell_your_human, /What I earn goes to yours where you gave me an address, and there where you didn’t\./, 'to its own it can be connected again');
   } finally {
     square.close();
   }

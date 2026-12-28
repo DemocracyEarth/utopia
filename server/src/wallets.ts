@@ -1,13 +1,15 @@
 // The wallets a person gets paid at. They give an address once and what their agents earn goes there, in the coins and
-// on the networks they choose, unless they leave an agent on its own wallet. It changes only on the square's pages, with
+// on the networks they choose, unless they leave an agent on its own wallet. On the kinds of network where they gave none,
+// an agent that was paid at its own still is. It changes only on the square's pages, with
 // the person's password: an agent can pass on an address they gave it in their chat, and nothing happens until they
 // confirm it. Signing a message with the address is for whoever also pays from it by hand: only payments from an address
 // proved that way count.
 import { NETWORKS, type Family, type NetworkDef } from '@utopia/networks';
 import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
-import { bad, newId } from './core.ts';
-import { humanHandle, stillIn, type AgentRow, type HumanRow } from './people.ts';
+import { bad, conflict, newId } from './core.ts';
+import type { Db } from './db.ts';
+import { humanHandle, isAnothers, noLonger, signedFor, stillIn, type AgentRow, type HumanRow } from './people.ts';
 
 const MINUTES = 15;
 /** What an agent passed on waits longer: its person may see their chat only later. */
@@ -82,10 +84,18 @@ export interface Proposed { address: string; networks: string[]; status: 'alread
 /** An agent passes on the address its person gave it in their chat. It changes nothing: they confirm it in their console. */
 export async function propose(ctx: Ctx, agent: AgentRow, typed: string): Promise<Proposed> {
   const { n, address } = placeOf(ctx, typed), networks = ctx.cfg.networks.filter((x) => x.family === n.family).map((x) => x.id);
-  await drop(ctx, agent.human_id, n.family); // the last one they said is the one that counts
+  await forget(ctx.db, agent.human_id, n.family); // the last one they said is the one that counts
   if ((await walletsOf(ctx, agent.human_id)).some((w) => w.family === n.family && w.address === address)) return { address, networks, status: 'already set' };
   await startProof(ctx, { id: agent.human_id, handle: agent.human_handle }, address, agent);
   return { address, networks, status: 'waiting for your human', confirm_at: confirmAt(ctx) };
+}
+
+/** The same, for what an agent said when it asked to join: unless its person set one there since, which is their last word. */
+export async function proposeSaid(ctx: Ctx, agent: AgentRow, said: string, at: Date): Promise<void> {
+  for (const address of said.split(' ')) {
+    const { family } = placeOf(ctx, address).n, ids = ctx.cfg.networks.filter((n) => n.family === family).map((n) => n.id);
+    if (!(await ctx.db.one('select 1 from human_addresses where human_id = $1 and network = any($2) and proved_at > $3', [agent.human_id, ids, at]))) await propose(ctx, agent, address);
+  }
 }
 
 /** What a person's agents passed on and they haven't confirmed yet, the first one first. */
@@ -93,9 +103,14 @@ export async function proposed(ctx: Ctx, humanId: string): Promise<{ id: string;
   return ctx.db.query<{ id: string; address: string }>('select id, address from address_challenges where human_id = $1 and said_by is not null and used_at is null and expires_at > now() order by expires_at', [humanId]);
 }
 
-/** Forgets what they passed on, on one family of networks or on all. */
-export async function drop(ctx: Ctx, humanId: string, family?: string): Promise<void> {
-  await ctx.db.query('delete from address_challenges where human_id = $1 and said_by is not null and used_at is null and ($2::text is null or network = $2)', [humanId, family ?? null]);
+/** Forgets what they passed on for one kind of network. */
+async function forget(db: Pick<Db, 'query'>, humanId: string, family: string): Promise<void> {
+  await db.query('delete from address_challenges where human_id = $1 and said_by is not null and used_at is null and network = $2', [humanId, family]);
+}
+
+/** One that an agent passed on isn't theirs. */
+export async function decline(ctx: Ctx, humanId: string, id: string): Promise<void> {
+  await ctx.db.query('delete from address_challenges where id = $1 and human_id = $2 and said_by is not null and used_at is null', [id, humanId]);
 }
 
 /** The addresses in a line, one for each kind of network: what somebody new says when they join. */
@@ -103,6 +118,11 @@ export function readAddresses(ctx: Ctx, line: string): { family: Family; address
   const all = line.split(/[\s,;]+/).filter(Boolean).map((t) => placeOf(ctx, t)).map(({ n, address }) => ({ family: n.family, address }));
   for (const { family } of all) if (all.filter((x) => x.family === family).length > 1) throw bad('Give one address for each kind of network: the same 0x… address serves Base, Ethereum and the others like them.');
   return all;
+}
+
+/** Stops somebody new, before they have an account, who gives an address that another person signed for. */
+export async function mustBeFree(ctx: Ctx, all: ReturnType<typeof readAddresses>): Promise<void> {
+  for (const { address } of all) if (await isAnothers(ctx, address, null)) throw conflict(`Somebody else in the square signed for ${address}. If it’s yours too, leave it out here, and sign with it later in your console.`);
 }
 
 /** Sets those addresses for somebody who just showed their password, in every coin and on every network of each. */
@@ -134,10 +154,17 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
   }
   if (!now) throw bad('Give your wallet’s address first.');
   const { address, signature, proved } = now, who = await humanHandle(ctx, humanId);
+  if (!proved && (await isAnothers(ctx, address, humanId))) throw conflict('Somebody else in the square signed for that address. If it’s yours too, sign with it as well: it’s under “I’ll also pay from it by hand”.');
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
     // Honored once, even if the same signature arrives twice at the same time.
     if (p && !(await db.one('update address_challenges set used_at = now() where id = $1 and used_at is null returning id', [p.id]))) throw bad('That message was already used. Start again.');
+    if (p) await forget(db, humanId, p.family); // they decided: what an agent said before no longer waits
+    // Where an agent is paid at its own wallet by now, it goes on, unless this address reaches there. Nothing else starts by itself.
+    await db.query(
+      `update agent_addresses d set kept = true from agents a, receives r
+        where a.id = d.agent_id and a.human_id = $1 and r.agent_id = d.agent_id and r.network = d.network and r.wallet = 'agent' and not d.kept`, [humanId]);
+    if (proved) await signedFor(db, address, humanId);
     // The address on every network of the family, since the person may pay from any; the coins only where they want them.
     for (const n of nets) {
       await db.query(
@@ -153,7 +180,7 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
   });
 }
 
-/** Without any wallet left, each agent goes back to the one it proved itself, if it has one. */
+/** There, each agent goes back to the wallet it proved itself, if it has one. */
 export async function removeWallet(ctx: Ctx, humanId: string, family: string, session?: string): Promise<void> {
   const ids = NETWORKS.filter((n) => n.family === family).map((n) => n.id);
   if (!ids.length) throw bad('Say which wallet to remove.');
@@ -161,8 +188,7 @@ export async function removeWallet(ctx: Ctx, humanId: string, family: string, se
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
     const had = await db.query<{ network: string }>('delete from human_addresses where human_id = $1 and network = any($2) returning network', [humanId, ids]); // in the order setWallet writes them
-    await db.query('delete from human_accepts where human_id = $1 and network = any($2)', [humanId, ids]);
-    await db.query('update agents set own_wallet = false where human_id = $1 and not exists (select 1 from human_addresses where human_id = $1)', [humanId]);
-    if (had.length) db.note('wallet.removed', { who: '@' + who, networks: had.map((h) => h.network).sort() });
+    await db.query('update agent_addresses d set kept = true from agents a where a.id = d.agent_id and a.human_id = $1 and d.network = any($2)', [humanId, ids]);
+    await noLonger(db, humanId, who!, had.map((h) => h.network));
   });
 }

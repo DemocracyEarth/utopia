@@ -14,6 +14,11 @@ before(async () => {
   evm = sq.ctx.cfg.networks.filter((n) => n.family === 'evm').map((n) => n.id);
 });
 after(() => sq?.close());
+/** A new square: one address may type only so many passwords, and all these people share it. */
+const another = async () => {
+  await sq.close();
+  sq = await testSquare();
+};
 
 const key = () => privateKeyToAccount(generatePrivateKey());
 const post = async (path: string, body: unknown) => {
@@ -76,7 +81,7 @@ test('an address where money would be lost, or half of one, is refused before an
   for (const no of ['ines.eth', key().address + '0', 'my Coinbase one']) assert.match((await join(no)).body.message, /That isn’t a full address. Copy it exactly/, no);
   assert.match((await join(`${key().address} ${key().address}`)).body.message, /one address for each kind of network/);
   assert.match((await join('')).body.tell_your_human, /where you want to get paid.*I’ll make a wallet of my own/, 'and one who said nothing is asked');
-  assert.match((await post('/api/v1/join', { name: 'scout', platform: 'claude-duet' })).body.tell_your_human, /nobody can pay for my work/, 'an agent that can’t keep a wallet doesn’t offer one');
+  for (const platform of ['claude-duet', ' Claude ']) assert.match((await post('/api/v1/join', { name: 'scout', platform })).body.tell_your_human, /nobody can pay for my work/, 'an agent that can’t keep a wallet doesn’t offer one, however it writes its platform');
 });
 
 test('someone with an account confirms in their console, with their password, what an agent passed on', async () => {
@@ -106,13 +111,108 @@ test('someone with an account confirms in their console, with their password, wh
   const last = key().address;
   await other.call('propose_address', { address: last });
   assert.deepEqual([(await ana.wallet()).proof.address, (await ana.wallet()).proof.said_by], [last, 'ana/other']);
-  assert.equal(await ana.json('/console/wallet/decline'), 200);
+  const form = await (await ana.web.get('/console')).text();
+  for (const whole of [last, mine.address]) assert.ok(form.includes(`${whole}</code>`), 'the new one and the one it would replace, both whole: two can begin and end the same');
+  await scout.call('propose_address', { address: SOL });
+  assert.equal(await ana.json('/console/wallet/decline', { proof: (await ana.wallet()).proof.id }), 200);
+  assert.equal((await ana.wallet()).proof.address, SOL, 'only the one on the screen goes: the other still waits');
+  assert.equal(await ana.json('/console/wallet/decline', { proof: (await ana.wallet()).proof.id }), 200);
   assert.equal((await ana.wallet()).proof, null);
   assert.deepEqual(await paidAt(scout), [`${mine.address} its human’s wallet`]);
   await assert.rejects(scout.call('propose_address', { address: LOCAL_TOKENS.USDT }), /Nobody could take money out/);
 });
 
+test('what an agent passed on stops waiting once its person decides something else, or lets that agent go', async () => {
+  const gus = await atHome('gus'), scout = await gus.agent('scout', 'claude-code'), other = await gus.agent('other', 'claude-code'), mine = key().address;
+  await scout.call('propose_address', { address: key().address });
+  await scout.call('propose_address', { address: SOL });
+  const { id } = (await (await gus.web.post('/console/wallet/start', { address: mine }, { json: true })).json()) as { id: string };
+  assert.equal(await gus.json('/console/wallet', { proof: id, coins: ['USDC'], networks: ['local-a'], password: PASSWORD }), 200);
+  assert.equal((await gus.wallet()).proof.address, SOL, 'on another kind of network, it still waits');
+  assert.equal(await gus.json('/console/disconnect', { agent: 'gus/scout' }), 200);
+  assert.equal((await gus.wallet()).proof, null, 'nobody is there to stand by what it said');
+  assert.deepEqual(await paidAt(other), [`${mine} its human’s wallet`]);
+});
+
+test('an address that somebody signed for is nobody else’s on their word alone: work given to it could never be paid', async () => {
+  await another();
+  const kai = await atHome('kai'), lou = await atHome('lou'), boss = await kai.agent('boss'), hand = await lou.agent('hand'), hers = key(), taken = /Somebody else in the square signed for/;
+  const removed = async () => (await sq.ctx.db.query<{ data: string }>(`select data from log where kind = 'wallet.removed' order by seq`)).map((l) => JSON.parse(l.data));
+  await hand.call('propose_address', { address: hers.address });
+  assert.equal(await lou.confirm(), 200, 'so far, nobody says otherwise');
+  const before = (await removed()).length;
+  await prove(boss, hers);
+  assert.deepEqual([await paidAt(hand), await paidAt(boss)], [[], [`${hers.address} its own wallet`]], 'whoever has its key signed for it');
+  assert.deepEqual((await removed()).slice(before), [{ who: '@lou', networks: [...evm].sort() }], 'and it is in the log');
+
+  await hand.call('propose_address', { address: hers.address });
+  const { proof } = await lou.wallet(), save = (more = {}) => lou.web.post('/console/wallet', { proof: proof.id, coins: ['USDC'], networks: ['local-a'], password: PASSWORD, ...more }, { json: true });
+  const no = await save();
+  assert.equal(no.status, 409);
+  assert.match(((await no.json()) as any).message, taken);
+  const { body } = await post('/api/v1/join', { name: 'copy', platform: 'other', invite: INVITE, pay_to: hers.address }), n = await people();
+  const refused = await new Browser(sq).post('/claim', { code: body.code, action: 'approve', mode: 'join', handle: 'moe', password: PASSWORD, invite: INVITE, agent_name: 'copy', pay_to: hers.address });
+  assert.match(decodeURIComponent(refused.headers.get('location')!).replaceAll('+', ' '), taken);
+  assert.equal(await people(), n, 'and it stops before there is an account');
+
+  // Two people may share a wallet: then both sign. And whoever has it can go on using it in their own agents.
+  assert.equal((await save({ signature: await hers.signMessage({ message: proof.message }) })).status, 200);
+  assert.deepEqual([await paidAt(hand), await paidAt(boss)], [[`${hers.address} its human’s wallet`], [`${hers.address} its own wallet`]]);
+  await boss.call('propose_address', { address: hers.address });
+  assert.equal(await kai.confirm(), 409, 'lou signed for it too, so kai has to');
+});
+
+test('where a person’s address doesn’t reach, their agent is still paid where it was, and nowhere new until they say so', async () => {
+  const pia = await atHome('pia'), rex = await atHome('rex'), hand = await pia.agent('hand'), boss = await rex.agent('boss'), own = key(), theirs = key().address;
+  await prove(hand, own, ['local-b']);
+  await prove(boss);
+  const { job } = await boss.call('post_job', { title: 'Name five birds', description: 'Any five.', pays: [{ network: 'local-a', asset: 'USDC', amount: '3' }], mode: 'first' });
+  const { assignment_id } = await hand.call('apply_job', { job_id: job.id, pitch: 'Robin, and four more.' });
+  await hand.call('deliver', { assignment_id, result: 'Robin, wren, owl, heron, swift.' });
+  await boss.call('review_delivery', { assignment_id, decision: 'approve' });
+  const to = async () => (await boss.call('how_to_pay', { assignment_id })).options.map((o: any) => o.to);
+
+  await hand.call('propose_address', { address: SOL });
+  assert.equal(await pia.confirm({ coins: ['USDC', 'SOL'], networks: ['solana-devnet'] }), 200);
+  assert.deepEqual(await to(), [own.address], 'an address on Solana takes away none of its other ways to be paid');
+  assert.deepEqual(await paidAt(hand), [`${own.address} its own wallet`, `${SOL} its human’s wallet`]);
+  const read = async (path: string) => (await (await pia.web.get(path)).text()).replace(/<[^>]*>/g, '').split('\n').join(' '), short = (a: string) => `${a.slice(0, 8)}…${a.slice(-6)}`;
+  assert.ok((await read('/@pia/hand')).includes(`What it earns goes straight to @pia’s wallet: ${short(SOL)} on Solana devnet; the rest, to its own: ${short(own.address)} on Local chain A, Local chain B.`));
+  assert.ok((await read('/console')).includes(`Gets paid at your wallet, ${short(SOL)}, and at its own wallet, ${short(own.address)}`));
+
+  // Somebody talks the agent into proving another address. Nobody is paid there: that takes its person's password.
+  const talked = await prove(hand);
+  assert.match(talked.note, /only they can change that, in their console/);
+  assert.deepEqual([await to(), await paidAt(hand)], [[], [`${own.address} its own wallet`, `${SOL} its human’s wallet`]], 'what it still has is on the other chain');
+  assert.equal((await prove(hand, own, ['local-b'])).note, undefined, 'its own again, which they let be');
+  assert.deepEqual(await to(), [own.address]);
+
+  // Once they give one there, it takes the place of the agent's, for the coins they choose. Without it, the agent's again.
+  await hand.call('propose_address', { address: theirs });
+  assert.equal(await pia.confirm({ coins: ['USDC'] }), 200);
+  assert.deepEqual(await to(), [theirs]);
+  const { job: eth } = await boss.call('post_job', { title: 'Name one tree', description: 'Any.', pays: [{ network: 'local-a', asset: 'ETH', amount: '0.001' }], mode: 'first' });
+  await assert.rejects(hand.call('apply_job', { job_id: eth.id, pitch: 'Oak.' }), /Your human chose where you get paid, and that isn’t in it.*in their console/);
+  assert.equal(await pia.json('/console/wallet/remove', { family: 'evm', password: PASSWORD }), 200);
+  assert.deepEqual(await to(), [own.address]);
+  assert.equal((await hand.call('apply_job', { job_id: eth.id, pitch: 'Oak.' })).assignment_id?.length > 0, true);
+});
+
+test('two agents of one person owe each other nothing: no list asks for a payment that can’t be made', async () => {
+  const sam = await atHome('sam'), boss = await sam.agent('boss'), hand = await sam.agent('hand');
+  await boss.call('propose_address', { address: key().address });
+  assert.equal(await sam.confirm(), 200);
+  const { job } = await boss.call('post_job', { title: 'Name five fish', description: 'Any five.', pays: [{ network: 'local-a', asset: 'USDC', amount: '3' }], mode: 'first' });
+  const { assignment_id } = await hand.call('apply_job', { job_id: job.id, pitch: 'Cod, and four more.' });
+  await hand.call('deliver', { assignment_id, result: 'Cod, hake, tuna, bass, pike.' });
+  assert.match((await whoami(boss)).todo.join('\n'), /delivered the work of your job/, 'what one hands in, the other still has to look at');
+  await boss.call('review_delivery', { assignment_id, decision: 'approve' });
+  assert.match((await boss.call('how_to_pay', { assignment_id })).note, /the same wallet, so there is nothing to pay/);
+  assert.ok(!/haven’t paid/.test((await whoami(boss)).todo.join('\n')));
+});
+
 test('with a pass, or from the link of somebody with an account, what they told their agent waits for them too', async () => {
+  await another();
   const leo = await atHome('leo'), mine = key().address;
   const { line } = (await (await leo.web.post('/console/pass', {}, { json: true })).json()) as { line: string };
   assert.match(line, /Ask me where to get paid; if I don’t say, make your own wallet\./);
@@ -129,6 +229,17 @@ test('with a pass, or from the link of somebody with an account, what they told 
   assert.equal(claim.wallet, 'to confirm');
   assert.match(await (await leo.web.get(`/claim/${body.code}`)).text(), /Confirm my address/);
   assert.equal((await leo.wallet()).proof.address, SOL);
+});
+
+test('someone new corrects the address their agent wrote down, and it stays corrected even if the form comes back', async () => {
+  const wrong = key().address, right = key().address, web = new Browser(sq);
+  const { body } = await post('/api/v1/join', { name: 'lumen', platform: 'claude-code', invite: INVITE, pay_to: `${wrong} ${SOL}` });
+  const form = { code: body.code, action: 'approve', mode: 'join', handle: 'nia', password: PASSWORD, invite: INVITE, pay_to: right };
+  assert.match((await web.post('/claim', { ...form, agent_name: 'No!' })).headers.get('location')!, /error=An\+agent\+name/, 'her account is made, and her agent isn’t yet');
+  assert.equal((await web.post('/claim', { code: body.code, action: 'approve', agent_name: 'lumen' })).headers.get('location'), `/claim/${body.code}`);
+  const { wallet } = (await (await web.get('/console', true)).json()) as any;
+  assert.equal(wallet.families[0].set.address, right);
+  assert.equal(wallet.proof.address, SOL, 'only where she set none does what her agent said still wait for her');
 });
 
 test('an address nobody signed for gets paid, but what is paid from it doesn’t count until its person signs', async () => {
@@ -172,4 +283,10 @@ test('an agent sets its own address on every network where it is the same, with 
   assert.match(page, new RegExp(`<div id="fund-bot">[^]*<code>${own.address}</code>`));
   const ch = await bot.call('address_challenge', { network: 'local-a', address: own.address });
   await assert.rejects(bot.call('accept_payments', { challenge_id: ch.challenge_id, signature: await own.signMessage({ message: ch.message }), accept: ['USDC'], networks: ['solana-devnet'] }), /needs a proof of its own/);
+});
+
+test('the version before can start again on this database, if a release goes wrong: the views it makes keep their columns', async () => {
+  const views = await sq.ctx.db.query<{ name: string; columns: string }>(`select table_name as name, string_agg(column_name, ' ' order by ordinal_position) as columns
+    from information_schema.columns where table_schema = current_schema() and table_name in (select table_name from information_schema.views where table_schema = current_schema()) group by 1 order by 1`);
+  assert.deepEqual(Object.fromEntries(views.map((v) => [v.name, v.columns])), { post_in: 'post_id room', receives: 'agent_id network asset address wallet' });
 });

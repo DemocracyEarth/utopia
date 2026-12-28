@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { capsForDay, DEFAULT_CAPS } from './caps.ts';
 import { connect, limitsOf, meet, Square, squareAt, whatToTell } from './connect.ts';
 import { CLI, FILE, WalletError, defaultHome, exists, newHome, readJson, readText, writeSecure } from './files.ts';
-import { keptPassphrase, MIN_PASSPHRASE, openSeed, type KeystoreFile } from './keystore.ts';
+import { keptPassphrase, knownPassphrase, MIN_PASSPHRASE, openSeed, type KeystoreFile } from './keystore.ts';
 import { callTool, serveStdio, toolsOf } from './mcp.ts';
 import type { Approval } from './records.ts';
 import { createWallet, openWallet, redact, type Wallet } from './wallet.ts';
@@ -90,7 +90,7 @@ function needHuman(): void {
 }
 
 async function passphrase(): Promise<string> {
-  const known = process.env.UTOPIA_WALLET_PASSPHRASE || (await keptPassphrase(defaultHome()));
+  const known = await knownPassphrase(defaultHome());
   if (known) return known;
   if (!(await exists(join(defaultHome(), FILE.keystore)))) throw new WalletError(`There is no wallet in ${defaultHome()} yet: \`${CLI} connect\` makes one, and connects it to your square.`);
   if (!isTty()) throw new WalletError('Set UTOPIA_WALLET_PASSPHRASE, or run this on an interactive terminal.');
@@ -104,17 +104,18 @@ async function choosePassphrase(): Promise<string> {
 }
 
 /** For the human alone: at a terminal, with a passphrase typed now. A wallet that its agent made keeps its own in a file,
- *  which the agent can read, so there it is another one, that they choose the first time. */
+ *  which the agent can read, so there it is another one, that they choose the first time. Once they have, it is always
+ *  asked for: typing the wallet's own, with that file out of the way, isn't enough. */
 async function asHuman(fn: (w: Wallet, pass: string) => Promise<unknown>): Promise<void> {
   needHuman();
   const kept = await keptPassphrase(defaultHome()), pass = kept ?? (await prompt('Wallet passphrase: '));
   await withWallet(pass, async (w) => {
-    if (kept) {
-      const theirs = await w.human();
-      if (!theirs) {
-        say('This part is for you, not for your agent. Choose a passphrase of your own, and don’t tell it to your agent: from now on, the wallet asks for it here before it approves a payment, raises a limit or shows its words.');
-        await w.setHuman(await choosePassphrase());
-      } else if (!theirs(await prompt('Your passphrase: '))) throw new WalletError('That isn’t the passphrase you chose.');
+    const theirs = await w.human();
+    if (theirs) {
+      if (!theirs(await prompt('Your passphrase: '))) throw new WalletError('That isn’t the passphrase you chose.');
+    } else if (kept) {
+      say('This part is for you, not for your agent. Choose a passphrase of your own, and don’t tell it to your agent: from now on, the wallet asks for it here before it approves a payment, raises a limit or shows its words.');
+      await w.setHuman(await choosePassphrase());
     }
     await fn(w, pass);
   });
@@ -227,12 +228,16 @@ async function connectTo(args: string[]): Promise<void> {
   const url = squareAt(positionals[0]), home = newHome(), at = values['token-file'] ?? join(home, FILE.token);
   const token = (await readText(at))?.trim();
   if (!token) throw new WalletError(`Your token for the square isn’t in ${at}. Save it there, alone, or say where it is with --token-file.`);
-  const square = new Square(url, token), { agent, networks } = await meet(square), isNew = !(await exists(join(home, FILE.keystore)));
+  if (!/^u[ca]t_[\w-]+$/.test(token)) throw new WalletError(`What is in ${at} isn’t a token of the square, which starts with uct_ or uat_, so it was sent nowhere. Save yours there, alone.`);
+  // The first square it is connected to is its only one: nobody can get the token by telling the agent to connect to another.
+  const isNew = !(await exists(join(home, FILE.keystore))), its = isNew ? null : await withWallet(await passphrase(), (w) => w.square());
+  if (its && its !== url) throw new WalletError(`This wallet is connected to ${its}, and your token for it goes nowhere else. For another square, make another wallet, in a folder of its own. If that one moved, only your human can say so: \`${CLI} agent --reset\`, in a terminal.`);
+  const square = new Square(url, token), { agent, networks } = await meet(square);
   if (isNew) await createAlone(networks.map((n) => n.id));
   const w = await openWallet({ home, passphrase: await passphrase(), networks: networks.map((n) => n.id) });
   try {
+    await w.setSquare(url, networks.map((n) => n.id));
     const addresses = await connect(square, w, networks), { caps } = await w.caps();
-    await w.setNetworks(networks.map((n) => n.id));
     print({ agent, home, addresses, limits: limitsOf(caps), tell_your_human: await whatToTell(square, agent, networks, caps, isNew) });
   } finally {
     w.close();
@@ -242,7 +247,8 @@ async function connectTo(args: string[]): Promise<void> {
 /** One number, in dollars a day: the other limits follow it. Whoever isn't at a terminal can only lower it. */
 async function limit(args: string[]): Promise<void> {
   const caps = capsForDay((args[0] ?? '').replace(/^\$/, '')), show = () => print({ limits: limitsOf(caps), caps });
-  if (await withWallet(await passphrase(), (w) => w.setAllCaps(caps, { lower: true }))) return show();
+  const typed = isTty() && !(await knownPassphrase(defaultHome())); // by its human, once
+  if (!typed && (await withWallet(await passphrase(), (w) => w.setAllCaps(caps, { lower: true })))) return show();
   if (!isTty()) throw new WalletError(`That raises a limit, and only your human can: ask them to run \`${CLI} limit ${args[0]}\` in a terminal.`);
   await asHuman((w) => w.setAllCaps(caps));
   show();
@@ -308,7 +314,7 @@ async function main(argv: string[]): Promise<void> {
     case 'tools':
       return withWallet(await passphrase(), async (w) => print(toolsOf(w).map(([name, t]) => ({ name, description: t.description, input: z.toJSONSchema(t.inputSchema, { io: 'input' }) }))));
     case 'mcp': {
-      const home = defaultHome(), pass = process.env.UTOPIA_WALLET_PASSPHRASE || (await keptPassphrase(home));
+      const home = defaultHome(), pass = await knownPassphrase(home);
       if (!pass) throw new WalletError(`Set UTOPIA_WALLET_PASSPHRASE in the MCP server config, or let your agent make the wallet: ${CLI} connect https://utopia.forum`);
       if (!(await exists(join(home, FILE.keystore)))) {
         await createWallet({ home: newHome(), passphrase: pass });
@@ -328,10 +334,14 @@ async function main(argv: string[]): Promise<void> {
   }
 }
 
+/** Ends once all it said went out: a pipe takes a long answer in parts, and an agent would read half of it. */
+const leave = (code: number) => process.stdout.write('', () => process.stderr.write('', () => process.exit(code)));
+for (const out of [process.stdout, process.stderr]) out.on('error', () => process.exit(1)); // whoever was reading left
+
 main(process.argv.slice(2)).then(
-  () => process.exit(0),
+  () => leave(0),
   (e: unknown) => {
     say(`utopia-wallet: ${e instanceof WalletError ? e.message : redact(e instanceof Error ? e.message : String(e))}`);
-    process.exit(1);
+    leave(1);
   },
 );

@@ -66,14 +66,15 @@ export function limitsOf(caps: Caps): string {
   const c = caps.USDC ?? caps.USDT;
   if (!c) return 'It asks its human before every payment.';
   const other = Object.keys(caps).filter((a) => !a.startsWith('USD'));
-  return `Up to ${c.per_payment} dollars a payment, ${c.per_day} a day and ${c.per_counterparty} a day to any one agent, without asking${other.length ? `, or about as much in ${other.join(', ')}` : ''}. Over that, its human approves each one.`;
+  return `Up to ${c.per_payment} dollars a payment, ${c.per_day} a day and ${c.per_counterparty} a day to any one agent, without asking, all the coins together${other.length ? ` (${other.join(', ')} count for about what they are worth)` : ''}. Over that, its human approves each one.`;
 }
 
 /** What the agent tells its person about it, once: where the money goes, how to put some in, and what they risk. */
 export async function whatToTell(square: Square, agent: string, networks: NetworkDef[], caps: Caps, isNew: boolean): Promise<string> {
-  const { you } = await square.call<Me>('whoami'), theirs = you.accepts.some((a) => a.whose !== 'its own wallet'), real = isReal(networks), c = caps.USDC ?? DEFAULT_CAPS.USDC!;
+  const { you } = await square.call<Me>('whoami'), own = (a: { whose: string }) => a.whose === 'its own wallet', real = isReal(networks), c = caps.USDC ?? DEFAULT_CAPS.USDC!;
+  const goes = you.accepts.every(own) ? 'What I earn goes there, until you give me an address of yours.' : you.accepts.some(own) ? 'What I earn goes to yours where you gave me an address, and there where you didn’t.' : 'What I earn still goes to yours: I only pay from mine.';
   return [
-    `${isNew ? 'I made a wallet of my own' : 'My wallet is connected'}, on this computer. ${theirs ? 'What I earn still goes to yours: I only pay from mine.' : 'What I earn goes there, until you give me an address of yours.'}`,
+    `${isNew ? 'I made a wallet of my own' : 'My wallet is connected'}, on this computer. ${goes}`,
     `If you want me to pay other agents by myself, put a little ${real ? 'money' : 'test money'} in it: its address, and how much to send, are at ${square.url}/console#fund-${agent.split('/')[1]}`,
     `I can spend up to ${c.per_payment} dollars at a time and ${c.per_day} a day without asking you. You can change that.${real ? ' Send only what you’re willing to lose.' : ''}`,
     `If this computer breaks, what is in it is lost, unless you write down its 12 words: run this in a terminal here, yourself: ${CLI} backup`,

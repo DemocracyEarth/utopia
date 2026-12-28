@@ -771,6 +771,7 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .picker input[type='checkbox'] { position: static; flex: none; width: 18px; min-height: 0; height: 18px; opacity: 1; accent-color: var(--ink); }
 /* An address to compare, all of it */
 .whole { display: block; padding: 12px 14px; border: 1px solid var(--line-3); border-radius: 12px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.whole.was { color: var(--ink-4); border-style: dashed; }
 .wallet-in { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
 .wallet-in .form, .wallet-in .how { margin-top: 0; }
 .wallet-set + .wallet-set { margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--line); }

@@ -16,6 +16,7 @@ export interface KeystoreFile {
   version: 1;
   created: string;
   box: EncryptedPayload; // scrypt + AES-256-GCM, as @tetherto/wdk-utils encrypt() returns it
+  human?: EncryptedPayload; // of the passphrase its human chose, where the wallet's own is in a file (boxFor)
 }
 
 export function newMnemonic(): string {
@@ -48,6 +49,10 @@ export const newPassphrase = (): string => randomBytes(24).toString('base64url')
 /** The passphrase of a wallet that an agent made by itself. It lies beside the wallet, so it keeps nobody out who reads
  *  this folder: what protects that wallet is how little it holds. */
 export const keptPassphrase = async (home: string): Promise<string | undefined> => (await readText(join(home, FILE.passphrase)))?.trim() || undefined;
+
+/** The passphrase that opens the wallet there without asking anybody: the one beside it, since the environment may have
+ *  that of another wallet; else, the environment's. */
+export const knownPassphrase = async (home: string): Promise<string | undefined> => (await keptPassphrase(home)) || process.env.UTOPIA_WALLET_PASSPHRASE || undefined;
 
 /** Shows later that somebody knows a passphrase, without keeping it: a box that only it opens. */
 export function boxFor(passphrase: string): EncryptedPayload {

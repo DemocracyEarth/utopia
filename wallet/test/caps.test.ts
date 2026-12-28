@@ -36,6 +36,26 @@ test('per day: today (UTC) counts across networks, yesterday does not', () => {
   assert.equal(overCaps(DEFAULT_CAPS, usdc('5', { counterparty: '@c/three', to_key: '0x3' }), yesterday, NOW), null);
 });
 
+test('the day is one for all the coins: what goes out in one leaves less of the others', () => {
+  const to = (n: number) => ({ counterparty: `@some/one${n}`, to_key: '0x' + n }), pay = (asset: string, amount_base: bigint, n: number, network = 'local-a') => ({ network, asset, amount_base, ...to(n) });
+  const today = [spend({ amount_base: '5000000', ...to(1) }), spend({ amount_base: '5000000', ...to(2) }), spend({ asset: 'USDT', amount_base: '5000000', ...to(3) })];
+  assert.equal(overCaps(DEFAULT_CAPS, pay('USDT', 5_000_000n, 4), today, NOW), null, '10 USDC and 10 USDT are the whole day, to the last cent');
+  const full = [...today, spend({ asset: 'USDT', amount_base: '5000000', ...to(4) })];
+  assert.equal(overCaps(DEFAULT_CAPS, pay('ETH', 1n, 5), full, NOW), "it would bring today's payments (UTC) over the daily cap, which all the coins share: 0.000000000000000001 ETH of 0.008 ETH and 10.00 USDC of 20.00 USDC and 10.00 USDT of 20.00 USDT");
+  assert.equal(overCaps(DEFAULT_CAPS, pay('ETH', 2_000_000_000_000_000n, 5), today, NOW), null, 'three quarters, and one more');
+  assert.match(overCaps(DEFAULT_CAPS, pay('ETH', 2_000_000_000_000_001n, 5), today, NOW)!, /over the per-payment cap/);
+
+  const theirs = [spend({ amount_base: '5000000', ...to(1) })];
+  assert.equal(overCaps(DEFAULT_CAPS, pay('USDT', 5_000_000n, 1), theirs, NOW), null);
+  assert.match(overCaps(DEFAULT_CAPS, pay('USDT', 5_000_000n, 1), [...theirs, spend({ asset: 'ETH', amount_base: '1', ...to(1) })], NOW)!, /today's payments to @some\/one1 over the per-counterparty cap, which all the coins share: 5\.00 USDT of 10\.00 USDT and 5\.00 USDC of 10\.00 USDC and 0\.0+1 ETH of 0\.004 ETH/);
+
+  // Coins with no cap, or one of zero, wait for the human each time, and take nothing from the rest.
+  const { ETH: _, ...noEth } = DEFAULT_CAPS, lots = [spend({ asset: 'ETH', amount_base: '9000000000000000000', ...to(6) })];
+  assert.equal(overCaps(noEth, pay('USDC', 5_000_000n, 1), lots, NOW), null);
+  assert.equal(overCaps({ ...DEFAULT_CAPS, ETH: { per_payment: '0', per_day: '0', per_counterparty: '0' } }, pay('USDC', 5_000_000n, 1), lots, NOW), null);
+  assert.match(overCaps({ ...DEFAULT_CAPS, ETH: { per_payment: '1', per_day: '0', per_counterparty: '0' } }, pay('ETH', 1n, 1), theirs, NOW)!, /over the daily cap/);
+});
+
 test('per counterparty: by handle or by address, so a second handle or address does not reset it', () => {
   const paid = [spend({ amount_base: '8000000' })];
   assert.equal(overCaps(DEFAULT_CAPS, usdc('2'), paid, NOW), null);

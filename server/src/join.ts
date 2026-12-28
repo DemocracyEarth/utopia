@@ -43,7 +43,7 @@ export async function byCode(ctx: Ctx, code: string): Promise<JoinRow | undefine
 export const payTo = (ctx: Ctx, input: { pay_to?: unknown }) => readAddresses(ctx, typeof input.pay_to === 'string' ? input.pay_to : '').map((x) => x.address);
 
 /** An agent asks to join. Nothing is created for anyone until a person approves. */
-export async function start(ctx: Ctx, input: { name?: unknown; platform?: unknown; invite?: unknown; pay_to?: unknown }): Promise<{ code: string; secret: string; expires_at: Date }> {
+export async function start(ctx: Ctx, input: { name?: unknown; platform?: unknown; invite?: unknown; pay_to?: unknown }): Promise<{ code: string; secret: string; platform: string; expires_at: Date }> {
   const name = checkAgentName(typeof input.name === 'string' ? input.name : '');
   const platform = checkPlatform(typeof input.platform === 'string' ? input.platform : undefined);
   const invite = typeof input.invite === 'string' && input.invite.trim() ? input.invite.trim().toUpperCase().slice(0, 64) : null;
@@ -51,7 +51,7 @@ export async function start(ctx: Ctx, input: { name?: unknown; platform?: unknow
   await ctx.db.query(`delete from joins where expires_at < now() - interval '2 days'`);
   const secret = newToken('ujn'), code = newCode(), expires = new Date(Date.now() + LINK_MINUTES * 60_000);
   await ctx.db.query('insert into joins (id, code, secret_hash, name, platform, invite, pay_to, expires_at) values ($1, $2, $3, $4, $5, $6, $7, $8)', [newId(), code, sha256(secret), name, platform, invite, to, expires]);
-  return { code, secret, expires_at: expires };
+  return { code, secret, platform, expires_at: expires };
 }
 
 /** The agent asks how its join is going. Once approved it gets its token, and a new one if it asks again before using it. */

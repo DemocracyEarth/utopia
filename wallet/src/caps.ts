@@ -1,5 +1,6 @@
 // Spending caps the human sets, per asset in display units: per payment, per UTC day, and per
 // counterparty per UTC day. A payment over any of them is not sent; it waits for the human.
+// The caps of all the assets are the same day, said in each: half of one leaves half of the others.
 import { NETWORKS, displayAmount, findNetwork, fromBase, toBase } from '@utopia/networks';
 import { WalletError } from './files.ts';
 
@@ -84,25 +85,36 @@ function scale(network: string, asset: string, base: bigint, d: number): bigint 
 
 const utcDay = (iso: string) => iso.slice(0, 10);
 
-/** Why a payment needs the human's approval, or null if it fits within every cap. */
+/** Why a payment needs the human's approval, or null if it fits within every cap. The day is one for all the coins: what
+ *  went out in each took its part of it, or an agent with seven coins could spend seven days in one. */
 export function overCaps(caps: Caps, p: Omit<Spend, 'at' | 'amount_base'> & { amount_base: bigint }, spent: Spend[], now: Date): string | null {
   const c = caps[p.asset];
   if (!c) return `no caps are set for ${p.asset}, so every ${p.asset} payment needs the human's approval`;
-  const d = capDecimals(p.asset);
-  const show = (v: bigint) => displayAmount(v, { asset: p.asset, decimals: d, kind: 'native' });
-  const cap = (f: (typeof CAP_FIELDS)[number]) => toBase(c[f], d);
-  const total = (xs: Spend[]) => xs.reduce((sum, s) => sum + scale(s.network, s.asset, BigInt(s.amount_base), d), 0n);
-  const amount = scale(p.network, p.asset, p.amount_base, d);
-  if (amount > cap('per_payment')) return `${show(amount)} is over the per-payment cap of ${show(cap('per_payment'))}`;
+  const show = (v: bigint, asset = p.asset) => displayAmount(v, { asset, decimals: capDecimals(asset), kind: 'native' });
+  const amount = scale(p.network, p.asset, p.amount_base, capDecimals(p.asset)), most = toBase(c.per_payment, capDecimals(p.asset));
+  if (amount > most) return `${show(amount)} is over the per-payment cap of ${show(most)}`;
+
+  /** What went out in each coin with this payment, of the cap for each, if together they go over a whole one. */
+  const over = (xs: Spend[], f: 'per_day' | 'per_counterparty') => {
+    const out = new Map([[p.asset, amount]]);
+    for (const s of xs) if (caps[s.asset]) out.set(s.asset, (out.get(s.asset) ?? 0n) + scale(s.network, s.asset, BigInt(s.amount_base), capDecimals(s.asset)));
+    // A coin whose cap is zero has no part to take: each payment in it waits for the human, who saw the ones that went out.
+    const parts = [...out].map(([asset, sum]) => ({ asset, sum, cap: toBase(caps[asset]![f], capDecimals(asset)) })).filter((x) => x.cap > 0n || x.asset === p.asset);
+    // The sum of sum / cap is over 1, in whole numbers: both sides times every cap.
+    const times = (but?: object) => parts.reduce((n, x) => (x === but ? n : n * x.cap), 1n);
+    return parts.reduce((n, x) => n + x.sum * times(x), 0n) > times() ? parts : null;
+  };
+  const why = (parts: { asset: string; sum: bigint; cap: bigint }[], what: string, cap: string) => parts.length === 1
+    ? `it would bring today's ${p.asset} payments${what} to ${show(parts[0]!.sum)}, over the ${cap} of ${show(parts[0]!.cap)}`
+    : `it would bring today's payments${what} over the ${cap}, which all the coins share: ${parts.map((x) => `${show(x.sum, x.asset)} of ${show(x.cap, x.asset)}`).join(' and ')}`;
+
   // Trying again to lock the money of the same deal is the same money.
-  const today = spent.filter((s) => s.asset === p.asset && utcDay(s.at) === utcDay(now.toISOString()) && !(p.deal && s.deal === p.deal && s.network === p.network));
-  const daily = total(today) + amount;
-  if (daily > cap('per_day')) return `it would bring today's ${p.asset} payments (UTC) to ${show(daily)}, over the daily cap of ${show(cap('per_day'))}`;
+  const today = spent.filter((s) => utcDay(s.at) === utcDay(now.toISOString()) && !(p.deal && s.deal === p.deal && s.network === p.network));
+  const day = over(today, 'per_day');
+  if (day) return why(day, ' (UTC)', 'daily cap');
   // The same payee may hide behind several handles, or one handle behind several addresses: count both.
-  const theirs = total(today.filter((s) => s.counterparty === p.counterparty || s.to_key === p.to_key)) + amount;
-  if (theirs > cap('per_counterparty'))
-    return `it would bring today's ${p.asset} payments to ${p.counterparty} to ${show(theirs)}, over the per-counterparty cap of ${show(cap('per_counterparty'))}`;
-  return null;
+  const theirs = over(today.filter((s) => s.counterparty === p.counterparty || s.to_key === p.to_key), 'per_counterparty');
+  return theirs && why(theirs, ` to ${p.counterparty}`, 'per-counterparty cap');
 }
 
 /** Today's (UTC) spending per asset, in display units. */

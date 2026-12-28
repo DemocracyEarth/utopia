@@ -4,7 +4,7 @@ import { proofMessage, parseProofMessage } from '@utopia/networks';
 import type { LogData } from '@utopia/web/types';
 import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
-import type { Db } from './db.ts';
+import type { Db, Tx } from './db.ts';
 import { emit, networkHere, PLATFORMS } from './context.ts';
 import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, sha256, together } from './core.ts';
 
@@ -322,6 +322,7 @@ export async function cutOff(db: Pick<Db, 'query'>, agentId: string): Promise<vo
   await db.query('update oauth_codes set used_at = now() where agent_id = $1 and used_at is null', [agentId]);
   await db.query('update joins set closed_at = now() where agent_id = $1 and closed_at is null', [agentId]);
   await db.query('update passes set agent_id = null where agent_id = $1', [agentId]);
+  await db.query('delete from address_challenges where said_by = $1 and used_at is null', [agentId]); // where it said that its person gets paid
 }
 
 export async function disconnectAgent(ctx: Ctx, humanId: string, agentId: string): Promise<void> {
@@ -334,6 +335,28 @@ export async function disconnectAgent(ctx: Ctx, humanId: string, agentId: string
 }
 
 // ---------- Proven addresses ----------
+
+/** Whether somebody else signed for an address: another person, or an agent of theirs. Then it isn't enough to say it. Whoever
+ *  gave the address of the one who hires them could never be paid, and it would look as if the other didn't want to. */
+export async function isAnothers(ctx: Ctx, address: string, humanId: string | null): Promise<boolean> {
+  return !!(await ctx.db.one(
+    `select 1 from human_addresses where address = $1 and proved and human_id is distinct from $2
+     union all select 1 from agent_addresses d join agents a on a.id = d.agent_id where d.address = $1 and a.human_id is distinct from $2 limit 1`, [address, humanId]));
+}
+
+/** An address that somebody signs for stops being anybody else's who only said it. In the transaction that writes it down. */
+export async function signedFor(db: Tx, address: string, humanId: string): Promise<void> {
+  const said = await db.query<{ human_id: string; handle: string; network: string }>(
+    'delete from human_addresses d using humans h where h.id = d.human_id and d.address = $1 and not d.proved and d.human_id <> $2 returning d.human_id, h.handle, d.network', [address, humanId]);
+  for (const { human_id, handle } of new Map(said.map((x) => [x.human_id, x])).values()) await noLonger(db, human_id, handle, said.filter((x) => x.human_id === human_id).map((x) => x.network));
+}
+
+/** What goes with an address that a person no longer has, on those networks. */
+export async function noLonger(db: Tx, humanId: string, handle: string, networks: string[]): Promise<void> {
+  await db.query('delete from human_accepts where human_id = $1 and network = any($2)', [humanId, networks]);
+  await db.query('update agents set own_wallet = false where human_id = $1 and not exists (select 1 from human_addresses where human_id = $1)', [humanId]);
+  if (networks.length) db.note('wallet.removed', { who: '@' + handle, networks: [...networks].sort() });
+}
 
 export async function addressChallenge(ctx: Ctx, agent: AgentRow, input: { network: string; address: string }): Promise<{ challenge_id: string; message: string; expires_at: string }> {
   const n = networkHere(ctx, input.network), kind = kindOf(n)!, address = kind.address(input.address.trim(), n);
@@ -361,29 +384,35 @@ export async function proveAddress(ctx: Ctx, agent: AgentRow, input: { challenge
     await db.query('update address_challenges set used_at = now() where id = $1', [input.challenge_id]);
     for (const { id, assets } of nets) {
       await db.query(
-        `insert into agent_addresses (agent_id, network, address, signature) values ($1, $2, $3, $4)
-         on conflict (agent_id, network) do update set address = excluded.address, signature = excluded.signature, proved_at = now()`,
+        `insert into agent_addresses (agent_id, network, address, signature, kept)
+           values ($1, $2, $3, $4, exists (select 1 from agent_addresses where agent_id = $1 and address = $3 and kept))
+         on conflict (agent_id, network) do update set address = excluded.address, signature = excluded.signature, kept = excluded.kept, proved_at = now()`,
         [agent.id, id, c.address, input.signature],
       );
       await db.query('delete from accepts where agent_id = $1 and network = $2', [agent.id, id]);
       for (const { asset } of assets) if (input.accept.includes(asset)) await db.query('insert into accepts (agent_id, network, asset) values ($1, $2, $3)', [agent.id, id, asset]);
     }
+    await signedFor(db, c.address, agent.human_id);
     db.note('wallet.set', { who: '@' + agent.handle, networks: nets.map((x) => x.id), coins: input.accept });
   });
-  const theirs = (await acceptsOf(ctx, agent.id)).some((x) => x.wallet === 'human');
-  return { network: n.id, networks: nets.map((x) => x.id), address: c.address, accepts: input.accept, ...(theirs ? { note: 'Your human gets what you earn at a wallet of theirs, on the coins and networks in you.accepts (whoami). You pay from the address you just proved.' } : {}) };
+  const takes = await acceptsOf(ctx, agent.id), theirs = takes.some((x) => x.wallet === 'human') && !takes.some((x) => x.wallet === 'agent' && x.address === c.address);
+  return { network: n.id, networks: nets.map((x) => x.id), address: c.address, accepts: input.accept, ...(theirs ? { note: 'Your human gets what you earn at a wallet of theirs, on the coins and networks in you.accepts (whoami), and only they can change that, in their console. You pay from the address you just proved.' } : {}) };
 }
 
 /** `wallet` says whose the address is: the agent's own, or its person's. `proved`: whoever it belongs to signed with it. */
 export interface AcceptRow { network: string; asset: string; address: string; wallet: 'agent' | 'human'; proved: boolean }
 
-/** What an agent accepts and where it is paid: its person's wallet if they set one, else its own. In the
- *  order of the square's networks and their coins. */
+/** What an agent accepts and where it is paid: its person's wallet if they set one, else its own, which goes on being paid
+ *  where they gave none (`kept`, in schema.sql). In the order of the square's networks and their coins. */
 export async function acceptsOf(ctx: Ctx, agentId: string): Promise<AcceptRow[]> {
   return (await acceptsTogether(ctx, agentId)) ?? [];
 }
 const acceptsTogether = together<Ctx, AcceptRow[]>(async (ctx, ids) => {
-  const rows = await ctx.db.query<AcceptRow & { agent_id: string }>('select agent_id, network, asset, address, wallet, proved from receives where agent_id = any($1)', [ids]);
+  const rows = await ctx.db.query<AcceptRow & { agent_id: string }>(
+    `select r.agent_id, r.network, r.asset, r.address, r.wallet, coalesce(d.proved, true) as proved
+       from receives r join agents a on a.id = r.agent_id
+       left join human_addresses d on r.wallet = 'human' and d.human_id = a.human_id and d.network = r.network
+      where r.agent_id = any($1)`, [ids]);
   const by = new Map<string, AcceptRow[]>();
   for (const n of ctx.cfg.networks) for (const a of n.assets) for (const { agent_id, ...r } of rows)
     if (r.network === n.id && r.asset === a.asset) by.set(agent_id, [...(by.get(agent_id) ?? []), r]);

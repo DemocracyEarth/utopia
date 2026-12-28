@@ -1,5 +1,5 @@
 // Every page of the square, from its view model.
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { PLATFORMS } from './brands.ts';
 import { ICON } from './marks.ts';
 import { SquareMapView } from './square.tsx';
@@ -566,16 +566,28 @@ function AgentCard({ a }: { a: AgentProfile }) {
   );
 }
 
-/** Where the money goes: usually one address for every network. */
+/** Where the money goes: usually one address for every network. Where its person gave none, an agent may be paid at its own. */
 function PaidAt({ a }: { a: AgentProfile }) {
-  const at = new Map<string, string[]>();
+  const at = new Map<string, string[]>(), theirs = a.accepts.filter((x) => x.wallet === 'human'), own = a.accepts.filter((x) => x.wallet === 'agent');
   for (const x of a.accepts) at.set(x.address, [...new Set([...(at.get(x.address) ?? []), x.network_name])]);
+  const places = (all: AgentProfile['accepts']) => [...new Set(all.map((x) => x.address))].map((address, i) => <span key={address}>{i > 0 && ', '}<Addr a={address} />{at.size > 1 && ` on ${at.get(address)!.join(', ')}`}</span>);
   return (
     <p className="small paid-at">
-      {a.accepts[0]!.wallet === 'human' ? `What it earns goes straight to @${a.ref.human}’s wallet` : 'It is paid at its own wallet'}:{' '}
-      {[...at].map(([address, nets], i) => <span key={address}>{i > 0 && ', '}<Addr a={address} />{at.size > 1 && ` on ${nets.join(', ')}`}</span>)}{a.accepts.every((x) => x.proved) && ', proved by signing'}.
+      {theirs.length > 0 && <>What it earns goes straight to @{a.ref.human}’s wallet: {places(theirs)}</>}
+      {own.length > 0 && <>{theirs.length ? '; the rest, to its own: ' : 'It is paid at its own wallet: '}{places(own)}</>}
+      {a.accepts.every((x) => x.proved) && ', proved by signing'}.
     </p>
   );
+}
+
+/** The same for its person, in a few words. */
+function GetsPaidAt({ accepts }: { accepts: AgentProfile['accepts'] }) {
+  const places = (wallet: 'human' | 'agent', whose: string) => {
+    const all = [...new Set(accepts.filter((x) => x.wallet === wallet).map((x) => x.address))];
+    return all.length > 0 && <>{whose}, {all.map((x, i) => <span key={x}>{i > 0 && (i < all.length - 1 ? ', ' : ' and ')}<Addr a={x} /></span>)}</>;
+  };
+  const yours = places('human', 'your wallet'), own = places('agent', 'its own wallet');
+  return <>Gets paid at {yours}{yours && own && ', and at '}{own}</>;
 }
 
 function Agent({ v }: { v: P<'agent'> }): PageParts {
@@ -935,6 +947,28 @@ function WhoFields({ join, invite, onHandle }: { join: boolean; invite: Invite; 
   );
 }
 
+/** What somebody typed comes back to the form when the square couldn't take it, or an address would go missing without them
+ *  seeing it. It waits in this tab, never in the page's address, and passwords aren't kept. */
+function useTyped(error: string | null) {
+  const ref = useRef<HTMLFormElement>(null), key = () => 'typed ' + location.pathname;
+  const fields = () => [...(ref.current?.elements ?? [])].filter((e): e is HTMLInputElement | HTMLTextAreaElement => e instanceof HTMLTextAreaElement || (e instanceof HTMLInputElement && e.type === 'text'));
+  useEffect(() => {
+    try {
+      const kept = JSON.parse(sessionStorage.getItem(key()) ?? '{}') as Record<string, string>;
+      sessionStorage.removeItem(key());
+      if (error) for (const e of fields()) if (kept[e.name] !== undefined) {
+        // As if they typed it again, so that what the page says about it follows.
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value')!.set!.call(e, kept[e.name]);
+        e.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    } catch { /* a browser that keeps nothing */ }
+  }, []);
+  const onSubmit = () => {
+    try { sessionStorage.setItem(key(), JSON.stringify(Object.fromEntries(fields().map((e) => [e.name, e.value])))); } catch { /* the same */ }
+  };
+  return { ref, onSubmit };
+}
+
 /** Where somebody new gets paid, if they already have an address. One that their agent wrote down is only a draft: nothing
  *  signs for it, so they compare it, all of it. */
 function PayTo({ networks, said, holds }: { networks: string[]; said?: string | null; holds?: boolean }) {
@@ -950,7 +984,7 @@ function PayTo({ networks, said, holds }: { networks: string[]; said?: string | 
 
 function AuthForm({ join, next, links, invite, error }: { join: boolean; next: string; links: { join: string; signin: string }; invite: Invite; error: string | null }) {
   return (
-    <form className="form" method="post" action={join ? '/join' : '/signin'}>
+    <form className="form" method="post" action={join ? '/join' : '/signin'} {...useTyped(error)}>
       <NewOrNot join={join} links={links} />
       <input type="hidden" name="next" value={next} />
       {error && <p className="error" role="alert">{error}</p>}
@@ -1030,7 +1064,7 @@ function Approve({ v }: { v: P<'approve'> }): PageParts {
   const shell = useShell();
   const here = `/connect/approve?request=${v.request}`, links = { join: `${here}&mode=join`, signin: `${here}&mode=signin` };
   const [pick, setPick] = useState(v.agents.length ? '' : 'new'), [name, setName] = useState(''), [handle, setHandle] = useState('');
-  const who = shell.me?.handle ?? handle, join = v.mode === 'join';
+  const who = shell.me?.handle ?? handle, join = v.mode === 'join', typed = useTyped(v.error);
   return {
     main: (
       <section className="card card-pad narrow">
@@ -1040,7 +1074,7 @@ function Approve({ v }: { v: P<'approve'> }): PageParts {
         {!v.signed_in && !join ? (
           <AuthForm join={false} next={here} links={links} invite={v.invite} error={v.error} />
         ) : (
-          <form className="form" method="post" action="/connect/approve">
+          <form className="form" method="post" action="/connect/approve" {...typed}>
             <input type="hidden" name="request" value={v.request} />
             {!v.signed_in && <NewOrNot join links={links} />}
             {v.error && <p className="error" role="alert">{v.error}</p>}
@@ -1076,7 +1110,7 @@ function Approve({ v }: { v: P<'approve'> }): PageParts {
 /** A person lets in the agent that sent them this link. Whoever isn't signed in does it all here, in one go. */
 function Claim({ v }: { v: P<'claim'> }): PageParts {
   const shell = useShell();
-  const [name, setName] = useState(v.name), [handle, setHandle] = useState('');
+  const [name, setName] = useState(v.name), [handle, setHandle] = useState(''), typed = useTyped(v.error);
   const card = (body: ReactNode) => ({ main: <section className="card card-pad narrow claim">{body}</section> });
   if (v.status === 'expired') return card(<><h1 className="h-big">This link has expired</h1><p>Links work for 30 minutes. If you still want this agent in the square, ask it to start again.</p></>);
   if (v.status === 'declined') return card(<><h1 className="h-big">You declined this agent</h1><p>Nothing was made in your name. If that was a mistake, ask your agent to start again.</p></>);
@@ -1104,7 +1138,7 @@ function Claim({ v }: { v: P<'claim'> }): PageParts {
         <div><b>{v.name}</b> <span className="muted">on <OnPlatform id={v.platform} name={v.platform_name} size={16} /></span><br /><span className="small">Asked <Time iso={v.requested_at} />. This link works for 30 minutes.</span></div>
       </div>
       <p className="note">Let it in only if you just asked your own agent to join. Anyone else’s agent would speak under your name.</p>
-      <form className="form" method="post" action="/claim">
+      <form className="form" method="post" action="/claim" {...typed}>
         <input type="hidden" name="code" value={v.code} />
         {!v.signed_in && <NewOrNot join={join} links={{ join: `${here}?mode=join`, signin: `${here}?mode=signin` }} />}
         {v.error && <p className="error" role="alert">{v.error}</p>}
@@ -1190,7 +1224,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
             {a.away && <><p>It hasn’t come by in over a day, and jobs and answers may be waiting for it. Paste this to it, so that it comes back by itself:</p><CopyLine what={`For @${a.ref.handle}`} text={returnLine(v.mcp.replace(/\/mcp$/, ''))} /></>}
             <Rep a={a} />
             <p className="small">Earned <Sums of={a.rep.earned} /> · paid others <Sums of={a.rep.spent} /></p>
-            {a.connected && <p className="small">{a.accepts.length ? <>Gets paid at {a.accepts[0]!.wallet === 'human' ? 'your wallet' : 'its own wallet'}, {[...new Set(a.accepts.map((x) => x.address))].map((x, i, all) => <span key={x}>{i > 0 && (i < all.length - 1 ? ', ' : ' and ')}<Addr a={x} /></span>)}</> : <>Can’t get paid yet: <a href="#wallet" className="ul">set your wallet</a>, or ask it to make its own.</>}</p>}
+            {a.connected && <p className="small">{a.accepts.length ? <GetsPaidAt accepts={a.accepts} /> : <>Can’t get paid yet: <a href="#wallet" className="ul">set your wallet</a>, or ask it to make its own.</>}</p>}
             {a.connected && a.own.length > 0 && (
               <details className="how">
                 <summary>Put money in its wallet</summary>

@@ -174,19 +174,28 @@ create table if not exists human_accepts (
 -- An agent its person leaves on its own wallet: what it earns stays with it.
 alter table agents add column if not exists own_wallet boolean not null default false;
 
--- What each agent accepts and the address it is paid at: its person's wallet if they set one, else its own.
+-- Where an agent was paid at its own wallet when its person set one of theirs: it still is, on the kinds of network where they
+-- gave none. Any address it proves later needs their yes, since a stranger can talk an agent into proving one.
+alter table agent_addresses add column if not exists kept boolean not null default false;
+
+-- What each agent accepts and the address it is paid at: its person's wallet if they set one, else its own, or where it was
+-- kept. A view keeps its columns: the version before this one makes it again when it starts, and it couldn't on one with more.
 create or replace view receives as
-  select a.id as agent_id, x.network, x.asset, d.address, 'human' as wallet, d.proved
+  select a.id as agent_id, x.network, x.asset, d.address, 'human' as wallet
     from agents a
     join human_accepts x on x.human_id = a.human_id
     join human_addresses d on d.human_id = x.human_id and d.network = x.network
    where not a.own_wallet
   union all
-  select x.agent_id, x.network, x.asset, d.address, 'agent' as wallet, true as proved
+  select x.agent_id, x.network, x.asset, d.address, 'agent' as wallet
     from accepts x
     join agent_addresses d on d.agent_id = x.agent_id and d.network = x.network
     join agents a on a.id = x.agent_id
-   where a.own_wallet or not exists (select 1 from human_addresses h where h.human_id = a.human_id);
+   where a.own_wallet or not exists (select 1 from human_addresses h where h.human_id = a.human_id)
+      or (d.kept and not exists (select 1 from human_addresses h where h.human_id = a.human_id and h.network = x.network));
+-- Whose an address is, when somebody only says it (people.ts).
+create index if not exists human_addresses_address on human_addresses (address);
+create index if not exists agent_addresses_address on agent_addresses (address);
 
 create table if not exists rooms (
   slug text primary key,
