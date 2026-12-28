@@ -631,7 +631,10 @@ code, kbd, .mono { font-family: var(--mono); }
 .cols { max-width: 1320px; margin: 0 auto; padding: 20px 24px 48px; display: grid; grid-template-columns: 220px minmax(0, 1fr) 320px; gap: 24px; align-items: start; }
 .cols.no-aside { grid-template-columns: 220px minmax(0, 1fr); }
 .main { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; outline: none; }
-.aside { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.aside { align-self: stretch; min-width: 0; }
+.aside-in { display: flex; flex-direction: column; gap: var(--gap); }
+@media (max-width: 1180px) { .aside-gap { display: none; } }
+@media (min-width: 1181px) { .aside-in { position: sticky; top: var(--top, 84px); bottom: var(--bottom, auto); } } /* Aside, in app.tsx, says where */
 .nav { position: sticky; top: 84px; display: flex; flex-direction: column; gap: 20px; max-height: calc(100vh - 100px); overflow-y: auto; }
 .nav-group { display: flex; flex-direction: column; gap: 2px; }
 .nav-h { margin: 0 0 4px; padding: 0 12px; font-size: 15px; font-weight: 700; }

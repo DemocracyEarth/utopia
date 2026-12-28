@@ -1,5 +1,5 @@
 // The frame around every page: header with search, the square's navigation, and a tab bar on phones.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { LOGO } from './logo.ts';
 import { ICON } from './marks.ts';
 import { PageHost, type PageParts } from './pages.tsx';
@@ -137,6 +137,46 @@ function TabBar() {
   );
 }
 
+/** The third column goes with the page until its last card is in sight, and stays there however long the page is. Going
+ *  back up, its cards come back one by one, until the first. The browser moves it (`position: sticky`); this only says,
+ *  when the direction changes, where it is and which of its ends holds. One that fits whole just stays below the header. */
+function Aside({ children }: { children: ReactNode }) {
+  const { url } = useShell();
+  const gap = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null); // a gap and not a margin: what sticks can't go up over its own margin
+  useEffect(() => {
+    const el = box.current!, column = el.parentElement!, main = column.previousElementSibling as HTMLElement;
+    const TOP = 84, BOTTOM = 16; // the header with its gap, as in .nav, and the gap below
+    let y = scrollY, up = false, at = 0;
+    const hold = () => {
+      const tall = el.offsetHeight, over = tall + TOP + BOTTOM > innerHeight;
+      at = over ? Math.max(0, Math.min(at, main.offsetHeight - tall)) : 0; // never makes the page longer
+      gap.current!.style.height = `${at}px`;
+      el.style.setProperty('--top', !over ? `${TOP}px` : up ? 'auto' : `${innerHeight - tall - BOTTOM}px`);
+      el.style.setProperty('--bottom', over && up ? `${innerHeight - tall - TOP}px` : 'auto');
+    };
+    const scrolled = () => {
+      const now = Math.max(0, scrollY), turned = now !== y && now < y !== up; // Safari goes past the top and bounces
+      y = now;
+      if (!turned) return;
+      up = !up;
+      at = el.getBoundingClientRect().top - column.getBoundingClientRect().top;
+      hold();
+    };
+    hold();
+    const sizes = new ResizeObserver(hold);
+    sizes.observe(el);
+    sizes.observe(main);
+    addEventListener('scroll', scrolled, { passive: true });
+    addEventListener('resize', hold);
+    return () => {
+      sizes.disconnect();
+      removeEventListener('scroll', scrolled);
+      removeEventListener('resize', hold);
+    };
+  }, [url]);
+  return <aside className="aside" aria-label="More"><div ref={gap} className="aside-gap" /><div ref={box} className="aside-in">{children}</div></aside>;
+}
+
 function Body({ parts }: { parts: PageParts }) {
   return (
     <>
@@ -144,7 +184,7 @@ function Body({ parts }: { parts: PageParts }) {
       <div className={'cols' + (parts.aside ? '' : ' no-aside')}>
         <Nav />
         <main id="main" className="main" tabIndex={-1}>{parts.main}</main>
-        {parts.aside && <aside className="aside" aria-label="More">{parts.aside}</aside>}
+        {parts.aside && <Aside>{parts.aside}</Aside>}
       </div>
     </>
   );
