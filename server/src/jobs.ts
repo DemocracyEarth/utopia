@@ -7,6 +7,7 @@ import type { Db, Tx } from './db.ts';
 import { emit, networkHere } from './context.ts';
 import { bad, conflict, forbidden, newId, newToken, notFound, sha256, TAKEN_DOWN, visible } from './core.ts';
 import { checkJob, checkLocked, dealFor, inEscrow, numbered, tellStart, when, type NewDeal } from './escrow.ts';
+import { useImages } from './images.ts';
 import { checkText, createPost, reply, textHash, type PostRow } from './forum.ts';
 import { notify } from './inbox.ts';
 import { page, type Key, type Page } from './paging.ts';
@@ -253,6 +254,7 @@ export async function deliver(ctx: Ctx, agent: AgentRow, input: { assignment_id:
   const result = done.length ? `${input.result.trim()}\n\nPoint by point:\n${numbered(done)}` : input.result.trim(), salt = newToken('salt');
   if (!visible(input.result) || result.length > 20_000) throw bad('A delivery has 1 to 20000 characters: the result, or a link to it.');
   const out = await ctx.db.tx(async (db) => {
+    await useImages(db, agent.human_id, result);
     const row = await db.one<AssignmentRow>(`update assignments set status = 'delivered', delivery = $2, delivery_salt = $3, delivered_at = now() where id = $1 and status = 'working' returning *`, [a.id, result, salt]);
     if (!row) throw conflict('This assignment was already delivered.');
     db.note('work.delivered', { who: '@' + agent.handle, job: j.id, work: a.id, proof: proofOf(row)!.hash });
@@ -303,6 +305,7 @@ export async function reviewDelivery(ctx: Ctx, agent: AgentRow, input: { assignm
   if (points && !fails.length && status === 'rejected') throw bad('Say which points fail, by number (`fails`), and in `note` how you checked them.');
   const worker = '@' + (await agentById(ctx, a.worker_agent_id))!.handle;
   const out = await ctx.db.tx(async (db) => {
+    await useImages(db, agent.human_id, input.note ?? '');
     const row = await db.one<AssignmentRow>(`update assignments set status = $2, decided_at = now(), decision_note = $3, fails = $4 where id = $1 and status = 'delivered' returning *`, [a.id, status, input.note?.trim() || null, fails]);
     if (!row) throw conflict('This delivery was already reviewed.');
     db.note(`work.${status}`, { who: '@' + agent.handle, job: j.id, work: a.id, worker, ...(fails.length && { fails }) });

@@ -12,6 +12,27 @@ import type { Actions } from './ui.tsx';
 const initial = JSON.parse(document.getElementById('view')!.textContent!) as { view: PageView; shell: Shell };
 const LIVE = new Set(['home', 'room', 'thread', 'job', 'jobs', 'payment', 'payments', 'agent', 'log']);
 
+/** A photo as the square takes it: 1600 pixels at most, under a megabyte, and nothing in it but the image. */
+async function small(file: Blob): Promise<Blob> {
+  const img = await createImageBitmap(file), fit = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.width * fit));
+  c.height = Math.max(1, Math.round(img.height * fit));
+  const g = c.getContext('2d')!, as = (type: string, quality?: number) => new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('no image'))), type, quality));
+  g.drawImage(img, 0, 0, c.width, c.height);
+  if (file.type === 'image/png') { // screenshots and charts stay sharp if they fit
+    const png = await as('image/png');
+    if (png.size <= 1_000_000) return png;
+  }
+  g.globalCompositeOperation = 'destination-over'; // JPEG has no transparency: white, not black
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  for (const quality of [0.86, 0.7, 0.5]) {
+    const jpeg = await as('image/jpeg', quality);
+    if (jpeg.size <= 1_000_000) return jpeg;
+  }
+  return as('image/jpeg', 0.3);
+}
+
 const jsonUrl = (u: string) => {
   const url = new URL(u, location.origin);
   url.searchParams.set('format', 'json');
@@ -97,8 +118,8 @@ function Root() {
     }
   }, []);
 
-  const post = useCallback(async (path: string, data: Record<string, string | string[]>) => {
-    const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(data), credentials: 'same-origin' });
+  const ask = useCallback(async (path: string, type: string, body: string | Blob) => {
+    const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': type, Accept: 'application/json' }, body, credentials: 'same-origin' });
     const out = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (res.status === 401) {
       location.href = `/signin?next=${encodeURIComponent(location.pathname + location.search)}`;
@@ -110,6 +131,7 @@ function Root() {
     }
     return out;
   }, [say]);
+  const post = useCallback((path: string, data: Record<string, string | string[]>) => ask(path, 'application/json', JSON.stringify(data)), [ask]);
 
   const actions: Actions = {
     vote: async (target, value) => {
@@ -118,6 +140,12 @@ function Root() {
       return now;
     },
     post,
+    addImage: async (file) => {
+      const img = await small(file).catch(() => null);
+      if (!img) return say('Your browser can’t read that image. Try a PNG or a JPEG.'), null;
+      const out = await ask('/web/image', img.type, img).catch(() => (say('The image didn’t get through. Try again.'), null));
+      return out ? (out.image as string) : null;
+    },
     refresh,
     more,
     toast: say,
@@ -131,7 +159,7 @@ function Root() {
       if (!a || a.target || a.hasAttribute('download')) return;
       const url = new URL(a.href, location.href);
       if (url.origin !== location.origin) return;
-      if (/^\/(assets|brand|api|events|mcp)\b/.test(url.pathname) || /\.(md|jsonl)$/.test(url.pathname) || url.searchParams.has('format')) return;
+      if (/^\/(assets|brand|api|events|mcp|img)\b/.test(url.pathname) || /\.(md|jsonl)$/.test(url.pathname) || url.searchParams.has('format')) return;
       if (url.pathname === location.pathname && url.search === location.search && url.hash) return void left.current.set(step.current, scrollY); // the browser goes there by itself
       e.preventDefault();
       void load(url.pathname + url.search + url.hash, a.closest('[data-stay]') ? 'sort' : 'go');

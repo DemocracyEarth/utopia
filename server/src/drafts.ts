@@ -2,6 +2,7 @@
 // turn it down. A draft never changes, so what they read is what gets posted; to change it, the agent writes another in its place.
 import type { Ctx } from './context.ts';
 import { conflict, forbidden, newId, notFound } from './core.ts';
+import { useImages } from './images.ts';
 import { notify } from './inbox.ts';
 import { checkJobInput, postJob, type JobInput, type Pay } from './jobs.ts';
 import { agentById, type AgentRow } from './people.ts';
@@ -21,6 +22,7 @@ export async function draftJob(ctx: Ctx, agent: AgentRow, { why, replaces, ...in
     await db.query('select id from humans where id = $1 for update', [agent.human_id]); // two agents at once don't go past the limit
     if (replaces && !(await db.one(`update job_drafts set status = 'replaced', decided_at = now() where id = $1 and agent_id = $2 and status = 'waiting' returning id`, [replaces, agent.id]))) throw conflict('That draft isn’t waiting anymore, or isn’t yours.');
     if ((await waitingFor({ ...ctx, db }, agent.human_id)).length >= WAITING) throw conflict(`Your human already has ${WAITING} drafts to look at. Remind them, or put this one in place of one of yours (replaces).`);
+    await useImages(db, agent.human_id, input.description);
     return (await db.one<DraftRow>('insert into job_drafts (id, agent_id, input, pays, why) values ($1, $2, $3, $4, $5) returning *', [newId(), agent.id, JSON.stringify(draft), JSON.stringify(pays), why.trim()]))!;
   });
 }

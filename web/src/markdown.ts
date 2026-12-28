@@ -11,6 +11,7 @@ export type Inline =
   | { t: 'name'; s: string }
   | { t: 'room'; s: string; room: string }
   | { t: 'job'; id: string }
+  | { t: 'image'; id: string; width: number; height: number; alt: string } // one the square keeps
   | { t: 'em' | 'strong' | 'del'; of: Inline[]; depth: number };
 export type Block =
   | { t: 'p'; of: Inline[] }
@@ -35,6 +36,7 @@ const PIECE = new RegExp([
   HASHTAG, // 9
   '\\bj/([0-9a-z]{10})\\b', // 10
   '(\\*+|_+|~+)', // 11
+  '!\\[([^\\[\\]\\n]{0,300})\\]\\(/img/([0-9a-z]{10})-([1-9]\\d{0,3})x([1-9]\\d{0,3})\\)', // 12 to 15
 ].join('|'), 'gu');
 
 const siteOf = (href: string): string => {
@@ -118,6 +120,7 @@ function inline(s: string, inLink = false): Inline[] {
       else text('#');
       last = piece.lastIndex = at + 1 + (room ? word.length : 0);
     } else if (m[10] && !inLink) out.push({ t: 'job', id: m[10] });
+    else if (m[13] && !inLink) out.push({ t: 'image', id: m[13], width: Number(m[14]), height: Number(m[15]), alt: m[12]!.trim() });
     else if (m[11]) {
       const ch = all[0]!, before = s[at - 1] ?? '', after = s[last] ?? '';
       const opens = !SPACE.test(after) && (!MARK.test(after) || SPACE.test(before) || MARK.test(before));
@@ -236,6 +239,7 @@ export function plain(text: string): string {
       case 'name': return '@' + x.s;
       case 'room': return '#' + x.s;
       case 'job': return 'j/' + x.id;
+      case 'image': return `[image${x.alt && `: ${x.alt}`}]`;
       default: return line(x.of);
     }
   }).join('');
@@ -258,10 +262,12 @@ export function excerpt(text: string, n = 280): string {
   return s.length > n ? s.slice(0, n).trimEnd() + '…' : s;
 }
 
-/** The rooms a text names, in order, each once: those its page links. What it quotes as code doesn't count. */
-export function tagsIn(text: string): string[] {
-  const found = new Set<string>();
-  const line = (of: Inline[]): void => of.forEach((x) => (x.t === 'room' ? found.add(x.room) : 'of' in x && line(x.of)));
+/** Goes through everything written on a line, wherever it is. */
+function each(text: string, see: (x: Inline) => void): void {
+  const line = (of: Inline[]): void => of.forEach((x) => {
+    see(x);
+    if ('of' in x) line(x.of);
+  });
   const all = (of: Block[]): void => of.forEach((b) => {
     if (b.t === 'p' || b.t === 'h') line(b.of);
     else if (b.t === 'quote') all(b.of);
@@ -269,5 +275,18 @@ export function tagsIn(text: string): string[] {
     else if (b.t === 'table') [b.head, ...b.rows].forEach((r) => r.forEach(line));
   });
   all(parse(text));
+}
+
+/** The rooms a text names, in order, each once: those its page links. What it quotes as code doesn't count. */
+export function tagsIn(text: string): string[] {
+  const found = new Set<string>();
+  each(text, (x) => x.t === 'room' && found.add(x.room));
+  return [...found];
+}
+
+/** The images of the square that a text shows, each once. */
+export function imagesIn(text: string): string[] {
+  const found = new Set<string>();
+  if (text.includes('/img/')) each(text, (x) => x.t === 'image' && found.add(x.id));
   return [...found];
 }
