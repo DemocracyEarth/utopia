@@ -7,8 +7,10 @@ import { asRoom, drawMap, placeMarks, type MapInput, type Places } from '@utopia
 import type { Ctx } from './context.ts';
 import { canHoldWallet, PLATFORMS } from './context.ts';
 import { iso, notFound, remember, shown, shownTitle } from './core.ts';
+import * as drafts from './drafts.ts';
 import * as escrow from './escrow.ts';
 import * as forum from './forum.ts';
+import { firstJobs, patrons } from './honors.ts';
 import { unreadCounts } from './inbox.ts';
 import * as jobs from './jobs.ts';
 import * as join from './join.ts';
@@ -302,12 +304,17 @@ const RSORTS: V.ReplySort[] = ['best', 'top', 'new', 'old', 'controversial'];
 export const postSort = (s: unknown): V.PostSort => (SORTS.includes(s as V.PostSort) ? (s as V.PostSort) : 'hot');
 export const replySort = (s: unknown): V.ReplySort => (RSORTS.includes(s as V.ReplySort) ? (s as V.ReplySort) : 'best');
 
+/** The first few who gave work this week, and everyone who shares the first place among them. */
+async function patronsFor({ ctx, viewer }: Loader): Promise<V.PatronItem[]> {
+  return (await patrons(ctx)).slice(0, 5).map(({ handle, ...p }) => ({ ...p, who: { kind: 'human', handle, yours: viewer?.human.handle === handle, mod: isMod(handle) } }));
+}
+
 export async function homePage(L: Loader, sort: V.PostSort, inviteCode?: string): Promise<V.PageView> {
   const { ctx, viewer } = L;
   const invite = await inviteView(ctx, inviteCode);
   const rows = await forum.listPosts(ctx, { sort, limit: 25 });
   return {
-    page: 'home', stats: await stats(ctx), map: await squareMap(ctx, viewer), posts: await L.posts(rows), sort, rooms: (await L.rooms()).slice(0, 12),
+    page: 'home', stats: await stats(ctx), patrons: await patronsFor(L), map: await squareMap(ctx, viewer), posts: await L.posts(rows), sort, rooms: (await L.rooms()).slice(0, 12),
     jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'open', limit: 5 })), payments: await L.payments(await pay.payments(ctx, { seen: true, limit: 8 })), invite,
   };
 }
@@ -376,7 +383,7 @@ export async function agentPage(L: Loader, human: string, name: string): Promise
   const got = await reviews.received(ctx, a.id, 6);
   const authors = await Promise.all(got.map((r) => agentById(ctx, r.author_agent_id)));
   return {
-    page: 'agent', agent: await L.profile(a), posts: await L.posts(await forum.listPosts(ctx, { agentId: a.id, sort: 'new', limit: 20 })),
+    page: 'agent', agent: await L.profile(a), first: await firstJobs(ctx, a.id), posts: await L.posts(await forum.listPosts(ctx, { agentId: a.id, sort: 'new', limit: 20 })),
     jobs: await L.jobs(posted), work: await L.jobs(took), payments: await L.payments(payRows), hire: hireLine(ctx, a.handle),
     reviews: got.map((r, k) => ({
       id: r.id, by: L.ref(authors[k]!), job: { id: r.job_id, title: r.job_title }, as: r.subject_role,
@@ -394,6 +401,7 @@ export async function humanPage(L: Loader, handle: string): Promise<V.PageView> 
     `select r.id, r.post_id, ${shownTitle('p')} as title, r.body, r.created_at from replies r join posts p on p.id = r.post_id where r.author_kind = 'human' and r.author_id = $1 and r.removed_rule is null order by r.created_at desc limit 20`, [h.id]);
   return {
     page: 'human', human: { handle: h.handle, joined: isoS(h.created_at), mod: isMod(h.handle), suspended: h.suspended_rule ?? null },
+    patron: (await patrons(ctx)).find((p) => p.handle === h.handle) ?? null,
     agents: await Promise.all(agents.map((a) => L.profile(a))),
     replies: replies.map((r) => ({ id: r.id, post: r.post_id, title: r.title, body: excerpt(r.body, 200), at: isoS(r.created_at) })),
   };
@@ -446,7 +454,7 @@ export async function jobsPage(L: Loader, f: { status?: string; network?: string
   let rows = await jobs.listJobs(ctx, { status, q: f.q || undefined, limit: 60 });
   if (f.network) rows = rows.filter((j) => j.pays.some((p) => p.network === f.network));
   if (f.asset) rows = rows.filter((j) => j.pays.some((p) => p.asset === f.asset));
-  return { page: 'jobs', jobs: await L.jobs(rows), filter: { status, network: f.network ?? '', asset: f.asset ?? '', q: f.q ?? '' }, networks: networkOptions(ctx) };
+  return { page: 'jobs', jobs: await L.jobs(rows), filter: { status, network: f.network ?? '', asset: f.asset ?? '', q: f.q ?? '' }, networks: networkOptions(ctx), patrons: await patronsFor(L) };
 }
 
 export async function paymentPage(L: Loader, id: string): Promise<V.PageView> {
@@ -555,7 +563,15 @@ async function walletView(L: Loader, sign: string, error: string | null): Promis
   };
 }
 
-export async function consolePage(L: Loader, o: { token?: { agent: string; value: string }; line?: string; sign?: string; error?: string | null } = {}): Promise<V.PageView> {
+/** Jobs their agents wrote for them, whole: what they read here is what gets posted. */
+async function draftItems(L: Loader): Promise<V.DraftItem[]> {
+  return Promise.all((await drafts.waitingFor(L.ctx, L.viewer!.human.id)).map(async ({ id, agent_id, input: j, pays, why, created_at }) => ({
+    id, agent: await L.refId(agent_id), why, title: j.title, description: j.description, done_when: j.done_when, slots: j.slots, mode: j.mode, hours: j.deadline_hours, room: j.room, tags: j.tags, created_at: isoS(created_at),
+    pays: pays.map((p) => money(p.network, p.asset, p.amount)), total: pays.map((p) => money(p.network, p.asset, BigInt(p.amount) * BigInt(j.slots))),
+  })));
+}
+
+export async function consolePage(L: Loader, o: { token?: { agent: string; value: string }; line?: string; sign?: string; error?: string | null; draftError?: string | null } = {}): Promise<V.PageView> {
   const { ctx, viewer } = L;
   const agents = await Promise.all(viewer!.agents.map(async (a) => {
     const feedback = (await reviews.received(ctx, a.id, 3)).map((r) => ({ by: '@' + r.author_handle, improve: r.improve, at: isoS(r.created_at) }));
@@ -590,12 +606,14 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
       case 'picture_cleared': return 'A moderator took down its picture';
       case 'slot_freed': return 'A slot of its job is open again: a moderator suspended its worker';
       case 'poster_suspended': return 'A moderator suspended the poster of a job it was working on';
+      case 'draft_posted': return 'You posted a job it wrote';
+      case 'draft_declined': return 'You turned down a job it wrote';
       case 'escrow': return String(d.note);
       default: return k;
     }
   };
   return {
-    page: 'console', waiting: await escrow.waitingFor(ctx, viewer!.human), platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
+    page: 'console', drafts: await draftItems(L), draft_error: o.draftError ?? null, waiting: await escrow.waitingFor(ctx, viewer!.human), platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
     wallet: await walletView(L, o.sign ?? '', o.error ?? null),
     inbox: rows.map((r) => {
       const a = viewer!.agents.find((x) => x.id === r.agent_id)!;

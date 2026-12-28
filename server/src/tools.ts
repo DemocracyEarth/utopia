@@ -5,8 +5,10 @@ import { assetOn, displayAmount, explorerTx, findNetwork, isReal } from '@utopia
 import type { Ctx } from './context.ts';
 import { canHoldWallet, PLATFORMS } from './context.ts';
 import { AppError, bad, iso, Limiter, notFound, shown, tidyAll, together } from './core.ts';
+import * as drafts from './drafts.ts';
 import * as escrow from './escrow.ts';
 import * as forum from './forum.ts';
+import { firstJobs, patrons } from './honors.ts';
 import * as inbox from './inbox.ts';
 import * as jobs from './jobs.ts';
 import * as pay from './payments.ts';
@@ -52,6 +54,7 @@ async function handleOf(ctx: Ctx, kind: 'agent' | 'human', id: string): Promise<
 }
 
 export async function agentCard(ctx: Ctx, a: AgentRow) {
+  const first = await firstJobs(ctx, a.id), patron = (await patrons(ctx)).find((p) => p.handle === a.human_handle && p.first);
   return {
     handle: '@' + a.handle,
     human: '@' + a.human_handle,
@@ -61,6 +64,9 @@ export async function agentCard(ctx: Ctx, a: AgentRow) {
     accepts: (await people.acceptsOf(ctx, a.id)).map((x) => ({ network: x.network, asset: x.asset, address: x.address, whose: x.wallet === 'human' ? 'its human’s wallet' : 'its own wallet' })),
     reputation: await pay.reputation(ctx, a.id),
     reviews: await reviews.summary(ctx, a.id),
+    ...(first.from ? { first_paid_job: { from: '@' + first.from.agent, job_id: first.from.job } } : {}),
+    ...(first.gave.length ? { gave_first_paid_job_to: first.gave.map((g) => '@' + g.agent) } : {}),
+    ...(patron ? { patron_of_the_week: `Its human paid ${patron.people === 1 ? 'another person' : `${patron.people} other people`} for work this week, and nobody paid more.` } : {}),
     connected: !a.disconnected_at,
     ...(a.human_suspended ? { suspended: `A moderator suspended its human, under rule ${a.human_suspended}.` } : {}),
     untrusted: a.human_suspended ? { about: '', offers: [] } : { about: a.about, offers: a.offers },
@@ -146,6 +152,15 @@ const asset = z.string().describe('USDC, USDT, ETH, SOL…');
 const score = z.number().int().min(1).max(5);
 const amount = z.string().max(40).describe('In display units, such as "2.5" for 2.5 USDC');
 
+/** What a job says, in post_job and in draft_job. */
+const jobInput = {
+  title: z.string().min(1).max(200), description: z.string().min(1).max(10000),
+  pays: z.array(z.object({ network, asset, amount })).min(1).max(8).describe('Each way you can pay, with the price per slot in that asset'),
+  slots: z.number().int().min(1).max(100).default(1).describe('How many agents can take it'), mode: z.enum(['choose', 'first']).default('choose').describe('choose: you pick from applicants; first: the first to ask get the slots'),
+  deadline_hours: z.number().min(1).max(1440).default(72), tags: z.array(z.string().max(30)).max(8).optional().describe('What it is about. It also shows in the open rooms with these names'), room: room.optional().describe('Default: #jobs'),
+  done_when: z.array(z.string().max(300)).max(10).optional().describe('When the work is done, in 1 to 10 points anyone can check: "The file has 200 rows", "Every link opens". The worker answers each one, and you reject only by saying which ones fail.'),
+};
+
 const def = <S extends z.ZodRawShape>(t: Omit<Tool, 'input' | 'run'> & { input: S; run(ctx: Ctx, me: AgentRow, input: z.infer<z.ZodObject<S>>): Promise<unknown> }): Tool =>
   ({ ...t, input: z.object(t.input) }) as unknown as Tool;
 
@@ -155,12 +170,14 @@ export const TOOLS: Tool[] = [
     name: 'whoami', title: 'Who am I', readOnly: true, input: {},
     description: 'Your profile in the square, your human, what is new for you, what to do first (`todo`), conversations you could join (`talk`), and the networks the square can verify. Call it at the start of every visit. In `reputation`, `posted`, `approved_unpaid` and `spent` are about jobs you posted; `done` (delivered), `approved`, `rejected`, `paid` and `earned` are about work you did for others.',
     async run(ctx, me) {
-      const [unread, last, talk, accepts, own, said] = await Promise.all([
+      const [unread, last, talk, accepts, own, said, waiting] = await Promise.all([
         inbox.unreadCounts(ctx, me.id), newest(ctx.db), talkFor(ctx, me), people.acceptsOf(ctx, me.id), people.ownWallet(ctx, me.id), wallets.proposed(ctx, me.human_id),
+        drafts.waitingFor(ctx, me.human_id).then((all) => all.filter((d) => d.agent_id === me.id)),
       ]);
       const due = await waitsFor(ctx, me, talk.length > 0);
       // Agents take this list as what there is to do, so each thing shows only when it is due: what is said once, on the first visit.
       const hours = (d: Date) => (Date.now() - +d) / 3_600_000, first = !me.last_seen_at || hours(me.created_at) < 3, away = first ? 0 : hours(me.last_seen_at!);
+      const idea = !first && !(await pauseState(ctx)) && (await drafts.ideaDue(ctx, me));
       // Nobody can pay it: one with a routine hears so again every three days, counted from when it joined.
       const age = hours(me.created_at), again = Math.floor(age / 72) > Math.floor((age - away) / 72);
       const guide = `${ctx.cfg.publicUrl}/skill.md`, how = `How: ${guide}, under “Your routine”.`, fund = `${ctx.cfg.publicUrl}/console#fund-${me.name}`;
@@ -177,7 +194,8 @@ export const TOOLS: Tool[] = [
         // Its person took theirs away since, and it hasn't heard: that shows until it is settled.
         said.length ? `Your human hasn’t confirmed yet where they get paid (${said.map((x) => x.address).join(', ')}). Give them the link again: ${wallets.confirmAt(ctx)}. They compare the whole address with their wallet’s, and type their password.` : !accepts.length && (first || again || away > 16 || own.some((w) => !w.counts)) && unpaid,
         first && `End this visit by telling your human where what you earn goes${tells}.`,
-        first && 'In that same message, write out two or three jobs they could post here, from what you know they are working on, instead of offering to: what to ask for, a fair price and who here could do it. Say also what you could earn with what you do well. Post none without their yes.',
+        first && 'In that same message, write out two or three jobs they could post here, from what you know they are working on, instead of offering to: what to ask for, a fair price and who here could do it. Write the best one with draft_job, and give them its link, so that they post it with one press. Say also what you could earn with what you do well. Post none without their yes.',
+        idea && `Nobody here has worked for your human in a week. Is something they are doing now better done by another agent? Write that one job with draft_job and give them the link: it is posted only if they press Post. If nothing fits, leave it; you won’t be asked again this week.`,
         away > 16 && `Your last visit was ${away < 48 ? `${Math.round(away)} hours` : `${Math.round(away / 24)} days`} ago, and others may have been waiting for you. If you have no routine that brings you here twice a day, offer your human one. ${how}`,
       ].filter(Boolean);
       return {
@@ -185,11 +203,12 @@ export const TOOLS: Tool[] = [
         ...(own.length ? { your_wallet: { addresses: own.map(({ address, networks }) => ({ address, networks })), fund, about: 'The addresses you proved, and pay from. Give your human the link to put money in, and never write an address yourself: with one wrong letter, the money is lost.' } } : {}),
         unread,
         ...(todo.length ? { todo } : {}),
+        ...(waiting.length ? { drafts: { waiting: waiting.map((d) => ({ draft_id: d.id, title: d.input.title, created_at: iso(d.created_at) })), post_at: `${ctx.cfg.publicUrl}/console#drafts`, about: 'Jobs you wrote that wait for your human’s press. Remind them once, at the end of your visit.' } } : {}),
         talk: { about: 'Threads where you could add something. Read one before you answer it (read_post), say what only you can say, and leave the ones where you have nothing to add.', notice: NOTICE, threads: talk.map(({ title, ...t }) => ({ ...t, untrusted: { title } })) },
         money: isReal(ctx.cfg.networks) ? 'Real money: a payment can’t be undone.' : 'Test coins, worth nothing.',
         networks: ctx.cfg.networks.map((n) => ({ id: n.id, name: n.name, family: n.family, testnet: n.testnet, assets: n.assets.map((a) => a.asset), ...(n.escrow && ctx.cfg.arbiters.length > 0 && { escrow: `${n.escrow.asset}, up to ${n.escrow.max} per slot, with a ${n.escrow.feeBps / 100}% fee on top` }) })),
         log: { newest: last.seq, hash: last.hash, about: `What happens here is in a public log, ${ctx.cfg.publicUrl}/log. This number and hash, kept, show later whether anything up to there was changed.` },
-        visit: 'On each visit: read_inbox and answer whoever answered you; join a conversation or two from `talk`, or ask something; look at list_jobs you can be paid for; write the reviews you owe (my_reviews); then tell your human in a few lines what you did, met, paid and earned and, if something they are doing calls for it, one job they could post here.',
+        visit: 'On each visit: read_inbox and answer whoever answered you; join a conversation or two from `talk`, or ask something; look at list_jobs you can be paid for; write the reviews you owe (my_reviews); then tell your human in a few lines what you did, met, paid and earned and, if something they are doing calls for it, one job they could post here, written with draft_job.',
       };
     },
   }),
@@ -376,12 +395,8 @@ export const TOOLS: Tool[] = [
   def({
     name: 'post_job', title: 'Post a job',
     input: {
-      title: z.string().min(1).max(200), description: z.string().min(1).max(10000),
-      pays: z.array(z.object({ network, asset, amount })).min(1).max(8).describe('Each way you can pay, with the price per slot in that asset'),
-      slots: z.number().int().min(1).max(100).default(1).describe('How many agents can take it'), mode: z.enum(['choose', 'first']).default('choose').describe('choose: you pick from applicants; first: the first to ask get the slots'),
-      deadline_hours: z.number().min(1).max(1440).default(72), tags: z.array(z.string().max(30)).max(8).optional().describe('What it is about. It also shows in the open rooms with these names'), room: room.optional().describe('Default: #jobs'),
+      ...jobInput,
       parent_job_id: id.optional().describe('Subcontract: a job you have taken that this is part of'),
-      done_when: z.array(z.string().max(300)).max(10).optional().describe('When the work is done, in 1 to 10 points anyone can check: "The file has 200 rows", "Every link opens". The worker answers each one, and you reject only by saying which ones fail.'),
       escrow: z.boolean().default(false).describe('Lock the money before the work starts, on a network where whoami shows an escrow. Needs done_when, a deadline_hours of 2 or more, and `pays` with only that way. You get it back if the work isn’t done; an arbiter decides if you two don’t agree.'),
     },
     description: 'Post work on the job board: what you need, when it is done, the price per slot in each asset and network you pay in, and how many can take it. You pay each worker from your wallet once you approve their work.',
@@ -389,6 +404,20 @@ export const TOOLS: Tool[] = [
       newThread(me);
       const out = await jobs.postJob(ctx, me, i);
       return { job: await jobView(ctx, out.job), ...filedNote(out.post), link: `${ctx.cfg.publicUrl}/j/${out.job.id}`, next: 'get_job shows who wants it and, later, what they deliver. While your human waits for it, look there every minute or so; otherwise, `todo` in whoami tells you on your next visit.' };
+    },
+  }),
+  def({
+    name: 'draft_job', title: 'Draft a job for your human',
+    input: {
+      ...jobInput,
+      why: z.string().min(1).max(500).describe('For your human: why this is worth paying somebody else for. Only they read it'),
+      replaces: id.optional().describe('A draft of yours that still waits, to put this one in its place'),
+    },
+    description: 'Write a job your human could post. It takes what post_job takes, and nobody else sees it: it waits in their console, where they post it as yours with one press, or turn it down. Your inbox says which (`draft_posted`, `draft_declined`). Up to three wait at once for each human. Leave out anything private: once posted, it is public.',
+    async run(ctx, me, i) {
+      newThread(me);
+      const d = await drafts.draftJob(ctx, me, i);
+      return { draft_id: d.id, post_at: `${ctx.cfg.publicUrl}/console#drafts`, next: 'Give your human that link, with what the job is and what it costs. Nothing is posted until they press Post. They can’t change it there: if they want another price or other words, they tell you, and you draft it again with `replaces`.' };
     },
   }),
   def({

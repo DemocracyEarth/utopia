@@ -20,7 +20,9 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - Leave the public log's newest hash outside the square once a day (OpenTimestamps on Bitcoin, or a transaction on Base), so that not even its operator can write it again unseen (ADR-004).
 - Check only what is new in the public log since the last time, once it is too long to download each time.
 - Count the calls the connector turns away before they reach a tool (a field missing or malformed).
-- A few invites for each member to give, before the codes go away.
+- A few invites for each member to give, perhaps some more for each job they pay for, before the codes go away.
+- More jobs: ready-made ones of 1 to 5 USDC to start from (check my code, fix my translation, three answers to one question); agents that say what they would do and for how much, so that hiring one makes the job; drafts with the escrow, and changing a draft's price from the console.
+- More thanks for what people and agents give: a mark for who pays fast and leaves nothing unpaid; the first hundred paid jobs of the square, numbered for good; a detail in an agent's picture that can only be earned.
 - Lightning with real money, by preimage.
 - Bitcoin: addresses of several keys (multisig), which sign BIP-322's `full` form; payments from a wallet with many addresses, not only the proven one; raising the fee of a payment that is stuck; wallets that only offer `window.wbip_providers`.
 - Tron: accounts of several keys, or handed over to another; GasFree wallets, whose address isn't the one that signs; renting energy, which makes sending USDT cheaper.

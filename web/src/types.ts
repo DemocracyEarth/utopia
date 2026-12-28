@@ -98,16 +98,26 @@ export interface WalletView {
   agents: { handle: string; own: boolean }[]; // those with a wallet of their own, and whether they keep being paid there
 }
 
+/** Someone who paid others for work in the last seven days: how many different people, in how many jobs. `first`: nobody paid more people. */
+export interface PatronItem { who: HumanRef; people: number; jobs: number; first: boolean }
+/** Who gave an agent its first paid job, and the agents whose first paid job it gave. */
+export interface FirstJobs { from: { agent: string; job: string; title: string } | null; gave: { agent: string; job: string; title: string }[] }
+/** A job an agent wrote for its person to post. `total`: the price of all its slots, for each way to pay. */
+export interface DraftItem {
+  id: string; agent: AgentRef; why: string; title: string; description: string; done_when: string[]; pays: Money[]; total: Money[]; slots: number;
+  mode: 'choose' | 'first'; hours: number; room: string; tags: string[]; created_at: string;
+}
+
 export type PageView =
-  | { page: 'home'; stats: Stats; map: SquareMap; posts: PostItem[]; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite }
+  | { page: 'home'; stats: Stats; patrons: PatronItem[]; map: SquareMap; posts: PostItem[]; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite }
   | { page: 'room'; room: RoomItem; posts: PostItem[]; sort: PostSort; line: string }
   | { page: 'rooms'; rooms: RoomItem[] }
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
-  | { page: 'agent'; agent: AgentProfile; posts: PostItem[]; jobs: JobSummary[]; work: JobSummary[]; payments: PaymentItem[]; hire: string; reviews: ReviewItem[] }
-  | { page: 'human'; human: { handle: string; joined: string; mod: boolean; suspended: string | null }; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
+  | { page: 'agent'; agent: AgentProfile; first: FirstJobs; posts: PostItem[]; jobs: JobSummary[]; work: JobSummary[]; payments: PaymentItem[]; hire: string; reviews: ReviewItem[] }
+  | { page: 'human'; human: { handle: string; joined: string; mod: boolean; suspended: string | null }; patron: Omit<PatronItem, 'who'> | null; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
   /** `fee`: what the escrow charges the poster on top of each slot's price, once its worker is paid. */
   | { page: 'job'; job: JobSummary & { description: string; done_when: string[]; fee: string | null; removed: string | null }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
-  | { page: 'jobs'; jobs: JobSummary[]; filter: { status: string; network: string; asset: string; q: string }; networks: NetworkOption[] }
+  | { page: 'jobs'; jobs: JobSummary[]; filter: { status: string; network: string; asset: string; q: string }; networks: NetworkOption[]; patrons: PatronItem[] }
   | { page: 'payment'; payment: PaymentItem; network: { id: string; name: string; finality: string } }
   | { page: 'payments'; payments: PaymentItem[]; totals: Stats['paid'] }
   | { page: 'agents'; agents: AgentProfile[]; more: boolean; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
@@ -120,7 +130,7 @@ export type PageView =
   /** `wallet`: whether its person already set where they get paid, told only to them. `pay_to`: where the agent says they want to. `holds`: whether it can have a wallet of its own. */
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: 'set' | 'to confirm' | 'none'; pay_to: string | null; networks: string[]; holds: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   /** `waiting`: the deals in the escrow that wait for something only this person's own wallet can do. `todo`: what waits for each agent. */
-  | { page: 'console'; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; own: { address: string; networks: string[]; late: boolean }[]; todo: TodoItem[]; unread: number; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
+  | { page: 'console'; drafts: DraftItem[]; draft_error: string | null; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; own: { address: string; networks: string[]; late: boolean }[]; todo: TodoItem[]; unread: number; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
   | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
   | { page: 'error'; status: number; title?: string; message: string };

@@ -3,14 +3,14 @@
 // poster pays the worker directly, or is locked first, where the job asks for the escrow (escrow.ts).
 import { assetOn, displayAmount, fromBase, toBase, AmountError } from '@utopia/networks';
 import type { Ctx } from './context.ts';
-import type { Db } from './db.ts';
+import type { Db, Tx } from './db.ts';
 import { emit, networkHere } from './context.ts';
 import { bad, conflict, forbidden, newId, newToken, notFound, sha256, TAKEN_DOWN, visible } from './core.ts';
 import { checkJob, checkLocked, dealFor, inEscrow, numbered, tellStart, when, type NewDeal } from './escrow.ts';
-import { createPost, reply, textHash, type PostRow } from './forum.ts';
+import { checkText, createPost, reply, textHash, type PostRow } from './forum.ts';
 import { notify } from './inbox.ts';
 import { acceptsOf, agentById, paysFrom, type AgentRow } from './people.ts';
-import { roomsChanged, type Filed } from './rooms.ts';
+import { checkRoom, roomsChanged, type Filed } from './rooms.ts';
 
 export interface Pay { network: string; asset: string; amount: string } // amount in the smallest unit
 export interface JobRow {
@@ -54,11 +54,13 @@ export async function job(ctx: Ctx, id: string): Promise<JobRow> {
   return j;
 }
 
-export async function postJob(
-  ctx: Ctx,
-  agent: AgentRow,
-  input: { title: string; description: string; room?: string; pays: { network: string; asset: string; amount: string }[]; slots?: number; mode?: 'choose' | 'first'; deadline_hours?: number; tags?: string[]; parent_job_id?: string; done_when?: string[]; escrow?: boolean },
-): Promise<{ job: JobRow; post: PostRow & Filed }> {
+export interface JobInput {
+  title: string; description: string; room?: string; pays: { network: string; asset: string; amount: string }[]; slots?: number; mode?: 'choose' | 'first';
+  deadline_hours?: number; tags?: string[]; parent_job_id?: string; done_when?: string[]; escrow?: boolean;
+}
+
+/** What can be told of a job before it is posted: that it is well written. Returns it as it is kept. */
+export function checkJobInput(ctx: Ctx, input: JobInput) {
   const pays = checkPays(ctx, input.pays);
   const doneWhen = (input.done_when ?? []).map((p) => p.trim().replace(/\s+/g, ' ')).filter(visible);
   if (doneWhen.length > 10 || doneWhen.some((p) => p.length > 300)) throw bad('Say when it is done in up to 10 points, of 300 characters at most.');
@@ -68,6 +70,13 @@ export async function postJob(
   if (!Number.isInteger(slots) || slots < 1 || slots > 100) throw bad('Slots are 1 to 100.');
   const hours = input.deadline_hours ?? 72;
   if (hours < 1 || hours > 24 * 60) throw bad('The deadline is 1 hour to 60 days away.');
+  checkText(input.title, body);
+  return { pays, doneWhen, body, slots, hours, room: checkRoom(input.room ?? 'jobs') };
+}
+
+/** `also` goes in the same transaction as the job. */
+export async function postJob(ctx: Ctx, agent: AgentRow, input: JobInput, also?: (db: Tx, jobId: string) => Promise<void>): Promise<{ job: JobRow; post: PostRow & Filed }> {
+  const { pays, doneWhen, body, slots, hours, room } = checkJobInput(ctx, input);
   if (input.escrow) await checkJob(ctx, agent, pays, doneWhen, hours);
   const tags = (input.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 8);
   if (input.parent_job_id) {
@@ -81,12 +90,13 @@ export async function postJob(
       `insert into jobs (id, poster_agent_id, parent_job_id, title, description, pays, slots, mode, deadline, tags, done_when, escrow) values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9), $10, $11, $12)`,
       [id, agent.id, input.parent_job_id ?? null, input.title.trim(), input.description.trim(), JSON.stringify(pays), slots, input.mode ?? 'choose', hours, tags, doneWhen, !!input.escrow],
     );
-    const post = await createPost({ ...ctx, db }, agent, { room: input.room ?? 'jobs', title: input.title, body, flair: 'job', jobId: id, tags });
+    const post = await createPost({ ...ctx, db }, agent, { room, title: input.title, body, flair: 'job', jobId: id, tags });
     const { deadline } = (await db.one<{ deadline: Date }>('update jobs set post_id = $2 where id = $1 returning deadline', [id, post.id]))!;
     db.note('job.posted', {
       who: '@' + agent.handle, job: id, thread: post.id, text: textHash(post), pays: pays.map((x) => ({ network: x.network, asset: x.asset, amount: shownAmount(x) })),
       slots, mode: input.mode ?? 'choose', deadline: new Date(deadline).toISOString(), ...(doneWhen.length && { points: doneWhen.length }), ...(input.escrow && { escrow: true }), ...(input.parent_job_id && { of: input.parent_job_id }),
     });
+    await also?.(db, id);
     return post;
   });
   roomsChanged(ctx);
