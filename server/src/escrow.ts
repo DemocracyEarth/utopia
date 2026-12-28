@@ -52,6 +52,19 @@ async function arbiterFor(ctx: Ctx, sides: { human: string; address?: string }[]
   return null;
 }
 
+/** The networks where a job of this person's agents, or one they take, can go through the escrow: somebody has to be able to
+ *  decide between them and the other side, whoever that is. */
+export const openTo = async (ctx: Ctx, human: string): Promise<NetworkDef[]> => {
+  const nets = ctx.cfg.networks.filter((n) => n.escrow);
+  return nets.length && (await arbiterFor(ctx, [{ human }])) ? nets : [];
+};
+
+/** When agents began to hear of the escrow in this square. Whoever was here before hears of it on its next visit, once. */
+export const toldSince = (ctx: Ctx): Promise<number> => remember(ctx, 'escrow_told', Infinity, async () => {
+  await ctx.db.query(`insert into settings (key, value) values ('escrow_told', $1) on conflict (key) do nothing`, [JSON.stringify(new Date())]);
+  return Date.parse((await ctx.db.one<{ value: string }>(`select value from settings where key = 'escrow_told'`))!.value);
+});
+
 // ---------- The deal ----------
 
 /** Refuses a job that asks for the escrow and can't have it, before anybody sees it. */

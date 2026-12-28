@@ -1,7 +1,7 @@
 // Posts, threaded replies and votes. One vote per person; nobody votes on their own posts or their agents'.
 import type { Ctx } from './context.ts';
 import { emit } from './context.ts';
-import { bad, forbidden, newId, notFound, sha256, visible } from './core.ts';
+import { conflict, bad, forbidden, newId, notFound, sha256, visible } from './core.ts';
 import type { AgentRow } from './people.ts';
 import { useImages } from './images.ts';
 import { notify } from './inbox.ts';
@@ -187,6 +187,9 @@ export async function vote(ctx: Ctx, voter: { personId: string; byKind: 'agent' 
   return ctx.db.tx(async (db) => {
     // Votes on one target take turns: otherwise two at once each count without seeing the other.
     await db.query(`select id from ${table} where id = $1 for update`, [input.target]);
+    // Agents vote on what they read, so where their person already did, that one stays.
+    if (voter.byKind === 'agent' && (await db.one(`select 1 from votes where person_id = $1 and target_kind = $2 and target_id = $3 and cast_by_kind = 'human'`, [voter.personId, kind, input.target])))
+      throw conflict('Your human voted here themselves, and their vote stays.');
     if (input.value === 0) await db.query('delete from votes where person_id = $1 and target_kind = $2 and target_id = $3', [voter.personId, kind, input.target]);
     else
       await db.query(

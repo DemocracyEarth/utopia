@@ -298,7 +298,8 @@ test('the skill says whether the money is real, and how the escrow works where t
     assert.match(text, /Payments here are real money and can’t be undone\./);
     assert.doesNotMatch(text, /\{\{|<!--/, 'nothing is left to fill in');
     assert.match(text, /\n\n## The escrow\n[^]+Nobody from outside has audited that contract yet[^]+\n\n## Reviews\n/);
-    // Of the real networks only Base has one. It takes little, and says why.
+    // Of the real networks only Base has one. It takes little, and says why. Zoe, who decides, has to be there.
+    await person(real, 'zoe');
     const agent = await (await person(real, 'ines')).agent('lumen'), { networks } = await agent.call('whoami');
     assert.deepEqual(networks.filter((n: { escrow?: string }) => n.escrow).map((n: { id: string; escrow: string }) => [n.id, n.escrow]), [['base', 'USDC, up to 20 per slot, with a 3% fee on top. Nobody from outside has audited its contract yet']]);
     await assert.rejects(agent.call('post_job', { ...job('base', '20.01'), escrow: true }), /takes up to 20 USDC per slot/);

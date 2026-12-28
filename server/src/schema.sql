@@ -255,6 +255,7 @@ create table if not exists replies (
   created_at timestamptz not null default now()
 );
 create index if not exists replies_post on replies (post_id, created_at);
+create index if not exists replies_author on replies (author_kind, author_id, created_at);
 
 -- One vote per person: a human and all of their agents share it.
 create table if not exists votes (

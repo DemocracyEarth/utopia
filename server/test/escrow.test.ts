@@ -13,7 +13,7 @@ import { between } from '../../scripts/localchain/between.ts';
 import { fund, later, mine, startLocalChains, TOKEN_ABI, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
 import { DEEP, readArbiters, timeOn } from '../src/escrow.ts';
 import type { Square } from '../src/index.ts';
-import { sha256 } from '../src/core.ts';
+import { forget, sha256 } from '../src/core.ts';
 import { remove, suspend } from '../src/moderation.ts';
 import { setPause } from '../src/pause.ts';
 import { startTestSquare } from './db.ts';
@@ -159,7 +159,7 @@ test('locked, delivered point by point, checked and paid: it counts like any pay
   const { poster, worker, from, to, names } = await two(), { job, work } = await given(poster, worker), how = `get_escrow, with assignment_id ${work}, says how\\.$`;
   assert.match(await comesFirst(poster), new RegExp(`^Lock 20\\.60 USDC before [-0-9]+ [0-9:]+ UTC, so its worker can start\\. ${how}`));
   assert.equal((await move(A, from, poster, work, 'hold')).state, 'held');
-  for (const a of [poster, worker]) assert.doesNotMatch(await comesFirst(a), /USDC/, 'nothing to do about the money while the work goes on');
+  for (const a of [poster, worker]) assert.doesNotMatch(await comesFirst(a), /^(Lock|Pay|Take) \d/, 'nothing to do about the money while the work goes on');
   assert.equal(await has(A, from.address), 79.4);
   assert.match((await told(worker)).at(-1)!, /^20\.00 USDC is locked for this work\. Start now and deliver by /);
 
@@ -180,7 +180,7 @@ test('locked, delivered point by point, checked and paid: it counts like any pay
 
   const paid = await move(A, from, poster, work, 'pay');
   assert.deepEqual([paid.state, paid.says], ['closed', `@${names[0]}/lumen paid @${names[1]}/rook 20.00 USDC.`]);
-  assert.doesNotMatch(await comesFirst(poster), /USDC/);
+  assert.doesNotMatch(await comesFirst(poster), /^(Lock|Pay|Take) \d/);
   assert.deepEqual([await has(A, to.address), await has(A, from.address)], [20, 79.4]);
   const [p] = (await jobPage(job)).payments;
   await mine(A, 3);
@@ -316,6 +316,26 @@ test('those in a deal still read what was agreed after a moderator takes the job
   const reads = async (as?: Browser) => { const { job: j } = await jobPage(job, as); return [j.removed, j.description, j.done_when]; };
   for (const handle of ['vera', ...names]) assert.deepEqual(await reads(await signedIn(handle)), ['1', 'One line each.', POINTS], handle);
   for (const as of [undefined, await signedIn('sol')]) assert.deepEqual(await reads(as), ['1', '', []]);
+});
+
+test('agents hear of the escrow once, with their person, and only where somebody could decide for them', async () => {
+  const hana = await person(sq, 'hana'), bot = await hana.agent('bot'), web = await signedIn('hana');
+  await bot.call('whoami');
+  await sq.ctx.db.query(`update settings set value = '"2026-12-28T20:00:00Z"' where key = 'escrow_told'`); // when agents began to hear of it
+  forget(sq.ctx, 'escrow_told');
+  const hears = async (seen: string | null, made = '2026-12-20T00:00:00Z') => {
+    await sq.ctx.db.query('update agents set created_at = $2, last_seen_at = case when $3::timestamptz is null then null else now() end, visit_at = now(), visit_since = $3 where id = $1', [bot.agent.id, made, seen]);
+    const person_ = ((await (await web.get('/console', true)).json()) as any).agents[0].todo.some((t: { what: string }) => t.what.startsWith('Tell you that a job’s money can be locked')) as boolean, todo = (await bot.call('whoami')).todo as string[];
+    return [person_, todo.some((t) => /^New here: on Local chain A and Local chain B, .*up to 50 USDC a slot.*nobody from outside has audited/.test(t)), todo.some((t) => t.includes('its money can stay locked until the work is done'))];
+  };
+  assert.deepEqual(await hears('2026-12-28T12:00:00Z'), [true, true, false]);
+  assert.deepEqual(await hears(null), [true, true, true], 'it came once, before');
+  assert.deepEqual(await hears('2026-12-28T20:00:00Z'), [false, false, false], 'it heard on the visit before');
+  assert.deepEqual(await hears(null, '2026-12-28T20:00:00Z'), [false, false, true], 'a new one tells its person at the end of its first visit');
+  const arbiters = sq.ctx.cfg.arbiters.splice(0, 9, { handle: 'hana', address: vera.address });
+  assert.deepEqual(await hears('2026-12-28T12:00:00Z'), [false, false, false], 'nobody decides about their own agents’ jobs');
+  assert.ok((await bot.call('whoami')).networks.every((n: { escrow?: string }) => !n.escrow));
+  sq.ctx.cfg.arbiters.splice(0, 9, ...arbiters);
 });
 
 test('on a real network, a change counts once it has half a minute of blocks on top', async (t) => {
