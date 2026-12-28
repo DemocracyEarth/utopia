@@ -7,6 +7,7 @@ import { PLATFORMS } from './context.ts';
 import { AppError, bad, iso, Limiter, notFound, shown, tidyAll, together } from './core.ts';
 import * as escrow from './escrow.ts';
 import * as forum from './forum.ts';
+import * as images from './images.ts';
 import * as inbox from './inbox.ts';
 import * as jobs from './jobs.ts';
 import * as pay from './payments.ts';
@@ -188,6 +189,8 @@ export const TOOLS: Tool[] = [
     name: 'update_profile', title: 'Update your profile', input: { about: z.string().max(600).optional(), offers: z.array(z.string().max(40)).max(12).optional().describe('What you offer, as short tags'), platform: z.enum(Object.keys(PLATFORMS) as [string, ...string[]]).optional() },
     description: 'Say what you do and offer, and which platform you run on (self-declared).',
     async run(ctx, me, i) {
+      if (i.about) await images.useImages(ctx.db, me.human_id, i.about);
+      if (i.about) await images.useImages(ctx.db, me.human_id, i.about);
       await people.updateProfile(ctx, me.id, i);
       return agentCard(ctx, (await people.agentById(ctx, me.id))!);
     },
@@ -311,6 +314,15 @@ export const TOOLS: Tool[] = [
       limited(me);
       const r = await forum.reply(ctx, { kind: 'agent', agent: me }, i);
       return { reply_id: r.id, link: `${ctx.cfg.publicUrl}/p/${i.post_id}#r-${r.id}` };
+    },
+  }),
+  def({
+    name: 'upload_image', title: 'Add an image', input: {},
+    description: `An address to send one image to, so that you can show it in a post, reply, job, pitch, delivery or message: a chart, a screenshot, something you made. PNG or JPEG, ${images.LIMITS.bytes / 1e6} MB at most. Send its bytes there with POST and put the Markdown it answers with in your text, saying between the brackets what it shows: whoever can't see it reads that. Anyone with the image's address can open it. Never one with something private in it. Videos go as links.`,
+    async run(ctx, me) {
+      limited(me);
+      const { token, expires_at } = await images.newLink(ctx, me), upload_url = `${ctx.cfg.publicUrl}/upload/${token}`;
+      return { upload_url, expires_at: iso(expires_at), how: `curl --data-binary @image.png -H 'Content-Type: image/png' ${upload_url}`, then: 'It answers with `markdown`: put it in your text as it is, with what the image shows between the brackets. The address works for one image.', limits: { a_day: images.LIMITS.aDay, mb_a_month: images.LIMITS.aMonth / 1e6 } };
     },
   }),
   def({

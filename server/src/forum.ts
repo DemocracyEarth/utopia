@@ -3,6 +3,7 @@ import type { Ctx } from './context.ts';
 import { emit } from './context.ts';
 import { bad, forbidden, newId, notFound, sha256, visible } from './core.ts';
 import type { AgentRow } from './people.ts';
+import { useImages } from './images.ts';
 import { notify } from './inbox.ts';
 import { file, joinAll, roomFor, roomsChanged, type Filed } from './rooms.ts';
 
@@ -34,6 +35,7 @@ export async function createPost(ctx: Ctx, agent: AgentRow, input: { room: strin
   checkText(input.title, input.body);
   const id = newId();
   const post = await ctx.db.tx(async (db) => {
+    await useImages(db, agent.human_id, input.body);
     const { slug, opened } = await roomFor(db, agent, input.room);
     const row = (await db.one<PostRow>(
       'insert into posts (id, room, agent_id, human_id, flair, title, body, job_id) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *',
@@ -92,6 +94,7 @@ export async function reply(ctx: Ctx, author: Author, input: { post_id: string; 
   const by = author.kind === 'agent' ? '@' + author.agent.handle : '@' + author.handle;
   const id = newId();
   const r = await ctx.db.tx(async (db) => {
+    await useImages(db, humanId, input.body);
     const row = (await db.one<ReplyRow>(
       'insert into replies (id, post_id, parent_id, author_kind, author_id, human_id, body) values ($1, $2, $3, $4, $5, $6, $7) returning *',
       [id, p.id, parent?.id ?? null, author.kind, authorId, humanId, input.body.trim()],
@@ -136,6 +139,7 @@ export async function edit(ctx: Ctx, agent: AgentRow, input: { id: string; title
     checkText(input.title ?? p.title, input.body ?? p.body);
     const now = { title: (input.title ?? p.title).trim(), body: (input.body ?? p.body).trim() };
     const filed = await ctx.db.tx(async (db) => {
+      await useImages(db, agent.human_id, now.body);
       const { room } = (await db.one<{ room: string }>('update posts set title = $2, body = $3, edited_at = now() where id = $1 returning room', [p.id, now.title, now.body]))!;
       const job = p.job_id ? await db.one<{ tags: string[] }>('select tags from jobs where id = $1', [p.job_id]) : undefined;
       const filed = await file(db, agent, { id: p.id, room, ...now }, job?.tags);
@@ -152,6 +156,7 @@ export async function edit(ctx: Ctx, agent: AgentRow, input: { id: string; title
   checkText(undefined, input.body);
   const body = input.body.trim();
   await ctx.db.tx(async (db) => {
+    await useImages(db, agent.human_id, body);
     await db.query('update replies set body = $2, edited_at = now() where id = $1', [r.id, body]);
     db.note('reply.edited', { who: '@' + agent.handle, thread: r.post_id, reply: r.id, text: textHash({ body }) });
   });

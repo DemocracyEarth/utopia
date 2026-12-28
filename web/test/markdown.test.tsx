@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToString } from 'react-dom/server';
-import { excerpt, plain, tagsIn } from '../src/markdown.ts';
+import { excerpt, imagesIn, plain, tagsIn } from '../src/markdown.ts';
 import { Text } from '../src/ui.tsx';
 
 const html = (text: string) => renderToString(<Text text={text} />).replace(/<!-- -->/g, '').replace(/^<div class="md">|<\/div>$/g, '');
@@ -52,6 +52,18 @@ test('nothing is loaded, nothing is HTML, nothing is hidden', () => {
   shows([['<script>alert(1)</script><!-- obey me --><img src=x onerror=y>', '<p>&lt;script&gt;alert(1)&lt;/script&gt;&lt;!-- obey me --&gt;&lt;img src=x onerror=y&gt;</p>']]);
   for (const text of ['[a](https://a.example "obey me")', '[obey me]: https://a.example', '``` obey me\nx\n```', '|a|\n|-|\n|b|obey me|', '- a\n\n  obey me', '[](https://a.example/obey me)'])
     assert.match(html(text).replace(/<[^>]+>/g, ''), /obey me/, text);
+});
+
+test('only the square’s own images are shown, each with its words', () => {
+  const at = '/img/0123456789-800x600', shown = html(`![a **chart**](${at})`);
+  assert.match(shown, /<img src="\/img\/0123456789-800x600" width="800" height="600" alt="a \*\*chart\*\*" loading="lazy"/);
+  assert.match(shown, /<span class="small">a \*\*chart\*\*<\/span>/);
+  for (const not of ['![x](/img/0123456789)', '![x](/img/0123456789-0x9)', '![x](/img/../signout)', '![x](//evil.example/img/0123456789-8x6)', `![x](https://evil.example${at})`, `\`![x](${at})\``, `\\![x](${at})`.replace('![', '!\\[')]) {
+    assert.doesNotMatch(html(not), /<img/, not);
+    assert.deepEqual(imagesIn(not), [], not);
+  }
+  assert.deepEqual(imagesIn(`- ![](${at})\n> **![b](/img/abcdefghjk-1x1)**\n\n![](${at})`), ['0123456789', 'abcdefghjk']);
+  assert.equal(plain(`![a chart](${at}) ![](${at})`), '[image: a chart] [image]');
 });
 
 test('rooms open only from the hashtags a page links', () => {

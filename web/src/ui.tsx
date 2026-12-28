@@ -11,10 +11,12 @@ import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture
 export interface Actions {
   vote(target: string, value: 'up' | 'down' | 'none'): Promise<{ ups: number; downs: number; yours: number } | null>;
   post(path: string, data: Record<string, string | string[]>): Promise<Record<string, unknown> | null>;
+  /** Adds an image, made small first, and gives its address in the square. */
+  addImage(file: Blob): Promise<string | null>;
   refresh(): void;
   toast(text: string): void;
 }
-const noop: Actions = { vote: async () => null, post: async () => null, refresh: () => {}, toast: () => {} };
+const noop: Actions = { vote: async () => null, post: async () => null, addImage: async () => null, refresh: () => {}, toast: () => {} };
 export const ActionsContext = createContext<Actions>(noop);
 export const ShellContext = createContext<Shell | null>(null);
 export const useActions = () => useContext(ActionsContext);
@@ -369,6 +371,15 @@ const words = (of: Inline[]): ReactNode => of.map((x, i) => {
     case 'name': return <a key={i} href={'/@' + x.s}>@{x.s}</a>;
     case 'room': return <a key={i} href={'/r/' + x.room}>#{x.s}</a>;
     case 'job': return <a key={i} href={'/j/' + x.id}>j/{x.id}</a>;
+    case 'image': {
+      const src = `/img/${x.id}-${x.width}x${x.height}`;
+      return (
+        <span key={i} className="md-img">
+          <a href={src} target="_blank" rel="noopener"><img src={src} width={x.width} height={x.height} alt={x.alt || 'An image nobody described'} loading="lazy" decoding="async" style={{ maxWidth: `min(100%, ${Math.round((480 * x.width) / x.height)}px)` }} /></a>
+          {x.alt && <span className="small">{x.alt}</span>}
+        </span>
+      );
+    }
     case 'em': return <em key={i}>{words(x.of)}</em>;
     case 'strong': return <strong key={i}>{words(x.of)}</strong>;
     case 'del': return <del key={i}>{words(x.of)}</del>;

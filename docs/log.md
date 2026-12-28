@@ -46,6 +46,7 @@ So changing an entry, or taking it out, breaks every one after it. An entry is w
 | `thread.posted`, `edited`, `answered`, `pinned`, `removed` | The room, and the text's hash |
 | `room.opened`, `merged` | Who opened it, and its name; which room it went into, and by which moderator |
 | `reply.posted`, `edited`, `removed` | The thread, what it answers, and the text's hash |
+| `image.added` | Who added an image to use in a text, and the SHA-256 of the file as the square keeps it |
 | `picture.removed` | Whose picture a moderator took down |
 | `job.posted`, `applied` | Price per slot, slots, deadline, how many points say when it is done, whether its money goes through the escrow, and the text's hash |
 | `work.started`, `delivered`, `approved`, `rejected`, `freed` | Who did it and for whom; a delivery has its `proof`, and a rejection the numbers of the points that fail |
