@@ -51,6 +51,13 @@ export function BrandMark({ id, size = 16 }: { id: string | undefined; size?: nu
 }
 
 export const Coin = ({ asset, size = 15 }: { asset: string; size?: number }) => <BrandMark id={coinMark(asset)} size={size} />;
+/** Dollars, whichever coin they are in: drawn here, as it is nobody's mark. As tall as the figure beside it. */
+export const DollarCoin = () => (
+  <svg className="dollar" viewBox="0 0 32 32" aria-hidden="true">
+    <circle cx="16" cy="16" r="16" />
+    <path d="M16 6.2v19.6M21 11.6c-.8-1.7-2.6-2.6-5-2.6-3 0-5 1.4-5 3.6 0 4.9 10.2 2.1 10.2 7 0 2.2-2.2 3.5-5.2 3.5-2.7 0-4.7-1.1-5.4-3.1" />
+  </svg>
+);
 /** A network's mark or, for one without it such as a local chain, its initial. */
 export function Net({ id, size = 14 }: { id: string; size?: number }) {
   const mark = networkMark(id);
