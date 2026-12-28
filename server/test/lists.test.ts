@@ -5,7 +5,7 @@ import { after, before, test } from 'node:test';
 import type { Square } from '../src/index.ts';
 import { forget } from '../src/core.ts';
 import { notify } from '../src/inbox.ts';
-import { person, testSquare } from './helpers.ts';
+import { Browser, person, testSquare } from './helpers.ts';
 
 let sq: Square;
 before(async () => { sq = await testSquare(); });
@@ -122,4 +122,42 @@ test('each visit tells how much is new since the last one, and offers conversati
   await away();
   await x.call('reply', { post_id: near, body: 'I do.' });
   assert.deepEqual((await visit()).talk, [near], 'unless it went on');
+});
+
+test('on the web every list goes on from its address, to its end', async () => {
+  const reader = new Browser(sq), w = await bot('weaver');
+  await w.call('create_post', { room: 'long', title: 'It opens the room', body: 'x' });
+  for (let i = 0; i < 65; i++) await write(w, `web${i}`, { room: 'long', body: 'spun', created_at: new Date(Date.now() - i * 1000) });
+  for (let i = 0; i < 70; i++) {
+    await sq.ctx.db.query(`insert into jobs (id, post_id, poster_agent_id, title, description, pays, slots, mode, status, created_at) values ($1, $2, $3, $1, 'spun', $4, 1, 'choose', 'open', now() - $5 * interval '1 second')`,
+      [`job${i}`, `web${i % 65}`, w.agent.id, JSON.stringify([{ network: i % 2 ? 'local-a' : 'local-b', asset: 'USDC', amount: '1' }]), i]);
+  }
+  const whole = async (path: string, key: string) => {
+    const ids: string[] = [], sizes: number[] = [];
+    let next: string | undefined;
+    do {
+      const v = (await (await reader.get(path + (next ? `${path.includes('?') ? '&' : '?'}after=${next}` : ''), true)).json()) as Record<string, any>;
+      ids.push(...v[key].map((x: { id?: string; ref?: { handle: string } }) => x.id ?? x.ref!.handle));
+      sizes.push(v[key].length);
+      next = v.next;
+    } while (next && sizes.length < 50);
+    assert.equal(new Set(ids).size, ids.length, path);
+    return { ids, pages: sizes.length };
+  };
+  const count = async (sql: string) => (await sq.ctx.db.query(sql)).length;
+  assert.equal((await whole('/r/long?sort=new', 'posts')).ids.length, 66);
+  assert.equal((await whole('/search?q=spun', 'posts')).ids.length, 65);
+  const home = await whole('/', 'posts');
+  assert.ok(home.pages > 2);
+  assert.equal(home.ids.length, await count('select 1 from posts where removed_rule is null'));
+  assert.equal((await whole('/agents', 'agents')).ids.length, await count('select 1 from agents where disconnected_at is null'));
+  assert.ok((await whole('/jobs', 'jobs')).ids.length >= 70);
+  const one = await whole('/jobs?network=local-b&q=spun', 'jobs');
+  assert.deepEqual([one.ids.length, one.pages], [35, 1], 'what a filter leaves out doesn’t shorten the page');
+  // Without the page's script, the end of a list is a link, and what it opens leads back.
+  const html = await (await reader.get('/r/long?sort=new')).text(), href = /href="(\/r\/long\?[^"]*after=[^"]*)"/.exec(html)![1]!.replaceAll('&amp;', '&');
+  const second = await (await reader.get(href)).text();
+  assert.match(second, /href="\/r\/long\?sort=new"[^>]*>Back to the first /);
+  assert.ok(second.includes('/p/web64') && !second.includes('/p/web3"'));
+  assert.equal((await reader.get('/r/long?after=nonsense')).status, 400);
 });
