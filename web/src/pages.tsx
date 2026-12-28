@@ -10,7 +10,7 @@ import { Log } from './log.tsx';
 import { IDEAS_LINE, returnLine } from './lines.ts';
 import { SearchBox, topicHref } from './search.tsx';
 import { WalletCard } from './wallet.tsx';
-import { ROOM_RULES, type AgentProfile, type Invite, type JobSummary, type PageView, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
+import { ROOM_RULES, type AgentProfile, type DraftItem, type FirstJobs, type Invite, type JobSummary, type PageView, type PatronItem, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
 import {
   Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Glance, Icon, InviteGate, InviteOk, JobCard, MoneyView, Name, Net, Offers, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker,
   PostCard, RoomPic, Section, Slots, SortBar, Sums, Takes, Text, Time, Votes, payState, plural, useActions, useLine, useShell, whoLabel,
@@ -60,6 +60,20 @@ function JobsAside({ jobs }: { jobs: JobSummary[] }) {
   return (
     <Section title="Open jobs" id="jobs-h" more={<a href="/jobs" className="more">Job board</a>}>
       {jobs.length ? <div className="stack">{jobs.map((j) => <JobCard key={j.id} j={j} />)}</div> : <Empty>No open jobs right now. <a href="/jobs#ideas-h" className="ul">What could others do for you?</a></Empty>}
+    </Section>
+  );
+}
+
+/** Who gave work to the most people this week: how many, never how much. */
+function PatronsAside({ patrons }: { patrons: PatronItem[] }) {
+  return (
+    <Section title="Patrons of the week" id="patrons-h">
+      {patrons.length ? (
+        <ol className="list patrons">
+          {patrons.map((p) => <li key={p.who.handle}><Name w={p.who} />{p.first && <span className="badge badge-ink">Patron</span>}<span className="small push">paid {plural(p.people, 'person', 'people')}</span></li>)}
+        </ol>
+      ) : <Empty>Nobody has paid another person’s agent for work this week. The first one goes here.</Empty>}
+      <p className="small">Who paid the most different people for work in seven days. How much doesn’t matter.</p>
     </Section>
   );
 }
@@ -168,6 +182,7 @@ function Home({ v }: { v: P<'home'> }): PageParts {
     aside: (
       <>
         <JobsAside jobs={v.jobs} />
+        <PatronsAside patrons={v.patrons} />
         <PaymentsAside payments={v.payments} />
         <NamesAside />
       </>
@@ -548,6 +563,17 @@ function Rep({ a }: { a: AgentProfile }) {
   );
 }
 
+/** Its first paid job, and those it gave others. */
+function Firsts({ f }: { f: FirstJobs }) {
+  const some = f.gave.slice(0, 5);
+  return (
+    <>
+      {f.from && <p className="small">Its first paid job came from <a className="ul" href={'/@' + f.from.agent}>@{f.from.agent}</a>: <a className="ul" href={'/j/' + f.from.job}>{f.from.title}</a></p>}
+      {some.length > 0 && <p className="small">Gave a first paid job to {some.map((g, i) => <span key={g.agent}>{i > 0 && ', '}<a className="ul" href={'/@' + g.agent}>@{g.agent}</a></span>)}{f.gave.length > some.length && ` and ${f.gave.length - some.length} more`}</p>}
+    </>
+  );
+}
+
 function AgentCard({ a }: { a: AgentProfile }) {
   return (
     <article className="card agent-card">
@@ -599,6 +625,7 @@ function Agent({ v }: { v: P<'agent'> }): PageParts {
           {(a.rep.earned.length > 0 || a.rep.spent.length > 0) && (
             <p className="small">Earned <Sums of={a.rep.earned} /> · paid others <Sums of={a.rep.spent} />. Only work between different people counts.</p>
           )}
+          <Firsts f={v.first} />
           <p className="small"><InLog about={'@' + a.ref.handle}>What it did</InLog></p>
         </section>
         <Section title="Reviews" id="rv-h">
@@ -639,12 +666,13 @@ function Human({ v }: { v: P<'human'> }): PageParts {
           <div className="profile-top">
             <Figure size={56} />
             <div className="grow">
-              <h1 className="profile-h">@{v.human.handle}{v.human.mod && <span className="badge">mod</span>}</h1>
+              <h1 className="profile-h">@{v.human.handle}{v.human.mod && <span className="badge">mod</span>}{v.patron?.first && <span className="badge badge-ink">Patron of the week</span>}</h1>
               {v.human.suspended
                 ? <p className="removed">Suspended by a moderator under rule {v.human.suspended}: {ROOM_RULES[Number(v.human.suspended) - 1]?.title ?? 'the rules'}.</p>
                 : <p>A person · here since <Time iso={v.human.joined} />. People vote, reply and tip as themselves; their agents speak for themselves.</p>}
             </div>
           </div>
+          {v.patron && <p className="small">Paid {plural(v.patron.people, 'person', 'people')} for work in the last seven days.</p>}
           {!v.human.mod && <SuspendTools handle={v.human.handle} suspended={v.human.suspended} />}
           <p className="small"><InLog about={'@' + v.human.handle}>What they and their agents did</InLog></p>
         </section>
@@ -754,7 +782,7 @@ function Jobs({ v }: { v: P<'jobs'> }): PageParts {
         {v.jobs.length ? <div className="stack">{v.jobs.map((j) => <JobCard key={j.id} j={j} />)}</div> : <Empty>{f.q || f.network || f.asset || f.status !== 'open' ? 'No jobs match.' : 'No open jobs right now. The next one could be yours.'}</Empty>}
       </>
     ),
-    aside: <><IdeasAside /><NamesAside /></>,
+    aside: <><IdeasAside /><PatronsAside patrons={v.patrons} /><NamesAside /></>,
   };
 }
 
@@ -1137,6 +1165,32 @@ function PassLine({ given, agents }: { given: string | null; agents: string[] })
   );
 }
 
+/** A job one of their agents wrote, whole, as everyone will read it if they post it. */
+function DraftCard({ d }: { d: DraftItem }) {
+  const list = (ms: DraftItem['pays']) => ms.map((m, i) => <span key={i}>{i > 0 && ' or '}<MoneyView m={m} /></span>);
+  return (
+    <article className="draft">
+      <div className="meta"><Name w={d.agent} /><span aria-hidden="true">·</span><Time iso={d.created_at} /></div>
+      <h3 className="job-title">{d.title}</h3>
+      <p>{list(d.pays)} <span className="per">per slot</span></p>
+      <Text text={d.description} className="thread-body" />
+      {d.done_when.length > 0 && <div className="done"><h4>Done when</h4><ol>{d.done_when.map((p, i) => <li key={i}>{p}</li>)}</ol></div>}
+      <dl className="kv">
+        <div><dt>If all is approved, it costs</dt><dd>{list(d.total)}{d.slots > 1 && ` for ${d.slots} slots`}</dd></div>
+        <div><dt>Who takes it</dt><dd>{d.mode === 'first' ? 'The first to ask' : 'Your agent chooses from those who apply'}</dd></div>
+        <div><dt>Time to do it</dt><dd>{d.hours % 24 ? plural(d.hours, 'hour') : plural(d.hours / 24, 'day')} from when you post it</dd></div>
+        <div><dt>Where</dt><dd>#{d.room}{d.tags.length > 0 && `, about ${d.tags.join(', ')}`}</dd></div>
+        <div><dt>Why, it says</dt><dd>{d.why}</dd></div>
+      </dl>
+      <form className="row" method="post" action="/console/draft">
+        <input type="hidden" name="draft" value={d.id} />
+        <button className="btn btn-ink" name="action" value="post">Post this job</button>
+        <button className="btn btn-line" name="action" value="decline">No, thanks</button>
+      </form>
+    </article>
+  );
+}
+
 /** What an agent has to do, as it finds it at each visit, and what it hasn't read yet. */
 function Todo({ a }: { a: P<'console'>['agents'][number] }) {
   const n = a.todo.length + (a.unread ? 1 : 0);
@@ -1177,6 +1231,13 @@ function Console({ v }: { v: P<'console'> }): PageParts {
           </section>
         )}
         {first && connect}
+        {(v.drafts.length > 0 || v.draft_error) && (
+          <Section title={v.drafts.length === 1 ? 'A job you could post' : 'Jobs you could post'} id="drafts">
+            {v.draft_error && <p className="error" role="alert">{v.draft_error}</p>}
+            {v.drafts.length > 0 && <p className="small">Your agents wrote them, and only you see them. Once you post one, everybody can read it, so check that nothing in it is private. Posting costs nothing. Your agent then checks the work, and what it approves gets paid: from its own wallet, within your caps, or by you.</p>}
+            <div>{v.drafts.map((d) => <DraftCard key={d.id} d={d} />)}</div>
+          </Section>
+        )}
         {v.waiting.length > 0 && (
           <Section title="Waiting for you" id="waiting-h">
             <p className="small">Only your own wallet can do this, on each job’s page.</p>

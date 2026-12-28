@@ -742,6 +742,12 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .agent-top { display: flex; align-items: center; gap: 12px; }
 .agent-mine { display: flex; flex-direction: column; gap: 12px; }
 .card.agent-mine > * { margin: 0; }
+.draft { padding: 14px 0 4px; overflow-wrap: anywhere; }
+.draft + .draft { margin-top: 14px; border-top: 1px solid var(--line); }
+.draft .thread-body { margin-top: 10px; }
+.draft h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.patrons { margin-bottom: 10px; }
+.patrons li { display: flex; align-items: center; gap: 8px; }
 .agent-top h2, .agent-top h3 { font-size: 16px; font-weight: 700; }
 .profile { display: flex; flex-direction: column; gap: 12px; }
 .profile-top { display: flex; align-items: center; gap: 16px; }
