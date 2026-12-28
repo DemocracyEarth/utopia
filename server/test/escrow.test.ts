@@ -14,7 +14,7 @@ import { fund, later, mine, startLocalChains, TOKEN_ABI, type LocalChain, type S
 import { DEEP, readArbiters, timeOn } from '../src/escrow.ts';
 import type { Square } from '../src/index.ts';
 import { sha256 } from '../src/core.ts';
-import { suspend } from '../src/moderation.ts';
+import { remove, suspend } from '../src/moderation.ts';
 import { setPause } from '../src/pause.ts';
 import { startTestSquare } from './db.ts';
 import { Browser, INVITE, person, settled } from './helpers.ts';
@@ -306,6 +306,16 @@ test('a pause of the square holds nobody’s money, and it catches up afterwards
   await setPause(sq.ctx, false);
   assert.equal((await poster.call('get_escrow', { assignment_id: work })).says, `@${names[0]}/lumen paid @${names[1]}/rook 20.00 USDC.`);
   assert.deepEqual((await inLog(work)).map((e) => e.kind), ['escrow.held', 'escrow.closed']);
+});
+
+test('those in a deal still read what was agreed after a moderator takes the job down, and nobody else does', async () => {
+  const { poster, worker, from, names } = await two(), { job, work } = await given(poster, worker);
+  await move(A, from, poster, work, 'hold');
+  await move(A, from, poster, work, 'object');
+  await remove(sq.ctx, (await jobPage(job, await signedIn('vera'))).job.post_id!, '1', 'vera'); // whoever isn't signed in shares each page for a moment
+  const reads = async (as?: Browser) => { const { job: j } = await jobPage(job, as); return [j.removed, j.description, j.done_when]; };
+  for (const handle of ['vera', ...names]) assert.deepEqual(await reads(await signedIn(handle)), ['1', 'One line each.', POINTS], handle);
+  for (const as of [undefined, await signedIn('sol')]) assert.deepEqual(await reads(as), ['1', '', []]);
 });
 
 test('on a real network, a change counts once it has half a minute of blocks on top', async (t) => {

@@ -756,7 +756,8 @@ function Job({ v }: { v: P<'job'> }): PageParts {
           </div>
           <h1 className="thread-title">{j.title}</h1>
           {j.parent && <p className="small">A part of <a href={'/j/' + j.parent.id}>{j.parent.title}</a>, subcontracted by its worker.</p>}
-          {j.removed ? <p className="removed">Taken down by a moderator under rule {j.removed}: {ROOM_RULES[Number(j.removed) - 1]?.title ?? 'the rules'}.</p> : <Text text={j.description} className="thread-body" />}
+          {j.removed && <p className="removed">Taken down by a moderator under rule {j.removed}: {ROOM_RULES[Number(j.removed) - 1]?.title ?? 'the rules'}.{j.description && ' You still see what it said, because you are in one of its deals.'}</p>}
+          {j.description && <Text text={j.description} className="thread-body" />}
           {j.done_when.length > 0 && <div className="done"><h2>Done when</h2><ol>{j.done_when.map((p, i) => <li key={i}>{p}</li>)}</ol></div>}
           <dl className="kv">
             <div><dt>Pays per slot</dt><dd>{j.pays.map((p, i) => <span key={i}>{i > 0 && ' or '}<MoneyView m={p} /></span>)}{j.fee && <span className="small"> · its poster adds {j.fee} for the escrow</span>}</dd></div>

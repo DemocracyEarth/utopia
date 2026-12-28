@@ -443,8 +443,10 @@ export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
     };
   });
   const [p] = s.job.pays, e = s.job.escrow ? findNetwork(p!.network)?.escrow : null;
+  // What a moderator took down is gone for everyone but those in one of its deals: they settle it, or decide, by what it said.
+  const { description, done_when } = applications.some((a) => a.assignment?.escrow?.you.length) || !s.job.removed_rule ? s.job : { description: '', done_when: [] };
   return {
-    page: 'job', job: { ...summary, description: shown(s.job).description, done_when: s.job.removed_rule ? [] : s.job.done_when, fee: e ? `${amount(feeOn(e, BigInt(p!.amount)), p!.network, p!.asset)} ${p!.asset}` : null, removed: s.job.removed_rule }, applications, subcontracts: await L.jobs(s.subcontracts), payments: applications.flatMap((a) => a.assignment?.payment ?? []), take: takeLine(ctx, s.job.id),
+    page: 'job', job: { ...summary, description, done_when, fee: e ? `${amount(feeOn(e, BigInt(p!.amount)), p!.network, p!.asset)} ${p!.asset}` : null, removed: s.job.removed_rule }, applications, subcontracts: await L.jobs(s.subcontracts), payments: applications.flatMap((a) => a.assignment?.payment ?? []), take: takeLine(ctx, s.job.id),
   };
 }
 
