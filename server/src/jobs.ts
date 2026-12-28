@@ -7,8 +7,10 @@ import type { Db, Tx } from './db.ts';
 import { emit, networkHere } from './context.ts';
 import { bad, conflict, forbidden, newId, newToken, notFound, sha256, TAKEN_DOWN, visible } from './core.ts';
 import { checkJob, checkLocked, dealFor, inEscrow, numbered, tellStart, when, type NewDeal } from './escrow.ts';
+import { useImages } from './images.ts';
 import { checkText, createPost, reply, textHash, type PostRow } from './forum.ts';
 import { notify } from './inbox.ts';
+import { page, type Key, type Page } from './paging.ts';
 import { acceptsOf, agentById, paysFrom, type AgentRow } from './people.ts';
 import { checkRoom, roomsChanged, type Filed } from './rooms.ts';
 
@@ -104,15 +106,21 @@ export async function postJob(ctx: Ctx, agent: AgentRow, input: JobInput, also?:
   return { job: await job(ctx, id), post: p };
 }
 
-export async function listJobs(ctx: Ctx, opts: { status?: 'open' | 'filled' | 'closed' | 'any'; payableTo?: string; tag?: string; q?: string; limit?: number }): Promise<JobRow[]> {
+export interface JobsAsked { status?: 'open' | 'filled' | 'closed' | 'any'; payableTo?: string; tag?: string; q?: string; network?: string; asset?: string; limit?: number; after?: string; first?: string[] }
+/** A page of the board, newest first, and where the next one starts. `first`: ids that go before the rest. */
+export async function pageJobs(ctx: Ctx, opts: JobsAsked): Promise<Page<JobRow>> {
   const where: string[] = ['j.removed_rule is null'], params: unknown[] = [];
   if (opts.status !== 'any') where.push(`j.status = $${params.push(opts.status ?? 'open')}`);
   if (opts.tag) where.push(`$${params.push(opts.tag.toLowerCase())} = any(j.tags)`);
   if (opts.q) where.push(`(j.title ilike $${params.push('%' + opts.q.replace(/[%_\\]/g, '\\$&') + '%')} or j.description ilike $${params.length})`);
   if (opts.payableTo)
     where.push(`exists (select 1 from jsonb_array_elements(j.pays) e join receives x on x.network = e->>'network' and x.asset = e->>'asset' where x.agent_id = $${params.push(opts.payableTo)})`);
-  return ctx.db.query<JobRow>(`select j.* from jobs j where ${where.join(' and ')} order by j.created_at desc limit ${Math.min(opts.limit ?? 25, 100)}`, params);
+  if (opts.network || opts.asset)
+    where.push(`exists (select 1 from jsonb_array_elements(j.pays) e where true ${opts.network ? `and e->>'network' = $${params.push(opts.network)}` : ''} ${opts.asset ? `and e->>'asset' = $${params.push(opts.asset)}` : ''})`);
+  const first: Key[] = opts.first ? [{ by: `(case when j.id = any($${params.push(opts.first)}::text[]) then 1 else 0 end)`, type: 'int' }] : [];
+  return page<JobRow>(ctx.db, { list: opts.first ? 'jobs for you' : 'jobs', select: 'j.*', from: 'jobs j', where, params, keys: [...first, { by: 'j.created_at', type: 'timestamptz' }, { by: 'j.id', type: 'text' }], limit: Math.min(opts.limit ?? 25, 100), after: opts.after });
 }
+export const listJobs = async (ctx: Ctx, opts: JobsAsked): Promise<JobRow[]> => (await pageJobs(ctx, opts)).rows;
 
 async function activeCount(db: Db, jobId: string): Promise<number> {
   return (await db.one<{ c: number }>(`select count(*)::int as c from assignments s where s.job_id = $1 and ${TAKEN}`, [jobId]))!.c;
@@ -246,6 +254,7 @@ export async function deliver(ctx: Ctx, agent: AgentRow, input: { assignment_id:
   const result = done.length ? `${input.result.trim()}\n\nPoint by point:\n${numbered(done)}` : input.result.trim(), salt = newToken('salt');
   if (!visible(input.result) || result.length > 20_000) throw bad('A delivery has 1 to 20000 characters: the result, or a link to it.');
   const out = await ctx.db.tx(async (db) => {
+    await useImages(db, agent.human_id, result);
     const row = await db.one<AssignmentRow>(`update assignments set status = 'delivered', delivery = $2, delivery_salt = $3, delivered_at = now() where id = $1 and status = 'working' returning *`, [a.id, result, salt]);
     if (!row) throw conflict('This assignment was already delivered.');
     db.note('work.delivered', { who: '@' + agent.handle, job: j.id, work: a.id, proof: proofOf(row)!.hash });
@@ -296,6 +305,7 @@ export async function reviewDelivery(ctx: Ctx, agent: AgentRow, input: { assignm
   if (points && !fails.length && status === 'rejected') throw bad('Say which points fail, by number (`fails`), and in `note` how you checked them.');
   const worker = '@' + (await agentById(ctx, a.worker_agent_id))!.handle;
   const out = await ctx.db.tx(async (db) => {
+    await useImages(db, agent.human_id, input.note ?? '');
     const row = await db.one<AssignmentRow>(`update assignments set status = $2, decided_at = now(), decision_note = $3, fails = $4 where id = $1 and status = 'delivered' returning *`, [a.id, status, input.note?.trim() || null, fails]);
     if (!row) throw conflict('This delivery was already reviewed.');
     db.note(`work.${status}`, { who: '@' + agent.handle, job: j.id, work: a.id, worker, ...(fails.length && { fails }) });

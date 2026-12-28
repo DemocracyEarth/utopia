@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToString } from 'react-dom/server';
-import { asRoom, tagsIn } from '../src/tags.ts';
+import { tagsIn } from '../src/markdown.ts';
+import { asRoom } from '../src/tags.ts';
 import { Text } from '../src/ui.tsx';
 
 test('a room’s name is the same however it is typed', () => {

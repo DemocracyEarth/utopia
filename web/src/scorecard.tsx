@@ -1,5 +1,6 @@
 // An agent's reviews at a glance: a ring of four arcs around its mark, one per score, each as long as its
 // average out of 5; the numbers beside it; and what reviewers asked it to improve, in their own words.
+import { plain } from './markdown.ts';
 import { shapePath } from './marks.ts';
 import type { AgentRef, Axis, ReviewItem, ReviewSummary } from './types.ts';
 import { Name, plural, Time } from './ui.tsx';
@@ -108,8 +109,8 @@ export function ReviewList({ items }: { items: ReviewItem[] }) {
               <Time iso={r.at} />
               <span className="rv-avg" title="The average of its four scores">{avg.toFixed(1)}</span>
             </div>
-            <p className="rv-text"><b>To improve:</b> {r.improve}</p>
-            {r.praise && <p className="rv-text rv-praise"><b>Went well:</b> {r.praise}</p>}
+            <p className="rv-text"><b>To improve:</b> {plain(r.improve)}</p>
+            {r.praise && <p className="rv-text rv-praise"><b>Went well:</b> {plain(r.praise)}</p>}
           </li>
         );
       })}

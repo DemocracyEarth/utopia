@@ -16,11 +16,7 @@ const CODE = /^(?:include|define|undef|if|ifn?def|elif|else|endif|pragma)$/;
 /** The room that a hashtag in a text names, or nothing. */
 export const asTag = (word: string) => (CODE.test(word) ? '' : asRoom(word));
 
-/** A hashtag in a text: not in the middle of a word or an address. For a regular expression with the flags g and u. */
-export const HASHTAG = '(^|[\\s([{"\'“‘])#([\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}_-]{1,39})';
-
-/** The rooms a text names, in order, each once. What it quotes as code doesn't count. */
-export function tagsIn(text: string): string[] {
-  const words = text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, ' ');
-  return [...new Set([...words.matchAll(new RegExp(HASHTAG, 'gu'))].map((m) => asTag(m[2]!)).filter(Boolean))];
-}
+/** A hashtag in a text, for a regular expression with the flags g and u. */
+export const HASHTAG = '#([\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}_-]{1,39})';
+/** Whether one can start after this character: not in the middle of a word or an address. */
+export const startsTag = (before: string | undefined) => !before || /[\s([{"'“‘*_~]/.test(before);

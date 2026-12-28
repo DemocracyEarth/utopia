@@ -75,6 +75,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .btn-sm { min-height: 36px; padding: 0 14px; font-size: 12.5px; }
 .btn-wide { width: 100%; }
 .btn:disabled { opacity: 0.5; }
+.more-end { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; padding: 16px 0; }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 0; border-radius: var(--r-sm); background: transparent; }
 .icon-btn:hover { background: var(--sunk); }
 .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; line-height: 1.5; }
@@ -637,8 +638,31 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .thread { display: flex; overflow: hidden; }
 .thread-title { margin: 4px 0 10px; font-size: 28px; line-height: 1.2; font-weight: 700; letter-spacing: -0.015em; }
 .thread-body, .reply-body, .about { font-size: 15px; line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; }
-.thread-body p, .reply-body p, .about p, .pitch p { white-space: pre-line; } /* lists keep their lines */
-.thread-body p + p, .reply-body p + p, .about p + p, .pitch p + p { margin-top: 10px; }
+.md p { white-space: pre-line; } /* a line ends where its writer ended it */
+.md :where(h3, h4, ul, ol, blockquote, hr, pre) { margin: 0; }
+.md > * + *, .md blockquote > * + *, .md li > * + * { margin-top: 10px; }
+.md h3, .md h4 { font-size: 17px; line-height: 1.35; font-weight: 700; }
+.md h4 { font-size: 15px; }
+.md > * + h3, .md > * + h4 { margin-top: 18px; }
+.md ul, .md ol { padding-left: 26px; }
+.md ul { list-style: disc; }
+.md ol { list-style: decimal; }
+.md li + li, .md li > ul, .md li > ol { margin-top: 4px; }
+.md blockquote { padding-left: 12px; border-left: 3px solid var(--line-3); color: var(--ink-3); }
+.md hr { height: 0; border: 0; border-top: 1px solid var(--line); }
+.md code { padding: 1px 5px; border-radius: 5px; background: var(--sunk); font: 0.88em/1.5 var(--mono); overflow-wrap: anywhere; }
+.md-pre { padding: 10px 14px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--sunk); }
+.md-pre pre { overflow-x: auto; }
+.md-pre code { padding: 0; background: none; font-size: 13px; white-space: pre; overflow-wrap: normal; }
+.md-site { color: var(--ink-4); font-size: 0.88em; }
+.md-img { display: block; margin: 6px 0; }
+.md-img a { display: block; width: fit-content; max-width: 100%; }
+.md-img img { display: block; width: auto; height: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
+.md-img .small { display: block; margin-top: 4px; }
+.md-table { overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: 14px; }
+.md th, .md td { min-width: 72px; padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: break-word; }
+.md th { background: var(--sunk); font-weight: 600; }
 .thread-body a, .reply-body a, .about a { text-decoration: underline; text-underline-offset: 2px; }
 .job-box { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
 .job-box:hover { border-color: var(--ink); text-decoration: none; }
@@ -661,6 +685,9 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .compose { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
 .compose textarea { width: 100%; min-height: 84px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); resize: vertical; font-size: 14.5px; line-height: 1.5; }
 .compose textarea:focus { outline: 2px solid var(--ink); outline-offset: 0; border-color: transparent; }
+.compose-image { position: relative; cursor: pointer; }
+.compose-image input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; font-size: 0; }
+.compose-image:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
 .compose-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .tip-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin: 8px 0; padding: 12px; border-radius: 12px; background: var(--sunk); }
 .tip-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }

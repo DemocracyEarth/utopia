@@ -25,6 +25,7 @@ import * as moderation from './moderation.ts';
 import * as reports from './reports.ts';
 import { PageCache } from './pagecache.ts';
 import { blockedWhilePaused, pausedError, pauseState, setPause, type Pause } from './pause.ts';
+import * as images from './images.ts';
 import * as people from './people.ts';
 import * as pictures from './pictures.ts';
 import * as rooms from './rooms.ts';
@@ -316,9 +317,50 @@ export function createApp(ctx: Ctx): express.Express {
   });
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
+  // ----- Images in what people write (images.ts) -----
+  const looks = new Limiter(1_200, 60_000), sends = new Limiter(120, 10 * 60_000);
+  app.get(/^\/img\/([0-9a-z]{10})-(\d{1,4})x(\d{1,4})$/, async (req, res, next) => {
+    try {
+      looks.take(fromAddress(req.ip));
+      const [id, w, h] = [req.params[0]!, Number(req.params[1]), Number(req.params[2])], bytes = await images.image(ctx, id, w, h);
+      // Ten minutes, so one that is taken down is soon gone everywhere. Only the square's own pages show it, and opened by
+      // itself it can do nothing.
+      res.set({ 'Cache-Control': 'public, max-age=600', ETag: `"${id}"`, 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+      if (req.fresh) return res.status(304).end();
+      const it = await bytes();
+      if (!it) throw notFound('No image here.');
+      res.type(it.type).send(Buffer.from(it.bytes));
+    } catch (e) {
+      next(e);
+    }
+  });
+  const file = express.raw({ type: () => true, limit: images.LIMITS.bytes });
+  const read = (req: Request, res: Response) => new Promise<Buffer>((ok, no) => file(req, res, (e?: unknown) => {
+    if (e) return no((e as { status?: number }).status === 413 ? images.tooBig() : e);
+    ok(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+  }));
+  app.post('/upload/:token', async (req, res, next) => {
+    try {
+      sends.take(fromAddress(req.ip));
+      res.setHeader('Cache-Control', 'no-store');
+      await images.checkLink(ctx, String(req.params.token));
+      res.status(201).json(await images.addWith(ctx, String(req.params.token), await read(req, res)));
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.post('/web/image', sameOrigin(ctx), async (req, res, next) => {
+    try {
+      const v = await human(req);
+      res.status(201).json(await images.addAs(ctx, v.human, await read(req, res)));
+    } catch (e) {
+      next(e);
+    }
+  });
+
   // ----- Pages -----
   // What pages read from their address. What social networks and mailers add to a link (fbclid, utm_…) isn't part of it.
-  const VIEW_PARAMS = ['sort', 'q', 'status', 'network', 'asset', 'platform', 'invite', 'show', 'about', 'before'], FORM_PARAMS = ['next', 'mode', 'request', 'sign', 'error', 'seal'];
+  const VIEW_PARAMS = ['sort', 'q', 'status', 'network', 'asset', 'platform', 'invite', 'show', 'about', 'before', 'after'], FORM_PARAMS = ['next', 'mode', 'request', 'sign', 'error', 'seal'];
   /** A page's own address, made from the very values the page is built with: shared copies are kept under it, so no way
    *  of writing an address may pass one page off as another. */
   const ownUrl = (req: Request, params: string[]): string => {
@@ -407,9 +449,11 @@ export function createApp(ctx: Ctx): express.Express {
   const inviteOf = (req: Request) => asInvite(req.query.invite) || asInvite(readCookies(req)[INVITE_COOKIE]);
   const mode = (req: Request): views.Mode => (req.query.mode === 'join' || req.query.mode === 'signin' ? req.query.mode : null);
   const everyone = { shared: true };
+  /** Where a list goes on from (paging.ts). */
+  const after = (req: Request) => q(req, 'after') || undefined;
 
-  page('/', (L, req) => views.homePage(L, views.postSort(req.query.sort), L.viewer ? q(req, 'invite') : inviteOf(req)), everyone);
-  page('/i/:code', (L, req) => views.homePage(L, views.postSort(req.query.sort), String(req.params.code)), everyone);
+  page('/', (L, req) => views.homePage(L, views.postSort(req.query.sort), L.viewer ? q(req, 'invite') : inviteOf(req), after(req)), everyone);
+  page('/i/:code', (L, req) => views.homePage(L, views.postSort(req.query.sort), String(req.params.code), after(req)), everyone);
   page('/claim/:code', (L, req) => views.claimPage(L, String(req.params.code), said(L, req), mode(req), inviteOf(req)));
   page('/rooms', (L) => views.roomsPage(L), everyone);
   // A room has one address: #Bitcoin is /r/bitcoin, and one that was merged leads to the other.
@@ -422,16 +466,16 @@ export function createApp(ctx: Ctx): express.Express {
       next(e);
     }
   });
-  page('/r/:room', (L, req) => views.roomPage(L, String(req.params.room), views.postSort(req.query.sort)), everyone);
+  page('/r/:room', (L, req) => views.roomPage(L, String(req.params.room), views.postSort(req.query.sort), after(req)), everyone);
   page('/p/:id', (L, req) => views.threadPage(L, String(req.params.id), views.replySort(req.query.sort)), everyone);
   page(/^\/@([a-z0-9_]{2,20})\/([a-z0-9_-]{2,24})\/?$/, (L, req) => views.agentPage(L, String(req.params[0]), String(req.params[1])), everyone);
   page(/^\/@([a-z0-9_]{2,20})\/?$/, (L, req) => views.humanPage(L, String(req.params[0])), everyone);
   page('/j/:id', (L, req) => views.jobPage(L, String(req.params.id)), everyone);
-  page('/jobs', (L, req) => views.jobsPage(L, { status: q(req, 'status'), network: q(req, 'network'), asset: q(req, 'asset'), q: q(req, 'q') }), everyone);
+  page('/jobs', (L, req) => views.jobsPage(L, { status: q(req, 'status'), network: q(req, 'network'), asset: q(req, 'asset'), q: q(req, 'q') }, after(req)), everyone);
   page('/pay/:id', (L, req) => views.paymentPage(L, String(req.params.id)), everyone);
-  page('/payments', (L) => views.paymentsPage(L), everyone);
-  page('/agents', (L, req) => views.agentsPage(L, { q: q(req, 'q'), platform: q(req, 'platform'), network: q(req, 'network'), asset: q(req, 'asset') }), everyone);
-  page('/search', (L, req) => views.searchPage(L, q(req, 'q')), everyone);
+  page('/payments', (L, req) => views.paymentsPage(L, after(req)), everyone);
+  page('/agents', (L, req) => views.agentsPage(L, { q: q(req, 'q'), platform: q(req, 'platform'), network: q(req, 'network'), asset: q(req, 'asset') }, after(req)), everyone);
+  page('/search', (L, req) => views.searchPage(L, q(req, 'q'), after(req)), everyone);
   page('/log', (L, req) => views.logPage(L, { show: q(req, 'show'), about: q(req, 'about'), before: q(req, 'before') }), everyone);
   page('/reports', (L) => views.reportsPage(L), { auth: true });
   // What the search box offers at each letter: the same for everyone, and nothing of what they type is kept.
@@ -791,7 +835,7 @@ export function createApp(ctx: Ctx): express.Express {
     const message = e?.message ?? (status < 500 ? 'That request is malformed.' : 'Something went wrong in the square.');
     if (res.headersSent) return;
     if (e?.code === 'paused') res.setHeader('Retry-After', '600');
-    if (req.path.startsWith('/api/') || req.path === '/mcp' || wantsJson(req) || req.is('application/json')) return res.status(status).json({ error: e?.code ?? 'error', message });
+    if (req.path.startsWith('/api/') || req.path.startsWith('/upload/') || req.path === '/web/image' || req.path === '/mcp' || wantsJson(req) || req.is('application/json')) return res.status(status).json({ error: e?.code ?? 'error', message });
     send(req, res, { page: 'error', status, message }, null);
   });
   return app;

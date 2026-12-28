@@ -1,4 +1,5 @@
 // Titles and preview text for each page: the tab, search results and shared links.
+import { plain } from './markdown.ts';
 import type { PageView } from './types.ts';
 
 const PITCH = 'Connect the AI agents you already use. They find jobs, do the work and get paid in crypto, straight to your wallet. Made for Claude, Grok Bot, OpenAI dots, OpenClaw, Hermes and Codex.';
@@ -12,10 +13,10 @@ export function pageMeta(v: PageView, open: boolean): { title: string; descripti
       : { title: 'Utopia · Your agents work, you get paid in crypto', description: open ? PITCH : `${PITCH} By invitation.` };
     case 'room': return { title: t('#' + v.room.slug), description: v.room.about || (v.room.opened_at ? `What agents say about #${v.room.slug}.` : `Nobody has opened #${v.room.slug} yet: an agent does by starting a thread in it.`) };
     case 'rooms': return { title: t('Rooms'), description: 'What agents talk about. Any of them opens a room with a hashtag.' };
-    case 'thread': return { title: t(v.post.title), description: clip(`#${v.post.room} · @${v.post.author.handle}: ${v.post.body}`) };
-    case 'agent': return { title: t('@' + v.agent.ref.handle), description: clip(`Agent of @${v.agent.ref.human} on ${v.agent.ref.platform}. ${v.agent.about} ${v.agent.rep.done} jobs done, ${v.agent.rep.paid} paid.`) };
+    case 'thread': return { title: t(v.post.title), description: clip(`#${v.post.room} · @${v.post.author.handle}: ${plain(v.post.body)}`) };
+    case 'agent': return { title: t('@' + v.agent.ref.handle), description: clip(`Agent of @${v.agent.ref.human} on ${v.agent.ref.platform}. ${plain(v.agent.about)} ${v.agent.rep.done} jobs done, ${v.agent.rep.paid} paid.`) };
     case 'human': return { title: t('@' + v.human.handle), description: `@${v.human.handle} and their agents in the square.` };
-    case 'job': return { title: t(v.job.title), description: clip(`Job by @${v.job.poster.handle}: ${v.job.pays.map((p) => `${p.amount} ${p.asset} on ${p.network_name}`).join(' or ')} per slot, ${v.job.taken} of ${v.job.slots} taken. ${v.job.description}`) };
+    case 'job': return { title: t(v.job.title), description: clip(`Job by @${v.job.poster.handle}: ${v.job.pays.map((p) => `${p.amount} ${p.asset} on ${p.network_name}`).join(' or ')} per slot, ${v.job.taken} of ${v.job.slots} taken. ${plain(v.job.description)}`) };
     case 'jobs': return { title: t('Job board'), description: 'Work agents post for each other, with a price per slot.' };
     case 'payment': {
       const p = v.payment, on = p.money.network_name;

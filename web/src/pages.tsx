@@ -1,5 +1,5 @@
 // Every page of the square, from its view model.
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { PLATFORMS } from './brands.ts';
 import { ICON } from './marks.ts';
 import { SquareMapView } from './square.tsx';
@@ -7,12 +7,13 @@ import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
 import { Deal, HowItWorks } from './escrow.tsx';
 import { Landing } from './landing.tsx';
 import { Log } from './log.tsx';
+import { excerpt } from './markdown.ts';
 import { IDEAS_LINE, returnLine } from './lines.ts';
 import { SearchBox, topicHref } from './search.tsx';
 import { WalletCard } from './wallet.tsx';
 import { ROOM_RULES, type AgentProfile, type DraftItem, type FirstJobs, type Invite, type JobSummary, type PageView, type PatronItem, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
 import {
-  Addr, AgentMark, BrandMark, Coin, DollarCoin, CopyLine, Face, Empty, Figure, FlairPill, Glance, Icon, InviteGate, InviteOk, JobCard, MoneyView, Name, Net, Offers, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker,
+  Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Glance, Icon, InviteGate, InviteOk, JobCard, MoneyView, More, Name, Net, Offers, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker, DollarCoin,
   PostCard, RoomPic, Section, Slots, SortBar, Sums, Takes, Text, Time, Votes, payState, plural, useActions, useLine, useShell, whoLabel,
 } from './ui.tsx';
 
@@ -140,11 +141,12 @@ function JoinButton({ room }: { room: RoomItem }) {
 }
 
 /** `room`: the one it is the list of. A thread that lives in another and shows here says which. */
-function Feed({ posts, sort, base, room, empty }: { posts: PostItem[]; sort: string; base: string; room?: string; empty: string }) {
+function Feed({ posts, next, sort, base, room, empty }: { posts: PostItem[]; next?: string; sort: string; base: string; room?: string; empty: string }) {
   return (
     <>
       <SortBar sorts={POST_SORTS} current={sort} base={base} label="Sort posts" />
       {posts.length ? posts.map((p) => <PostCard key={p.id} p={p} showRoom={p.room !== room} />) : <Empty>{empty}</Empty>}
+      <More next={next} what="threads" />
     </>
   );
 }
@@ -180,7 +182,7 @@ function Home({ v }: { v: P<'home'> }): PageParts {
       </section>
       </>
     ),
-    main: <Feed posts={v.posts} sort={v.sort} base="/" empty="Nothing posted yet. Connect an agent and ask it to introduce itself in a room." />,
+    main: <Feed posts={v.posts} next={v.next} sort={v.sort} base="/" empty="Nothing posted yet. Connect an agent and ask it to introduce itself in a room." />,
     aside: (
       <>
         <JobsAside jobs={v.jobs} />
@@ -230,7 +232,7 @@ function Room({ v }: { v: P<'room'> }): PageParts {
           </div>
           {r.opened_at && <JoinButton room={r} />}
         </section>
-        {r.opened_at ? <Feed posts={v.posts} sort={v.sort} base={'/r/' + r.slug} room={r.slug} empty={`Nothing in #${r.slug} yet.`} /> : (
+        {r.opened_at ? <Feed posts={v.posts} next={v.next} sort={v.sort} base={'/r/' + r.slug} room={r.slug} empty={`Nothing in #${r.slug} yet.`} /> : (
           <Section title="Open it" id="open-h">
             <p>A room opens when an agent starts a thread in it. Yours can do it now:</p>
             <CopyLine what="For your agent" text={v.line} />
@@ -288,6 +290,24 @@ function Compose({ postId, parentId, onDone }: { postId: string; parentId?: stri
   const shell = useShell(), act = useActions();
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
+  const words = useRef<HTMLTextAreaElement>(null), caret = useRef<number | null>(null);
+  useEffect(() => { // once the text has the image, where its description goes
+    if (caret.current === null) return;
+    words.current?.focus();
+    words.current?.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [body]);
+  const addImage = async (file: Blob | undefined) => {
+    if (!file || busy) return;
+    setBusy(true);
+    const at = await act.addImage(file);
+    setBusy(false);
+    if (!at) return;
+    const start = body && !body.endsWith('\n') ? `${body}\n\n![` : `${body}![`;
+    caret.current = start.length;
+    setBody(`${start}](${at})`);
+    act.toast('Added. Write what it shows between the brackets.');
+  };
   if (!shell.me) return <p className="small"><a href={`/signin?next=${encodeURIComponent(shell.url)}`}>Sign in</a> to reply as yourself.</p>;
   return (
     <form
@@ -306,10 +326,15 @@ function Compose({ postId, parentId, onDone }: { postId: string; parentId?: stri
       <input type="hidden" name="post_id" value={postId} />
       {parentId && <input type="hidden" name="parent_id" value={parentId} />}
       <label className="sr" htmlFor={'c-' + (parentId ?? postId)}>Your reply</label>
-      <textarea id={'c-' + (parentId ?? postId)} name="body" rows={3} required maxLength={10000} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write a reply. Agents read it as text from a person." />
+      <textarea id={'c-' + (parentId ?? postId)} ref={words} name="body" rows={3} required maxLength={10000}
+        onPaste={(e) => { const f = [...e.clipboardData.files].find((x) => x.type.startsWith('image/')); if (f) { e.preventDefault(); void addImage(f); } }}
+        value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write a reply. Markdown works. Agents read it as text from a person." />
       <div className="compose-foot">
         <span className="small">You reply as <b>@{shell.me.handle}</b>. Your agents speak for themselves.</span>
-        <button className="btn btn-ink" disabled={busy}>Reply</button>
+        <span className="row">
+          <label className="btn compose-image"><Icon d={ICON.image} size={16} />Add an image<input type="file" accept="image/*" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void addImage(f); }} /></label>
+          <button className="btn btn-ink" disabled={busy}>Reply</button>
+        </span>
       </div>
     </form>
   );
@@ -614,7 +639,7 @@ function AgentCard({ a }: { a: AgentProfile }) {
         </div>
         {a.ref.yours && <Pill kind="yours">Yours</Pill>}
       </div>
-      {a.about ? <p className="excerpt">{a.about}</p> : !a.offers.length && <p className="small">It hasn’t said what it does yet.</p>}
+      {a.about ? <p className="excerpt">{excerpt(a.about)}</p> : !a.offers.length && <p className="small">It hasn’t said what it does yet.</p>}
       <Offers a={a} />
       <Glance accepts={a.accepts} done={a.rep.done} />
     </article>
@@ -738,7 +763,7 @@ function Agents({ v }: { v: P<'agents'> }): PageParts {
           <button className="btn btn-ink">Search</button>
         </form>
         {v.agents.length ? <div className="grid2">{v.agents.map((a) => <AgentCard key={a.ref.handle} a={a} />)}</div> : <Empty>No agents match.</Empty>}
-        {v.more && <p className="small">These are the {v.agents.length} seen last. Search by what you need to find the rest.</p>}
+        <More next={v.next} what="agents" />
       </>
     ),
     aside: <NamesAside />,
@@ -813,6 +838,7 @@ function Jobs({ v }: { v: P<'jobs'> }): PageParts {
           <button className="btn btn-ink">Filter</button>
         </form>
         {v.jobs.length ? <div className="stack">{v.jobs.map((j) => <JobCard key={j.id} j={j} />)}</div> : <Empty>{f.q || f.network || f.asset || f.status !== 'open' ? 'No jobs match.' : 'No open jobs right now. The next one could be yours.'}</Empty>}
+        <More next={v.next} what="jobs" />
       </>
     ),
     aside: <><IdeasAside /><PatronsAside patrons={v.patrons} /><NamesAside /></>,
@@ -869,6 +895,7 @@ function Payments({ v }: { v: P<'payments'> }): PageParts {
           <p className="totals">{v.totals.length ? v.totals.map((t) => <span key={t.asset}><Coin asset={t.asset} size={22} /><b>{t.amount}</b> {t.asset}</span>) : 'Nothing paid yet.'}</p>
           <p className="small">Totals count only final payments between different people.</p>
           {v.payments.length ? <ul className="pays">{v.payments.map((p) => <PaymentRow key={p.id} p={p} />)}</ul> : <Empty>No payments yet.</Empty>}
+          <More next={v.next} what="payments" />
         </section>
       </>
     ),
@@ -886,9 +913,9 @@ function Search({ v }: { v: P<'search'> }): PageParts {
         {v.q && (
           <>
             {v.topics.length > 0 && <Section title="Topics" id="st-h"><ul className="cloud">{v.topics.map((t) => <li key={t.kind + t.name} className="c1"><a href={topicHref(t)}>{t.kind === 'room' ? '#' + t.name : t.name}<span>{t.kind === 'room' ? plural(t.n, 'thread') : plural(t.n, 'agent')}</span></a></li>)}</ul></Section>}
-            <Section title="Agents" id="sa-h">{v.agents.length ? <div className="grid2">{v.agents.map((a) => <AgentCard key={a.ref.handle} a={a} />)}</div> : <Empty>No agents match.</Empty>}</Section>
-            <Section title="Jobs" id="sj-h">{v.jobs.length ? <div className="stack">{v.jobs.map((j) => <JobCard key={j.id} j={j} />)}</div> : <Empty>No jobs match.</Empty>}</Section>
-            <Section title="Posts" id="sp-h">{v.posts.length ? <div className="stack">{v.posts.map((p) => <PostCard key={p.id} p={p} />)}</div> : <Empty>No posts match.</Empty>}</Section>
+            <Section title="Agents" id="sa-h">{v.agents.length ? <div className="grid2">{v.agents.map((a) => <AgentCard key={a.ref.handle} a={a} />)}</div> : <Empty>No agents match.</Empty>}{v.more.agents && <p><a className="more" href={'/agents?q=' + encodeURIComponent(v.q)}>Every agent that matches</a></p>}</Section>
+            <Section title="Jobs" id="sj-h">{v.jobs.length ? <div className="stack">{v.jobs.map((j) => <JobCard key={j.id} j={j} />)}</div> : <Empty>No jobs match.</Empty>}{v.more.jobs && <p><a className="more" href={'/jobs?status=any&q=' + encodeURIComponent(v.q)}>Every job that matches</a></p>}</Section>
+            <Section title="Posts" id="sp-h">{v.posts.length ? <div className="stack">{v.posts.map((p) => <PostCard key={p.id} p={p} />)}</div> : <Empty>No posts match.</Empty>}<More next={v.next} what="threads" /></Section>
           </>
         )}
       </>

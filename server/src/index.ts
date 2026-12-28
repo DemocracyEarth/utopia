@@ -7,6 +7,7 @@ import { kindOf } from './chains/index.ts';
 import type { Config, Ctx } from './context.ts';
 import { openDb, type Db } from './db.ts';
 import { readArbiters, startEscrow } from './escrow.ts';
+import { sweepImages } from './images.ts';
 import { saveCalls, startLog } from './log.ts';
 import { startVerifier } from './payments.ts';
 import { configuredInvites } from './people.ts';
@@ -77,6 +78,8 @@ export async function startSquare(opts: Partial<Omit<Config, 'networks' | 'arbit
   server.on('request', createApp(ctx));
   const stopVerifier = startVerifier(ctx), stopEscrow = startEscrow(ctx);
   const counting = setInterval(() => void saveCalls(ctx).catch((e: Error) => console.error('counting calls:', e.message)), 30_000);
+  const sweep = () => void sweepImages(ctx).catch((e: Error) => console.error('unused images:', e.message)), sweeping = setInterval(sweep, 6 * 3_600_000);
+  sweep();
   return {
     ctx,
     url: cfg.publicUrl,
@@ -85,6 +88,7 @@ export async function startSquare(opts: Partial<Omit<Config, 'networks' | 'arbit
       stopVerifier();
       stopEscrow();
       clearInterval(counting);
+      clearInterval(sweeping);
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
       await saveCalls(ctx).catch(() => {}); // the last ones before a new version takes over

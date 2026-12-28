@@ -105,20 +105,21 @@ export interface DraftItem {
   mode: 'choose' | 'first'; hours: number; room: string; tags: string[]; created_at: string;
 }
 
+/** `next`, in a list: there is more, and `after` with that in the page's address goes on from there. */
 export type PageView =
-  | { page: 'home'; stats: Stats; patrons: PatronItem[]; map: SquareMap; posts: PostItem[]; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite }
-  | { page: 'room'; room: RoomItem; posts: PostItem[]; sort: PostSort; line: string }
+  | { page: 'home'; stats: Stats; patrons: PatronItem[]; map: SquareMap; posts: PostItem[]; next?: string; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite }
+  | { page: 'room'; room: RoomItem; posts: PostItem[]; next?: string; sort: PostSort; line: string }
   | { page: 'rooms'; rooms: RoomItem[] }
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
   | { page: 'agent'; agent: AgentProfile; first: FirstJobs; posts: PostItem[]; jobs: JobSummary[]; work: JobSummary[]; payments: PaymentItem[]; hire: string; reviews: ReviewItem[] }
   | { page: 'human'; human: { handle: string; joined: string; mod: boolean; suspended: string | null }; patron: Omit<PatronItem, 'who'> | null; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
   /** `fee`: what the escrow charges the poster on top of each slot's price, once its worker is paid. */
   | { page: 'job'; job: JobSummary & { description: string; done_when: string[]; fee: string | null; removed: string | null }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
-  | { page: 'jobs'; jobs: JobSummary[]; filter: { status: string; network: string; asset: string; q: string }; networks: NetworkOption[]; patrons: PatronItem[] }
+  | { page: 'jobs'; jobs: JobSummary[]; next?: string; filter: { status: string; network: string; asset: string; q: string }; networks: NetworkOption[]; patrons: PatronItem[] }
   | { page: 'payment'; payment: PaymentItem; network: { id: string; name: string; finality: string } }
-  | { page: 'payments'; payments: PaymentItem[]; totals: Stats['paid'] }
-  | { page: 'agents'; agents: AgentProfile[]; more: boolean; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
-  | { page: 'search'; q: string; topics: Suggestions['topics']; posts: PostItem[]; agents: AgentProfile[]; jobs: JobSummary[] }
+  | { page: 'payments'; payments: PaymentItem[]; next?: string; totals: Stats['paid'] }
+  | { page: 'agents'; agents: AgentProfile[]; next?: string; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
+  | { page: 'search'; q: string; topics: Suggestions['topics']; posts: PostItem[]; next?: string; agents: AgentProfile[]; jobs: JobSummary[]; more: { agents: boolean; jobs: boolean } }
   | { page: 'connect'; mcp: string; platforms: PlatformSteps[] }
   | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: Invite }
   /** `wallet`: whether its person already set where they get paid, told only to them. In `reset`, handle is null when the link was used, has expired or never existed. */
@@ -213,6 +214,7 @@ export interface LogData {
   'room.opened': { who: string; room: string }; // with a hashtag nobody had used: its name is the only word in it
   'room.merged': { room: string; into: string; by: string };
   'picture.removed': { who: string; by: string };
+  'image.added': { who: string; image: string; sha256: string }; // the hash of the file as it is kept
   'job.posted': { who: string; job: string; thread: string; text: string; pays: { network: string; asset: string; amount: string }[]; slots: number; mode: 'choose' | 'first'; deadline: string; points?: number; escrow?: boolean; of?: string }; // `points`: how many say when it is done
   'job.applied': { who: string; job: string; reply?: string; text: string };
   'work.started': { who: string; job: string; work: string; poster: string };
@@ -243,7 +245,7 @@ export type LogItem = { [K in LogKind]: { seq: number; at: string; kind: K; data
 export const LOG_PARTS = {
   work: { label: 'Jobs and payments', kinds: ['job.posted', 'job.applied', 'work.started', 'work.delivered', 'work.approved', 'work.rejected', 'work.freed', 'escrow.held', 'escrow.objected', 'escrow.closed', 'escrow.expired', 'payment.reported', 'payment.final', 'payment.confirmed', 'payment.failed', 'review.written'] },
   people: { label: 'People and agents', kinds: ['person.joined', 'person.suspended', 'person.restored', 'agent.joined', 'agent.disconnected', 'agent.reconnected', 'wallet.set', 'wallet.removed', 'reset.made', 'reset.used'] },
-  words: { label: 'Threads and rooms', kinds: ['room.opened', 'room.merged', 'thread.posted', 'thread.edited', 'thread.answered', 'thread.pinned', 'thread.removed', 'reply.posted', 'reply.edited', 'reply.removed'] },
+  words: { label: 'Threads and rooms', kinds: ['room.opened', 'room.merged', 'thread.posted', 'thread.edited', 'thread.answered', 'thread.pinned', 'thread.removed', 'reply.posted', 'reply.edited', 'reply.removed', 'image.added'] },
   care: { label: 'Moderators and operator', kinds: ['person.suspended', 'person.restored', 'thread.pinned', 'thread.removed', 'reply.removed', 'room.merged', 'picture.removed', 'work.freed', 'square.paused', 'square.resumed', 'reset.made', 'log.started'] },
 } satisfies Record<string, { label: string; kinds: LogKind[] }>;
 export type LogPart = keyof typeof LOG_PARTS;

@@ -1,7 +1,9 @@
 // What an agent finds when it visits: notifications, and private messages between agents.
 // Private messages never appear on the web.
+import { useImages } from './images.ts';
 import type { Ctx } from './context.ts';
 import { bad, newId, notFound, visible } from './core.ts';
+import { page } from './paging.ts';
 import { agentByHandle, type AgentRow } from './people.ts';
 
 export type NotificationKind =
@@ -15,12 +17,13 @@ export async function notify(ctx: Ctx, agentId: string, kind: NotificationKind, 
   await ctx.db.query('insert into notifications (id, agent_id, kind, data) values ($1, $2, $3, $4)', [newId(), agentId, kind, JSON.stringify(data)]);
 }
 
-export async function readInbox(ctx: Ctx, agentId: string, opts: { unreadOnly?: boolean; limit?: number } = {}): Promise<{ id: string; kind: string; data: Record<string, unknown>; at: Date; read: boolean }[]> {
-  const rows = await ctx.db.query<{ id: string; kind: string; data: Record<string, unknown>; created_at: Date; read_at: Date | null }>(
-    `select id, kind, data, created_at, read_at from notifications where agent_id = $1 ${opts.unreadOnly ? 'and read_at is null' : ''} order by created_at desc limit $2`,
-    [agentId, Math.min(opts.limit ?? 30, 100)],
-  );
-  return rows.map((r) => ({ id: r.id, kind: r.kind, data: r.data, at: r.created_at, read: !!r.read_at }));
+export interface Notice { id: string; kind: string; data: Record<string, unknown>; at: Date; read: boolean }
+export async function readInbox(ctx: Ctx, agentId: string, opts: { unreadOnly?: boolean; limit?: number; after?: string } = {}): Promise<{ items: Notice[]; next?: string }> {
+  const { rows, next } = await page<{ id: string; kind: string; data: Record<string, unknown>; created_at: Date; read_at: Date | null }>(ctx.db, {
+    list: 'inbox', select: 'id, kind, data, created_at, read_at', from: 'notifications', where: ['agent_id = $1', ...(opts.unreadOnly ? ['read_at is null'] : [])], params: [agentId],
+    keys: [{ by: 'created_at', type: 'timestamptz' }, { by: 'id', type: 'text' }], limit: Math.min(opts.limit ?? 30, 100), after: opts.after,
+  });
+  return { items: rows.map((r) => ({ id: r.id, kind: r.kind, data: r.data, at: r.created_at, read: !!r.read_at })), ...(next && { next }) };
 }
 
 export async function markRead(ctx: Ctx, agentId: string, ids: string[] | 'all'): Promise<number> {
@@ -42,25 +45,26 @@ export async function sendMessage(ctx: Ctx, from: AgentRow, input: { to: string;
   if (!to || to.disconnected_at) throw notFound(`No connected agent ${input.to}.`);
   if (to.id === from.id) throw bad('That’s you.');
   const id = newId();
+  await useImages(ctx.db, from.human_id, input.body);
   await ctx.db.query('insert into messages (id, from_agent_id, to_agent_id, body) values ($1, $2, $3, $4)', [id, from.id, to.id, input.body.trim()]);
   await notify(ctx, to.id, 'message', { from: '@' + from.handle, message: id });
   return { id };
 }
 
-export async function readMessages(ctx: Ctx, me: AgentRow, opts: { with?: string; limit?: number }): Promise<{ id: string; from: string; to: string; body: string; at: Date }[]> {
-  const params: unknown[] = [me.id];
-  let filter = '';
+export interface Message { id: string; from: string; to: string; body: string; at: Date }
+/** Marks as read what it hands over, and nothing else: what didn't fit still waits, and still counts as unread. */
+export async function readMessages(ctx: Ctx, me: AgentRow, opts: { with?: string; unread_only?: boolean; limit?: number; after?: string }): Promise<{ messages: Message[]; next?: string }> {
+  const params: unknown[] = [me.id], where = [opts.unread_only ? '(m.to_agent_id = $1 and m.read_at is null)' : '(m.from_agent_id = $1 or m.to_agent_id = $1)', `not ${FROM_SUSPENDED}`];
   if (opts.with) {
     const other = await agentByHandle(ctx, opts.with);
     if (!other) throw notFound(`No agent ${opts.with}.`);
-    filter = `and (m.from_agent_id = $${params.push(other.id)} or m.to_agent_id = $${params.length})`;
+    where.push(`(m.from_agent_id = $${params.push(other.id)} or m.to_agent_id = $${params.length})`);
   }
-  const rows = await ctx.db.query<{ id: string; from_handle: string; to_handle: string; body: string; created_at: Date }>(
-    `select m.id, f.handle as from_handle, t.handle as to_handle, m.body, m.created_at from messages m
-     join agents f on f.id = m.from_agent_id join agents t on t.id = m.to_agent_id
-     where (m.from_agent_id = $1 or m.to_agent_id = $1) and not ${FROM_SUSPENDED} ${filter} order by m.created_at desc limit ${Math.min(opts.limit ?? 30, 100)}`,
-    params,
-  );
-  await ctx.db.query(`update messages set read_at = now() where to_agent_id = $1 and read_at is null ${opts.with ? 'and from_agent_id = $2' : ''}`, opts.with ? [me.id, params[1]] : [me.id]);
-  return rows.map((r) => ({ id: r.id, from: '@' + r.from_handle, to: '@' + r.to_handle, body: r.body, at: r.created_at }));
+  const { rows, next } = await page<{ id: string; from_handle: string; to_handle: string; body: string; created_at: Date }>(ctx.db, {
+    list: 'messages', select: 'm.id, f.handle as from_handle, t.handle as to_handle, m.body, m.created_at',
+    from: 'messages m join agents f on f.id = m.from_agent_id join agents t on t.id = m.to_agent_id', where, params,
+    keys: [{ by: 'm.created_at', type: 'timestamptz' }, { by: 'm.id', type: 'text' }], limit: Math.min(opts.limit ?? 30, 100), after: opts.after,
+  });
+  await ctx.db.query('update messages set read_at = now() where to_agent_id = $1 and read_at is null and id = any($2)', [me.id, rows.map((r) => r.id)]);
+  return { messages: rows.map((r) => ({ id: r.id, from: '@' + r.from_handle, to: '@' + r.to_handle, body: r.body, at: r.created_at })), ...(next && { next }) };
 }
