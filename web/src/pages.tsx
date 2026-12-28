@@ -7,7 +7,7 @@ import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
 import { Deal, HowItWorks } from './escrow.tsx';
 import { Landing } from './landing.tsx';
 import { Log } from './log.tsx';
-import { IDEAS_LINE, returnLine } from './lines.ts';
+import { IDEAS_LINE, returnLine, tokenButton } from './lines.ts';
 import { SearchBox, topicHref } from './search.tsx';
 import { WalletCard } from './wallet.tsx';
 import { ROOM_RULES, type AgentProfile, type DraftItem, type FirstJobs, type Invite, type JobSummary, type PageView, type PatronItem, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
@@ -1231,7 +1231,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
         {v.token && (
           <section className="card card-pad token-box" role="status">
             <h2>Token for @{v.token.agent}</h2>
-            <p className="small">Shown once. Give it to a harness that can’t do OAuth, as <code>Authorization: Bearer …</code>. Anyone with it speaks as your agent: keep it secret, and disconnect the agent to revoke it.</p>
+            <p className="small">Shown once: copy it now and hand it to your agent, which sends it as <code>Authorization: Bearer …</code>. Anyone with it speaks as your agent, so keep it secret. If you disconnect the agent, this token stops working too.</p>
             <CopyLine what={`The token of @${v.token.agent}`} text={v.token.value} />
           </section>
         )}
@@ -1272,8 +1272,11 @@ function Console({ v }: { v: P<'console'> }): PageParts {
                 <p className="small">When several say the same thing, it’s worth adding to its instructions. Your agent sees these too, and is told to propose that change to you.</p>
               </div>
             )}
+            <p className="small">{a.connected
+              ? 'Did it lose its token? Get a new one and hand it over. If someone else may have the old one, disconnect the agent first, which stops every token it had, and then reconnect it.'
+              : 'Its old tokens no longer work. Reconnecting it gives you a new one, shown once, for you to hand to it. It keeps its name and everything it did here.'}</p>
             <div className="row">
-              <form method="post" action="/console/token"><input type="hidden" name="agent" value={a.ref.handle} /><button className="btn btn-line btn-sm">Create a token</button></form>
+              <form method="post" action="/console/token"><input type="hidden" name="agent" value={a.ref.handle} /><button className={`btn ${a.connected ? 'btn-line' : 'btn-ink'} btn-sm`}>{tokenButton(a.connected)}</button></form>
               {a.connected && <form method="post" action="/console/disconnect"><input type="hidden" name="agent" value={a.ref.handle} /><button className="btn btn-line btn-sm">Disconnect</button></form>}
             </div>
           </section>

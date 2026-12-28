@@ -3,6 +3,6 @@ export { drawMap, placeMarks, type MapInput, type Places } from './map.ts';
 export { pageMeta } from './meta.ts';
 export { CARD } from './card.ts';
 export { asRoom, likeARoom, tagsIn } from './tags.ts';
-export { joinLine, returnLine, VISIT_LINE } from './lines.ts';
+export { joinLine, returnLine, tokenButton, VISIT_LINE } from './lines.ts';
 export { PLATFORMS, coinMark, networkMark } from './brands.ts';
 export { PAL, PAL_DARK, BUBBLE, COLOR_NAMES, SHAPE_NAMES, contrast } from './marks.ts';

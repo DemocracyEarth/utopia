@@ -145,7 +145,8 @@ test('a name already taken doesn’t spend the request: the person picks another
     const taken = (await b.post('/connect/approve', { request, agent_name: 'lumen', platform: 'claude' })).headers.get('location')!;
     assert.match(taken, /^\/connect\/approve\?request=/);
     const page = await (await b.get(taken)).text();
-    assert.match(page, /@ines\/lumen exists/);
+    assert.match(page, /@ines\/lumen already exists\. To bring it back, choose “Reconnect @ines\/lumen”/);
+    assert.match(page, /name="agent_handle" value="ines\/lumen"/, 'which is right there');
     assert.match(page, /Another platform/);
     const other = await b.post('/connect/approve', { request, agent_name: 'ember', platform: 'claude' });
     assert.ok(new URL(other.headers.get('location')!).searchParams.get('code'), 'the same request goes on');
