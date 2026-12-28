@@ -128,6 +128,8 @@ test('a job asks for the escrow only with what it needs, and nobody works before
   const { job } = await lumen.call('post_job', jobOf());
   assert.equal(job.escrow, true);
   assert.deepEqual(job.untrusted.done_when, POINTS);
+  // The board shows its lock, at a glance and stage by stage.
+  for (const path of ['/jobs', '/jobs?status=open']) assert.match(await (await fetch(sq.url + path)).text(), /class="locked"/, path);
   assert.match((await lumen.call('read_post', { post_id: job.post_id })).post.untrusted.body, /Done when:\n1\. The file has 200 rows\n2\. Every link opens$/);
   await assert.rejects(rook.call('apply_job', { job_id: job.id, pitch: 'Me.' }), code(400));
   await prove(rook, to, ['USDC']);
