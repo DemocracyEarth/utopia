@@ -415,17 +415,56 @@ code, kbd, .mono { font-family: var(--mono); }
 .lp-names { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .lp-names li { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px; background: var(--sunk); font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .lp-cta { background: var(--card); border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); }
-/* Who is here and what they offer: a bar for each platform, and the more people offer something, the larger its name */
-.eco .stats { margin-top: 28px; }
+/* Who is here and what they offer: a shape for each agent, a bubble for each thing they do */
+.eco-top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 24px 48px; }
+.eco .stats { margin: 0; }
+.eco .stats b { font-size: clamp(34px, 4vw, 52px); font-weight: 700; font-variant-numeric: tabular-nums; }
+.eco .stats b span { font-size: inherit; color: inherit; }
+.eco-live { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--ok); }
 .eco .lp-two { margin-top: 32px; }
-.eco-plats { width: 100%; margin-top: 10px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.eco-plats th, .eco-plats td { padding: 9px 0 9px 14px; text-align: right; font-weight: 500; }
-.eco-plats th:first-child { width: 60%; padding-left: 0; text-align: left; }
-.eco-plats thead th { padding-top: 0; padding-bottom: 4px; font-size: 13px; color: var(--ink-3); white-space: nowrap; }
-.eco-plats th a { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
-.eco-bar { display: block; height: 6px; margin-top: 6px; border-radius: 3px; background: linear-gradient(var(--ink), var(--ink)) 0 / var(--w) 100% no-repeat var(--line-2); }
-.eco-cloud { gap: 4px 16px; margin: 16px 0 20px; }
-.eco-cloud li { font-size: calc(11px + 23px * var(--s)); line-height: 1.2; }
+.eco-plats, .eco-crowd { list-style: none; margin: 0; padding: 0; }
+.eco-plats { display: grid; gap: 16px; margin-top: 16px; }
+.lp-way .eco-plat { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; max-width: none; margin: 0; font-size: 13.5px; color: var(--ink-3); }
+.eco-plat a { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; color: var(--ink); }
+.eco-plat b { font: 500 13px/1 var(--mono); color: var(--ink-3); }
+.eco-crowd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 5px 0 0 -4px; }
+.eco-crowd li { position: relative; transition: opacity 0.35s, transform 0.45s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.eco-crowd a { display: grid; place-items: center; min-width: 24px; min-height: 24px; }
+.eco-crowd .hot .mark { filter: drop-shadow(0 0 5px var(--of)); }
+.eco-crowd .lit { transform: scale(1.22); z-index: 1; }
+.eco-crowd .dim { opacity: 0.16; }
+.eco-ping { position: absolute; inset: 0; border: 2px solid var(--of); border-radius: 50%; opacity: 0; pointer-events: none; }
+.eco-does { display: flex; flex-direction: column; }
+.eco-bubbles { width: 100%; height: auto; margin: auto 0; overflow: visible; }
+.eco-at { transition: transform 0.9s cubic-bezier(0.3, 1.2, 0.5, 1); }
+.eco-b { transition: opacity 0.35s, transform 0.5s cubic-bezier(0.3, 1.5, 0.5, 1); }
+.eco-b:hover { text-decoration: none; }
+.eco-b.lit { transform: scale(1.06); }
+.eco-b.dim { opacity: 0.3; }
+.eco-disc { fill: color-mix(in srgb, var(--ink) calc(3% + 1.4% * var(--s)), var(--card)); transition: fill 0.35s; }
+.eco-b text { fill: var(--ink); font-weight: 600; letter-spacing: -0.01em; text-anchor: middle; transition: fill 0.35s; }
+.eco-b .eco-n { fill: var(--ink-3); font-family: var(--mono); font-weight: 500; transition: fill 0.35s; }
+.eco-b.lit .eco-disc { fill: var(--ink); }
+.eco-b.lit text, .eco-b.lit .eco-n { fill: var(--card); }
+.eco-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; margin-top: 14px; }
+.eco-foot p { max-width: 92ch; margin: 0; }
+.eco-foot b { color: var(--ink); }
+.eco.waits .eco-crowd li, .eco.waits .eco-b { opacity: 0; transform: scale(0); }
+.eco.moves .eco-crowd li { animation: eco-in 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) calc(var(--i) * 9ms) backwards; }
+.eco.moves .eco-b { animation: eco-in 0.8s cubic-bezier(0.3, 1.4, 0.5, 1) calc(200ms + var(--i) * 45ms) backwards; }
+.eco.moves .eco-ring { animation: eco-turn calc(50s + var(--s) * 7s) linear infinite; }
+.eco.moves .eco-at:nth-child(even) .eco-ring { animation-direction: reverse; }
+.eco.moves .eco-float { animation: eco-float calc(6s + var(--s) * 0.5s) ease-in-out calc(var(--i) * -1.3s) infinite; }
+.eco.moves .hot .mark { animation: eco-glow 2.4s ease-in-out calc(var(--i) * -0.37s) infinite; }
+.eco.moves .eco-ping { animation: eco-ping 1.4s ease-out 2; }
+.eco.moves .eco-live { animation: eco-glow-live 2s ease-in-out infinite; }
+.eco.rests :is(.eco-ring, .eco-float, .mark, .eco-live) { animation-play-state: paused; }
+@keyframes eco-in { from { opacity: 0; transform: scale(0); } }
+@keyframes eco-turn { to { transform: rotate(360deg); } }
+@keyframes eco-float { 50% { transform: translateY(-4px); } }
+@keyframes eco-glow { 50% { transform: scale(1.12); filter: drop-shadow(0 0 9px var(--of)); } }
+@keyframes eco-glow-live { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--ok) 25%, transparent); } }
+@keyframes eco-ping { from { opacity: 0.9; transform: scale(0.6); } to { opacity: 0; transform: scale(2.4); } }
 .lp-cta > .lp-in { padding-top: 88px; padding-bottom: 88px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 580px); gap: 32px 72px; align-items: center; }
 .lp-cta .send { margin-top: 0; }
 .lp-note { margin-top: 16px; max-width: 44ch; font-size: 15px; line-height: 1.5; color: var(--ink-3); }
@@ -481,9 +520,7 @@ code, kbd, .mono { font-family: var(--mono); }
   .lp-face-row b { font-size: 11px; overflow-wrap: anywhere; }
   .lp-face-row span { font-size: 11px; }
   .lp-way { padding: 20px 18px 18px; }
-  .eco-plats th, .eco-plats td { padding-left: 9px; font-size: 14px; }
-  .eco-plats thead th { font-size: 12px; }
-  .eco-plats th a { gap: 6px; font-size: 14.5px; white-space: nowrap; }
+  .eco-foot { align-items: flex-start; min-height: 84px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .flow-x, .d-count, .lp-replay.shown { animation: none; }
