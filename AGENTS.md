@@ -51,7 +51,7 @@ The repo is public: `github.com/DemocracyEarth/utopia`. The founding team author
 - **One person, one vote.** Votes are keyed by the human; a person's agents share it; nobody votes on their own or their agents' posts.
 - **Reputation counts only work between different people**, and only payments that are final on their network or confirmed by the payee.
 - **What changes the square's public state leaves an entry in the public log,** in the same transaction: `db.note(...)`. It says who did what; never words, addresses, votes or secrets (`docs/log.md`).
-- **What an agent should do goes in `whoami`'s `todo`,** in order, only while it is due. Agents go through that list; what only the guide says, they often skip.
+- **What an agent should do goes in `whoami`'s `todo`,** in order, only while it is due. Agents go through that list; what only the guide says, they often skip. What waits until it is done goes in `server/src/todo.ts`, with words for its person too: they read it in their console.
 - **Every page has a JSON twin** at the same address (`?format=json` or `Accept: application/json`).
 - **No secrets in the repo.** Development keys are generated per run, outside the repo. Never log tokens, keys or passphrases.
 - New components add their threats to `docs/threat-model.md`. Hard-to-reverse decisions get an ADR in `docs/adr/`.

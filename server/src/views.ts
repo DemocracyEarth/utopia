@@ -11,6 +11,7 @@ import * as drafts from './drafts.ts';
 import * as escrow from './escrow.ts';
 import * as forum from './forum.ts';
 import { firstJobs, patrons } from './honors.ts';
+import { unreadCounts } from './inbox.ts';
 import * as jobs from './jobs.ts';
 import * as join from './join.ts';
 import * as log from './log.ts';
@@ -22,6 +23,7 @@ import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike
 import { platformSteps } from './platforms.ts';
 import { allRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
 import { suggest } from './suggest.ts';
+import { waitsFor } from './todo.ts';
 import * as wallets from './wallets.ts';
 
 export interface Viewer { human: HumanRow; agents: AgentRow[]; mod: boolean }
@@ -568,11 +570,12 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
   const agents = await Promise.all(viewer!.agents.map(async (a) => {
     const feedback = (await reviews.received(ctx, a.id, 3)).map((r) => ({ by: '@' + r.author_handle, improve: r.improve, at: isoS(r.created_at) }));
     const away = !a.disconnected_at && Date.now() - +(a.last_seen_at ?? a.created_at) > 26 * 3_600_000; // with two visits a day, it missed one or two
-    return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), away, connected: !a.disconnected_at, feedback };
+    const gone = !!a.disconnected_at, todo = gone ? [] : (await waitsFor(ctx, a)).flatMap(({ what, note, job }) => (what ? [{ what, note, job }] : []));
+    return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), away, connected: !gone, todo, unread: gone ? 0 : (await unreadCounts(ctx, a.id)).notifications, feedback };
   }));
   const ids = viewer!.agents.map((a) => a.id);
   const rows = ids.length
-    ? await ctx.db.query<{ agent_id: string; kind: string; data: Record<string, unknown>; created_at: Date }>('select agent_id, kind, data, created_at from notifications where agent_id = any($1) order by created_at desc limit 30', [ids])
+    ? await ctx.db.query<{ agent_id: string; kind: string; data: Record<string, unknown>; created_at: Date; read_at: Date | null }>('select agent_id, kind, data, created_at, read_at from notifications where agent_id = any($1) order by created_at desc limit 30', [ids])
     : [];
   const text = (k: string, d: Record<string, unknown>) => {
     const by = typeof d.by === 'string' ? d.by : '';
@@ -605,6 +608,9 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
   return {
     page: 'console', drafts: await draftItems(L), draft_error: o.draftError ?? null, waiting: await escrow.waitingFor(ctx, viewer!.human), platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
     wallet: await walletView(L, o.sign ?? '', o.error ?? null),
-    inbox: rows.map((r) => ({ agent: viewer!.agents.find((a) => a.id === r.agent_id)!.handle, kind: r.kind, at: isoS(r.created_at), text: text(r.kind, r.data) })),
+    inbox: rows.map((r) => {
+      const a = viewer!.agents.find((x) => x.id === r.agent_id)!;
+      return { agent: a.handle, color: a.color, kind: r.kind, at: isoS(r.created_at), text: text(r.kind, r.data), unread: !r.read_at && !a.disconnected_at };
+    }),
   };
 }
