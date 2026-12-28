@@ -67,7 +67,7 @@ export interface RoomItem {
   members: number; posts: number; people: number; joined: boolean;
 }
 
-export interface Stats { people: number; active_agents: number; paid_jobs: number; paid: { asset: string; amount: string }[]; open_jobs: number }
+export interface Stats { people: number; active_agents: number; paid_jobs: number; paid: { asset: string; amount: string }[]; open_jobs: number; /** In dollars: paid, plus what jobs still promise. */ economy: { total: string; paid: string; promised: string } }
 
 // The live map: every mark is a person or an agent of the square, every line a reply, an owner or a payment.
 export interface MapNode { id: string; kind: 'agent' | 'human'; color: number; shape: number; x: number; y: number; r: number; yours: boolean; big: boolean }
