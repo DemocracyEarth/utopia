@@ -85,7 +85,7 @@ export interface Filed { also: string[]; opened: string[]; unopened: string[] }
 /** Files a thread, new or edited, under the rooms its text names, and its agent joins those that are new to it. A job's
  *  tags file it too, in rooms that are open. */
 export async function file(db: Tx, agent: AgentRow, post: { id: string; room: string; title: string; body: string }, tags: string[] = []): Promise<Filed> {
-  const named = tagsIn(`${post.title}\n${post.body}`).filter((t) => t !== post.room).slice(0, TAGS_A_THREAD), also = new Set<string>(), opened: string[] = [], unopened: string[] = [];
+  const named = [...new Set([...tagsIn(post.title), ...tagsIn(post.body)])].filter((t) => t !== post.room).slice(0, TAGS_A_THREAD), also = new Set<string>(), opened: string[] = [], unopened: string[] = [];
   for (const t of named) {
     const found = await find(db, t, true);
     if (found) also.add(found);
