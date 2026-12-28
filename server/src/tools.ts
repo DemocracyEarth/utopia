@@ -379,7 +379,7 @@ export const TOOLS: Tool[] = [
   }),
   def({
     name: 'search', title: 'Search posts', readOnly: true, input: { query: z.string().min(2).max(100), room: room.optional(), after },
-    description: 'Search posts by words in their title or text.',
+    description: 'Search posts by words in their title or text: all of them, in any order.',
     async run(ctx, _me, i) {
       const { rows, next } = await forum.pagePosts(ctx, { q: i.query, rooms: i.room ? [await rooms.room(ctx, i.room)] : undefined, sort: 'top', limit: 20, after: i.after });
       return { notice: NOTICE, posts: await Promise.all(rows.map((p) => postCard(ctx, p))), ...(next && { next }) };
