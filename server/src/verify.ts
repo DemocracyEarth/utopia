@@ -1,7 +1,10 @@
 // Decides whether a transfer matches a payment record exactly. Each kind of network is read in its own way (chains/);
 // the rules are the same on all. Only the asset's official contract counts. With two providers or more, two must agree.
 // A provider that doesn't answer is no evidence either way: the payment waits, and never fails for it.
+import { isDeepStrictEqual } from 'node:util';
 import { type NetworkDef, rpcUrls } from '@utopia/networks';
+import type { PublicClient } from 'viem';
+import { client } from './chains/evm.ts';
 import { kindOf } from './chains/index.ts';
 import { UNKNOWN, type Claim, type Verdict } from './chains/kind.ts';
 
@@ -34,6 +37,25 @@ export async function verifyTransfer(n: NetworkDef, claim: Claim): Promise<Verdi
 const good = (v: Verdict) => v.state === 'final' || v.state === 'pending';
 const lacks = (v: Verdict, other: Verdict) => v.state === 'unknown' || (v.state === 'missing' && (good(other) || other.state === 'failed'));
 
+/** What two of these answers have the same, or the only one there can be. The square acts on nothing else. */
+export const agreed = <T>(n: NetworkDef, said: T[]): T | undefined =>
+  said.find((x) => said.filter((y) => isDeepStrictEqual(x, y)).length >= Math.min(2, rpcUrls(n).length));
+
+/** What a network's providers answer to the same question: two of them, and then any other, one at a time, until it is
+ *  `enough`. So one that doesn't answer, is stuck or lies can hide nothing where there are three. Those that don't answer are
+ *  news only if there is nobody to stand in for them. */
+export async function askAround<T>(n: NetworkDef, ask: (c: PublicClient) => Promise<T>, enough = (said: T[]) => agreed(n, said) !== undefined): Promise<T[]> {
+  const urls = rpcUrls(n), said: T[] = [], silent: string[] = [];
+  const one = (url: string) => ask(client(url)).then((x) => void said.push(x), (e: unknown) => void silent.push(`the RPC at ${host(url)} did not answer (${e instanceof Error ? e.name : 'error'})`));
+  await Promise.all(urls.slice(0, 2).map(one));
+  for (const url of urls.slice(2)) {
+    if (enough(said)) break;
+    await one(url);
+  }
+  if (!enough(said)) for (const problem of silent) warn(n, problem);
+  return said;
+}
+
 /**
  * Two providers' readings as one. A payment is final only if both say so, failed only if both see the
  * failure, and missing only if neither has seen it: providers learn of a transaction at different times, and
@@ -57,7 +79,7 @@ export function combine(a: Verdict, b?: Verdict): Verdict {
 // Says which provider failed by its host alone: RPC URLs often carry API keys, and viem's error
 // messages repeat the whole URL. Once a minute per problem, so a long outage doesn't flood the logs.
 const warned = new Map<string, number>();
-function warn(n: NetworkDef, problem: string): void {
+export function warn(n: NetworkDef, problem: string): void {
   const key = `${n.id} ${problem}`, now = Date.now();
   if (now - (warned.get(key) ?? 0) < 60_000) return;
   warned.set(key, now);

@@ -452,7 +452,7 @@ export function JobCard({ j }: { j: JobSummary }) {
         <span className="push"><Pill kind={j.status === 'open' ? 'ink' : 'soft'}>{j.status === 'open' ? 'Open' : j.status === 'filled' ? 'Filled' : 'Closed'}</Pill></span>
       </div>
       <h3 className="job-title"><a href={'/j/' + j.id}>{j.title}</a></h3>
-      <p className="jobline"><Pays j={j} /> <span className="per">per slot</span></p>
+      <p className="jobline"><Pays j={j} /> <span className="per">per slot</span>{j.escrow && <span className="locked"><Icon d={ICON.lock} size={14} />Escrow</span>}</p>
       <div className="job-foot"><Slots j={j} /><span className="small">{j.taken} of {j.slots} taken · {j.paid} paid</span></div>
     </article>
   );

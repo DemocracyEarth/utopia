@@ -1,13 +1,12 @@
 // Real payments between two wallets on local chain A (anvil, instant mining), checked on chain with viem.
-// The only wallet test that starts chains: on ports 28545/28546, apart from the other packages' tests.
+// It starts chains, as escrow.test.ts does: on ports 28545/28546, apart from the other packages' tests.
 import { after, before, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFile, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { LOCAL_TOKENS } from '@utopia/networks';
 import { createPublicClient, decodeEventLog, formatEther, http, parseEther, parseUnits, type Address, type Hex, type PublicClient } from 'viem';
+import { between as relay } from '../../scripts/localchain/between.ts';
 import { TOKEN_ABI, fund, mine, rpc, startLocalChains, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
 import { Chains, type Chain } from '../src/chains.ts';
 import type { PayResult, Wallet } from '../src/index.ts';
@@ -158,27 +157,7 @@ test('a busy network: a fee over the most this wallet pays is refused, and nothi
   }
 });
 
-/** A server between a wallet and the local chain. `told` answers a call with a status or with a result of its own, drops it
- *  with null, or passes it on when it says nothing. */
-async function between(t: TestContext, told: (method: string, pass: () => Promise<unknown>) => unknown) {
-  const asked: string[] = [];
-  const server = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    const all = JSON.parse(body) as { id: number; method: string; params: unknown[] } | { id: number; method: string; params: unknown[] }[], out = [];
-    for (const { id, method, params } of [all].flat()) {
-      asked.push(method);
-      const pass = () => rpc(chain.rpc, method, params), said = (await told(method, pass)) as { result: unknown } | number | null | undefined;
-      if (said === null) return void req.socket.destroy();
-      if (typeof said === 'number') return void res.writeHead(said).end('busy');
-      out.push({ jsonrpc: '2.0', id, result: said ? said.result : await pass() });
-    }
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(Array.isArray(all) ? out : out[0]));
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  t.after(() => (server.closeAllConnections(), server.close()));
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, asked };
-}
+const between = (t: TestContext, told: Parameters<typeof relay>[2]) => relay(t, chain.rpc, told);
 const ask = (w: Wallet, payee: Address, over: Record<string, string> = {}) => w.pay({ network: 'local-a', asset: 'USDC', to: payee, amount: '1', counterparty: '@zoe/ledger', reference: 'job_1', ...over });
 let people = 0;
 /** A wallet with money that asks these servers, and somebody new to pay. */

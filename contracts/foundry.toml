@@ -1,0 +1,12 @@
+# Only to compile, with `pnpm build:contracts`. The tests run on local chains with everything else (tests/escrow.test.ts).
+[profile.default]
+src = "."
+out = "out"
+cache_path = "cache"
+solc = "0.8.30"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 10_000
+# The same source always gives the same bytes, so anyone can check that what runs on a network is this.
+bytecode_hash = "none"
+cbor_metadata = false

@@ -1,7 +1,9 @@
 // The Utopia wallet. Its keys stay on this computer; the model asks, the wallet signs within the caps
 // its human set, and a payment over them waits for the human's approval (GENESIS §3, principle 7).
 import { displayAmount, findNetwork, fromBase, isReal, parseProofMessage, pickNetworks as pick, rpcUrls, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
+import { allEnds, dealId, ESCROW_ABI, HOLD_GAS, holdToSign, moveTx, readDeal, reviewEnds, totalOf, type Move } from '@utopia/networks/escrow';
 import { join } from 'node:path';
+import { decodeErrorResult, decodeFunctionResult, encodeFunctionData, type Hex } from 'viem';
 import { DEFAULT_CAPS, capDecimals, normalizeCaps, overCaps, spentToday, type AssetCaps, type Caps } from './caps.ts';
 import { Chains, type Broadcast, type Chain, type Going, type Settled } from './chains.ts';
 import { FILE, WalletError, defaultHome, ensureDir, exists, readJson, withLock, writeSecure } from './files.ts';
@@ -23,6 +25,21 @@ export type PayResult =
   | { status: 'needs_approval'; approval_id: string; reason: string }
   | { status: 'refused'; reason: string } // nothing was sent
   | { status: 'failed'; reason: string; tx_ref?: string }; // the network failed; with tx_ref, a transaction went out, or may have
+
+/** The moves this wallet makes on a deal. The arbiter's is a person's, on the job's page. */
+export const ESCROW_MOVES = ['hold', 'pay', 'object', 'reclaim', 'take', 'give_back'] as const satisfies Move[];
+export interface EscrowInput {
+  network: string;
+  move: (typeof ESCROW_MOVES)[number];
+  deal: unknown; // exactly as the square gives it
+  deal_id: string; // its hash, which the square gives too: if either was copied wrong, they don't match
+  counterparty: string; // the other side's square handle
+  reference: string; // the assignment
+  approval_id?: string;
+}
+export type EscrowResult =
+  | { status: 'sent'; network: string; move: string; deal_id: string; tx_ref: string; confirmed: boolean; note?: string }
+  | Exclude<PayResult, { status: 'sent' }>;
 
 export type ProofResult =
   | { status: 'signed'; network: string; address: string; signature: string; scheme: string }
@@ -46,6 +63,7 @@ export interface ApprovalSummary {
   to: string;
   counterparty: string;
   reference: string;
+  deal?: string; // it would be locked in the escrow, not sent to them
   reason: string;
   created: string;
   expires: string;
@@ -73,7 +91,7 @@ export interface OpenOptions {
 }
 
 const HANDLE = /^@[a-z0-9_]{2,20}(\/[a-z0-9_-]{2,24})?$/;
-const MATCHED = ['network', 'asset', 'to', 'amount_base', 'counterparty', 'reference'] as const;
+const MATCHED = ['network', 'asset', 'to', 'amount_base', 'counterparty', 'reference', 'deal'] as const;
 /** For how long two payments that match in all of that are one. */
 const SAME_MS = 24 * 3600_000;
 
@@ -155,6 +173,21 @@ async function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<
     clearTimeout(timer);
   }
 }
+
+/** How a payment leaves: straight to its payee, or to the escrow. */
+interface Way {
+  fee(): Promise<bigint>; // asked before the payment is on record, so it must not show anybody something signed
+  send(going: Going, only?: string[]): Promise<Broadcast>;
+  note?: string; // for the human, where it needs their approval
+}
+
+const notFor = (p: PaymentRecord, reference: string, counterparty: string) =>
+  `That is the deal this wallet locked for ${p.reference}, with ${p.counterparty}, and not for ${clip(reference, 100)}, with ${clip(counterparty, 60)}. Ask get_escrow again.`;
+/** What to do about a lock of a deal's money that may have gone out. */
+const AGAIN = 'make the same call again in a minute. The money of a deal can be locked only once.';
+
+const DAY_S = 86_400;
+const minute = (s: number) => new Date(s * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
 interface Valid {
   net: NetworkDef;
@@ -288,13 +321,21 @@ export class Wallet {
       await this.#records.logPayment({ id, at: this.now().toISOString(), status: 'refused', ...clipped, reason: v.reason, approval_id: approvalId && clip(approvalId, 40) });
       return refused(v.reason);
     }
+    return this.#spend(id, v, approvalId, {
+      fee: () => v.chain.fee(v.asset, v.request.to, v.amount_base),
+      send: (going, only) => v.chain.send(v.asset, v.request.to, v.amount_base, going, only),
+    });
+  }
+
+  /** Everything that takes money out of this wallet goes through here: the caps, the human's approvals and the record. */
+  async #spend(id: string, v: Valid, approvalId: string | undefined, way: Way): Promise<PayResult> {
     let from: string;
     try {
       from = await withTimeout(v.chain.address(), 30_000, `${v.net.name} address`);
     } catch (e) {
       return { status: 'failed', reason: `Couldn't reach ${v.net.name}: ${this.safeError(e)}` };
     }
-    const record = { id, ...v.request, to_key: v.to_key, from, approval_id: approvalId };
+    const record = { id, ...v.request, ...(v.request.deal && { move: 'hold' }), to_key: v.to_key, from, approval_id: approvalId };
     const finish = async (r: PayResult, extra: Partial<PaymentRecord> = {}): Promise<PayResult> => {
       await this.#records.logPayment({ ...record, at: this.now().toISOString(), status: r.status, reason: 'reason' in r ? r.reason : undefined, ...extra });
       return r;
@@ -305,6 +346,8 @@ export class Wallet {
       if (v.to_key === v.chain.key(from)) return { done: await finish(refused('The wallet cannot pay itself.')) };
       if (!(await this.#records.meta()).valid) return { done: await finish(refused('meta.json is missing or was changed outside the CLI, so no payment is sent until the human runs `utopia-wallet agent --reset`.')) };
       await this.#look(v);
+      const other = await this.#otherDeal(v);
+      if (other) return { done: await finish(refused(other)) };
       const paid = await this.#paid(v);
       if (paid) return { done: paid };
       const late = (await this.#alike(v)).find((p) => p.late);
@@ -315,47 +358,37 @@ export class Wallet {
       let approval: Approval | undefined;
       if (approvalId !== undefined) {
         approval = await this.#records.rawApproval(approvalId);
-        const problem = this.#checkApproval(approval, approvalId, v);
+        const usedBy = approval?.payment_id;
+        const problem = this.#checkApproval(approval, approvalId, v, usedBy ? (await this.#records.payments()).find((p) => p.id === usedBy) : undefined);
         if (problem) return { done: await finish(problem) };
       } else {
         const caps = await this.#records.caps();
         if (!caps.valid) return { done: await finish(refused('caps.json is missing or was changed outside the CLI, so no payment is sent until the human runs `utopia-wallet caps set`.')) };
-        const over = overCaps(caps.caps, { network: v.net.id, asset: v.asset.asset, amount_base: v.amount_base, counterparty: v.request.counterparty, to_key: v.to_key }, await this.#records.spends(), this.now());
+        const over = overCaps(caps.caps, { network: v.net.id, asset: v.asset.asset, amount_base: v.amount_base, counterparty: v.request.counterparty, to_key: v.to_key, deal: v.request.deal }, await this.#records.spends(), this.now());
         if (over) {
-          const a = await this.#requestApproval(v.request, over);
-          const reason = `Over the human's caps: ${over}. The human can approve it with \`utopia-wallet approve ${a.id}\`; then call wallet_pay again with the same arguments and approval_id "${a.id}". It expires at ${a.expires}.`;
+          const a = await this.#requestApproval(v.request, way.note ? `${over}. ${way.note}` : over);
+          const reason = `Over the human's caps: ${over}. The human can approve it with \`utopia-wallet approve ${a.id}\`; then make the same call again with the same arguments and approval_id "${a.id}". It expires at ${a.expires}.`;
           return { done: await finish({ status: 'needs_approval', approval_id: a.id, reason }, { approval_id: a.id }) };
         }
       }
-      const short = await withTimeout(this.#checkFunds(v), 30_000, `${v.net.name} balance and fee check`).catch(
+      const short = await withTimeout(this.#checkFunds(v, way), 30_000, `${v.net.name} balance and fee check`).catch(
         (e): PayResult => ({ status: 'failed', reason: `Couldn't check the balance and fee on ${v.net.name}: ${this.safeError(e)}` }),
       );
       if (short) return { done: await finish(short) };
       if (approval) await this.#records.putApproval({ ...approval, status: 'used', used: this.now().toISOString(), payment_id: id });
       await this.#records.logPayment({ ...record, at: this.now().toISOString(), status: 'submitting', maybe_sent: false });
-      const again = await this.#again(v);
-      let made: PaymentRecord | undefined, gone = false;
-      // On record before it goes out: if this process dies then, whoever opens the wallet next knows what to look for.
-      const going: Going = async (tx_ref, coins) => {
-        // On Solana and Tron, two equal payments made within a moment can be one and the same transaction. So can one that failed and is
-        // tried again, on any network: that one goes out again, and is still one.
-        made = tx_ref ? (await this.#records.payments()).find((p) => p.tx_ref === tx_ref && p.id !== id && p.status !== 'failed') : undefined;
-        if (made) throw new WalletError('it already went out');
-        await this.#records.logPayment({ id, tx_ref, coins, maybe_sent: true }); // it counts toward the caps from now on
-        // Whoever takes the lock from this process finds this payment written down. If it took it before that, this one stops.
-        if (!(await held())) throw new WalletError('another payment of this wallet went first, because this one took too long. Ask for it again');
-        gone = true;
-      };
+      const again = await this.#again(v), out = this.#leaving(id, held);
       try {
-        const sent = await v.chain.send(v.asset, v.request.to, v.amount_base, going, again?.coins);
+        const sent = await way.send(out.going, again?.coins);
         await this.#records.logPayment({ id, tx_ref: sent.tx_ref }); // some networks say it only now
         return { sent };
       } catch (e) {
-        if (made) return { done: await finish({ status: 'failed', reason: `Nothing more was paid: it is so equal to payment ${made.id}, made a moment before, that both are one transaction (${made.tx_ref}). Ask for it again in a minute.` }) };
+        if (out.made) return { done: await finish({ status: 'failed', reason: `Nothing more was paid: it is so equal to payment ${out.made.id}, made a moment before, that both are one transaction (${out.made.tx_ref}). Ask for it again in a minute.` }) };
         const other = again ? ` An earlier try at this payment can still go through, and this one spends the same coins so that only one of them does: look for ${again.tx_ref} on ${v.net.name}, and ask again later if it isn’t there.` : '';
-        if (!gone) return { done: await finish({ status: 'failed', reason: `Nothing was sent: ${this.safeError(e)}.${other}` }, { maybe_sent: false }) };
+        if (!out.gone) return { done: await finish({ status: 'failed', reason: `Nothing was sent: ${this.safeError(e)}.${other}` }, { maybe_sent: false }) };
         // Some errors come after the transaction went out (a timeout, a dropped connection): count it, to be safe.
-        return { done: await finish({ status: 'failed', reason: `Sending failed: ${this.safeError(e)}. ${await this.#unsure(v)}` }, { maybe_sent: true }) };
+        const reason = e instanceof NotAllowed ? `${e.message} It was signed already, so it counts toward today's caps.` : `Sending failed: ${this.safeError(e)}. ${await this.#unsure(v)}`;
+        return { done: await finish({ status: 'failed', reason }, { maybe_sent: true }) };
       }
     });
     if ('done' in step) return step.done;
@@ -365,12 +398,32 @@ export class Wallet {
     const extra = { tx_ref, confirmed: s.confirmed, log_index: s.log_index, fee_base: s.fee_base?.toString() };
     // What went out counts, whatever a server says of it: otherwise one that lied each time could empty the wallet.
     const failed = (reason: string) => finish({ status: 'failed', reason, tx_ref }, { ...extra, maybe_sent: true });
-    if (!s.ok) return failed(`The payment did not go through: ${s.reason ?? 'unknown error'}. A server can be wrong about that, so it counts toward today's caps: look for ${tx_ref} on ${v.net.name} before you pay again, with another reference.`);
+    if (!s.ok) return failed(`The payment did not go through: ${s.reason ?? 'unknown error'}. A server can be wrong about that, so it counts toward today's caps: ${v.request.deal ? AGAIN : `look for ${tx_ref} on ${v.net.name} before you pay again, with another reference.`}`);
     if (step.sent.error && !s.confirmed) return failed(`Sending failed: ${this.safeError(step.sent.error)}. ${await this.#unsure(v, tx_ref)}`);
     const { network, asset, amount, amount_base, to } = v.request;
     const sent: PayResult = { status: 'sent', network, asset, amount, amount_base, from, to, tx_ref, confirmed: s.confirmed };
     if (extra.log_index !== undefined) sent.log_index = extra.log_index;
     return finish(sent, extra);
+  }
+
+  /** What to call right before something leaves. It goes on record first, so that if this process dies then, whoever opens the
+   *  wallet next knows what to look for. */
+  #leaving(id: string, held: () => Promise<boolean>) {
+    const out = {
+      gone: false, // from then on, others may have it
+      made: undefined as PaymentRecord | undefined, // a payment that is this same transaction
+      going: async (tx_ref?: string, coins?: string[]) => {
+        // On Solana and Tron, two equal payments made within a moment can be one and the same transaction. So can one that failed and is
+        // tried again, on any network, and a move of a deal asked for twice: those go out again, and are still one.
+        out.made = tx_ref ? (await this.#records.payments()).find((p) => p.tx_ref === tx_ref && p.id !== id && p.status !== 'failed' && !p.deal) : undefined;
+        if (out.made) throw new WalletError('it already went out');
+        await this.#records.logPayment({ id, tx_ref, coins, maybe_sent: true }); // it counts toward the caps from now on
+        // Whoever takes the lock from this process finds this payment written down. If it took it before that, this one stops.
+        if (!(await held())) throw new WalletError('another payment of this wallet went first, because this one took too long. Ask for it again');
+        out.gone = true;
+      },
+    };
+    return out;
   }
 
   /** Payments that went out in the last day, or may have. */
@@ -401,20 +454,31 @@ export class Wallet {
   /** What to do about a payment that nobody knows whether it went out. If it was tried before under another reference, that
    *  one may be the one that did: an agent that looked only for the last would pay again. */
   async #unsure(v: Valid, tx_ref?: string): Promise<string> {
+    if (v.request.deal) return `It may have gone out, so it counts toward today's caps: ${AGAIN}`;
     const tries = (await this.#alike(v)).filter((p) => p.status !== 'sent' && !p.confirmed && p.tx_ref && p.tx_ref !== tx_ref);
     const others = [...new Map(tries.map((p) => [p.tx_ref, `${p.tx_ref} (${p.id})`])).values()];
     const look = tx_ref ? `look for ${tx_ref} on ${v.net.name} in six minutes, and pay again, with another reference, only if it isn’t there` : 'check the balance, and pay again, with another reference, only if it didn’t';
     return `It may have gone out, so it counts toward today's caps: ${look}.${others.length ? ` Look too for any of these that was another try at the same payment: ${others.join(', ')}.` : ''}`;
   }
 
+  /** A piece of work has one deal, and a deal is for one piece of work. Why this isn't it, if this wallet locked money for the
+   *  same work in another deal, or for other work in this one. */
+  async #otherDeal({ net, request: { deal, reference, counterparty } }: Valid): Promise<string | undefined> {
+    if (!deal) return undefined;
+    const isIt = (p: PaymentRecord) => p.network === net.id && p.deal === deal;
+    const p = (await this.#records.payments()).find((x) => x.move === 'hold' && wentOut(x) && isIt(x) !== (x.reference === reference && x.counterparty === counterparty));
+    return p && (isIt(p) ? notFor(p, reference, counterparty) : `This wallet locked money for ${reference}, with ${counterparty}, in another deal (${p.deal}), and a piece of work has only one. Ask get_escrow again.`);
+  }
+
   /** How this same payment went, if it went out in the last day, or may have. An agent that didn't get the answer asks again,
    *  and so may its next session, which remembers nothing: neither pays twice. */
   async #paid(v: Valid): Promise<PayResult | undefined> {
     const p = (await this.#alike(v)).findLast((x) => !differ(x, v).length);
-    if (!p) return undefined;
+    // The money of a deal can be locked only once: unless this wallet saw it locked, trying again is safe, and the network says.
+    if (!p || (v.request.deal && !(p.status === 'sent' && p.confirmed))) return undefined;
     const { network, asset, amount, amount_base, to } = v.request, { tx_ref, log_index } = p, was = `Nothing more was paid: this is payment ${p.id}, of ${p.at}.`;
     if (p.status !== 'sent') return { status: 'failed', reason: `${was} ${p.confirmed && p.reason ? p.reason : await this.#unsure(v, tx_ref)}`, tx_ref };
-    return { status: 'sent', network, asset, amount, amount_base, from: p.from!, to, tx_ref: tx_ref!, ...(log_index !== undefined && { log_index }), confirmed: p.confirmed === true, note: `${was} To pay the same again, give it another reference.` };
+    return { status: 'sent', network, asset, amount, amount_base, from: p.from!, to, tx_ref: tx_ref!, ...(log_index !== undefined && { log_index }), confirmed: p.confirmed === true, note: `${was} ${v.request.deal ? 'get_escrow says how it stands.' : 'To pay the same again, give it another reference.'}` };
   }
 
   #validate(raw: Omit<PayRequest, 'amount_base'>): Valid | { reason: string } {
@@ -444,14 +508,16 @@ export class Wallet {
     return { net, chain, asset, amount_base, to_key: chain.key(to), request };
   }
 
-  #checkApproval(a: Approval | undefined, id: string, v: Valid): PayResult | null {
+  #checkApproval(a: Approval | undefined, id: string, v: Valid, usedBy?: PaymentRecord): PayResult | null {
     if (!a) return refused(`There is no approval ${clip(id, 40)}.`);
     const view = this.#records.view(a);
     if (!view.valid) return refused(`Approval ${id} failed its integrity check: approvals.json was changed outside the CLI.`);
     if (view.status === 'pending') return { status: 'needs_approval', approval_id: id, reason: `Approval ${id} is still waiting for the human (\`utopia-wallet approve ${id}\`). It expires at ${a.expires}.` };
     if (view.status === 'denied') return refused(`The human denied approval ${id}.`);
-    if (view.status === 'used') return refused(`Approval ${id} was already used, by payment ${a.payment_id}.`);
-    if (view.status === 'expired') return refused(`Approval ${id} expired at ${a.expires}.`);
+    // The money of a deal can be locked only once: an approval that was used to try it is good to try it again, until it expires.
+    const again = view.status === 'used' && v.request.deal && usedBy?.move === 'hold' && usedBy.deal === v.request.deal;
+    if (view.status === 'used' && !again) return refused(`Approval ${id} was already used, by payment ${a.payment_id}.`);
+    if (view.status === 'expired' || Date.parse(a.expires) <= this.now().getTime()) return refused(`Approval ${id} expired at ${a.expires}.`);
     const other = differ(a.request, v);
     if (other.length) return refused(`This payment doesn't match approval ${id} (${other.join(', ')} differ). An approval covers exactly the payment the human approved.`);
     return null;
@@ -467,7 +533,7 @@ export class Wallet {
     return this.#records.putApproval({ id, status: 'pending', created: now.toISOString(), expires: new Date(now.getTime() + APPROVAL_TTL_MS).toISOString(), reason, request });
   }
 
-  async #checkFunds(v: Valid): Promise<PayResult | null> {
+  async #checkFunds(v: Valid, way: Way): Promise<PayResult | null> {
     const { net, chain, asset, amount_base: amount } = v;
     const feeAsset = net.assets.find((a) => a.asset === net.feeAsset && a.kind === 'native') ?? asset;
     const show = (x: bigint, a: AssetDef) => displayAmount(x, a);
@@ -476,15 +542,109 @@ export class Wallet {
       if (have < amount) return refused(`Not enough ${asset.asset} on ${net.name}: the wallet has ${show(have, asset)} and the payment is ${show(amount, asset)}.`);
       const feeHave = feeAsset === asset ? have : await chain.balance(feeAsset);
       if (feeAsset !== asset && feeHave === 0n) return refused(`No ${feeAsset.asset} on ${net.name} to pay the network fee.`);
-      const fee = await chain.fee(asset, v.request.to, amount);
-      if (chain.maxFee !== undefined && fee > chain.maxFee)
-        return refused(`${net.name} is expensive right now: the fee could reach ${show(fee, feeAsset)}, and this wallet pays at most ${show(chain.maxFee, feeAsset)}. Try later, or on another network.`);
+      const fee = await way.fee(), dear = this.#tooDear(chain, fee);
+      if (dear) return refused(dear);
       if (feeAsset === asset && have < amount + fee) return refused(`Not enough ${asset.asset} on ${net.name} for the payment plus about ${show(fee, asset)} in fees: the wallet has ${show(have, asset)}.`);
       if (feeAsset !== asset && feeHave < fee) return refused(`Not enough ${feeAsset.asset} on ${net.name} for the fee: the wallet has ${show(feeHave, feeAsset)} and needs about ${show(fee, feeAsset)}.`);
       const no = await chain.refuses?.(asset, v.request.to, amount, feeHave - fee - (feeAsset === asset ? amount : 0n));
       return no ? refused(no) : null;
     } catch (e) {
+      if (e instanceof NotAllowed) return refused(e.message);
       return { status: 'failed', reason: `Couldn't check the balance and fee on ${net.name}: ${this.safeError(e)}` };
+    }
+  }
+
+  /** Why a network's fee is more than this wallet pays, or null. */
+  #tooDear(chain: Chain, fee: bigint): string | null {
+    const { net, maxFee } = chain, a = net.assets.find((x) => x.asset === net.feeAsset)!;
+    if (maxFee === undefined || fee <= maxFee) return null;
+    return `${net.name} is expensive right now: the fee could reach ${displayAmount(fee, a)}, and this wallet pays at most ${displayAmount(maxFee, a)}. Try later, or on another network.`;
+  }
+
+  // ---------- the escrow ----------
+
+  /** One move on the money of a job, held until its work is done (contracts/UtopiaEscrow.sol). The wallet makes the
+   *  transaction itself, from the deal and the registry's addresses. Holding is a payment like any other: within the caps. */
+  async escrow(input: EscrowInput): Promise<EscrowResult> {
+    const network = str(input?.network).trim(), move = input?.move, net = findNetwork(network), chain = net && this.#chains.get(net.id), deal = readDeal(input?.deal);
+    if (!ESCROW_MOVES.includes(move)) return refused(`A move is one of ${ESCROW_MOVES.join(', ')}.`);
+    if (!net || !chain) return refused(net ? `${net.name} is not enabled in this wallet.` : `Unknown network "${clip(network, 40)}". wallet_status lists this wallet's networks.`);
+    const e = net.escrow, calls = chain.contracts, asset = e && net.assets.find((a) => a.asset === e.asset);
+    if (!e || !asset || !calls) return refused(`There is no escrow on ${net.name}.`);
+    if (!deal) return refused('This is not a deal: pass it exactly as get_escrow gives it.');
+    if (deal.token.toLowerCase() !== asset.contract!.toLowerCase()) return refused(`The escrow on ${net.name} holds ${e.asset}, and this deal names another coin.`);
+    const me = chain.key(await chain.address()), asPoster = move !== 'take' && move !== 'give_back';
+    if (chain.key(asPoster ? deal.poster : deal.worker) !== me)
+      return refused(`Only the ${asPoster ? 'poster' : 'worker'} of this deal can do that, from ${asPoster ? deal.poster : deal.worker}, and this wallet is ${await chain.address()}.`);
+    const id = dealId(deal);
+    if (str(input.deal_id).trim().toLowerCase() !== id) return refused('This deal and its deal_id don’t match, so one of the two was copied wrong. Pass both exactly as get_escrow gives them.');
+    const done = (r: PayResult): EscrowResult => (r.status === 'sent' ? { status: 'sent', network: net.id, move, deal_id: id, tx_ref: r.tx_ref, confirmed: r.confirmed, ...(r.note && { note: r.note }) } : r);
+    const reference = str(input.reference).trim(), counterparty = str(input.counterparty).trim().toLowerCase();
+
+    if (move === 'hold') {
+      const now = Math.floor(this.now().getTime() / 1000);
+      if (deal.start <= now) return refused(`It is too late to lock the money of this deal: it had to be before ${minute(deal.start)}, to leave its worker time.`);
+      if (deal.due > now + 61 * DAY_S) return refused('The deadline of this deal is more than 60 days away.');
+      if ([deal.poster, deal.worker].some((a) => chain.key(a) === chain.key(deal.arbiter))) return refused('The arbiter of this deal is one of its sides.');
+      const v = this.#validate({ network: net.id, asset: e.asset, to: deal.worker, amount: fromBase(totalOf(e, deal), asset.decimals), counterparty, reference });
+      if ('reason' in v) return refused(v.reason);
+      v.request.deal = id;
+      return done(await this.#spend(newId('pay', 8), v, input.approval_id === undefined ? undefined : str(input.approval_id).trim(), {
+        fee: async () => {
+          const query = { abi: ESCROW_ABI, functionName: 'states' } as const;
+          const [state] = decodeFunctionResult({ ...query, data: (await calls.read({ to: e.contract, data: encodeFunctionData({ ...query, args: [[id]] }) })) as Hex });
+          if (state!.status) throw new NotAllowed('The money of this deal is already locked, or was. get_escrow says where it stands.');
+          return calls.price(HOLD_GAS);
+        },
+        send: async (going) => {
+          await going(); // whoever sees this signature can lock the money with it, so it counts from before it is made
+          return this.#allowed(calls.send(moveTx(net, deal, 'hold', { signature: await calls.sign(holdToSign(net, deal)) }), going));
+        },
+        note: `It is locked for this work, with the fee of ${displayAmount(totalOf(e, deal) - BigInt(deal.price), asset)}. Approve it as you would approve paying them: from then on your agent can let it go without asking you again, and if nobody objects by ${minute(reviewEnds(deal))}, the worker can take it. If your agent objects, ${deal.arbiter} decides who gets it. What nobody settles by ${minute(allEnds(deal))} is yours again`,
+      }));
+    }
+
+    // Letting money go, or fighting for it, is only for the work it was locked for: a deal passed for another's would pay somebody else.
+    const lock = asPoster && move !== 'reclaim' ? await this.#records.lockOf(net.id, id) : undefined;
+    if (move === 'pay' && !lock) return refused(`This wallet has no record of locking the money of this deal, so it doesn't let it go. If the work is done, its worker can take it from ${minute(reviewEnds(deal))} on.`);
+    if (lock && (lock.reference !== reference || lock.counterparty !== counterparty)) return refused(notFor(lock, reference, counterparty));
+
+    // The rest moves what already left the wallet, or brings some in: only the network's fee is spent.
+    const tx = moveTx(net, deal, move), payment = newId('pay', 8);
+    const record = { id: payment, at: this.now().toISOString(), network: net.id, asset: e.asset, to: deal.worker, amount: '0', counterparty: clip(counterparty, 60), reference: clip(reference), from: await chain.address(), deal: id, move };
+    const finish = async (r: PayResult, extra: Partial<PaymentRecord> = {}): Promise<EscrowResult> => {
+      await this.#records.logPayment({ ...record, status: r.status, reason: 'reason' in r ? r.reason : undefined, ...extra });
+      return done(r);
+    };
+    const step = await withLock(this.home, async (held): Promise<{ done: EscrowResult } | { sent: Broadcast }> => {
+      const out = this.#leaving(payment, held);
+      try {
+        const dear = this.#tooDear(chain, await withTimeout(this.#allowed(calls.fee(tx)), 30_000, `${net.name} fee check`));
+        if (dear) return { done: await finish(refused(dear)) };
+        await this.#records.logPayment({ ...record, status: 'submitting', maybe_sent: false });
+        return { sent: await this.#allowed(calls.send(tx, out.going)) };
+      } catch (x) {
+        return { done: await finish(x instanceof NotAllowed ? refused(x.message) : { status: 'failed', reason: `Nothing was sent: ${this.safeError(x)}.` }, { maybe_sent: false }) };
+      }
+    });
+    if ('done' in step) return step.done;
+    const { tx_ref, error } = step.sent, s = await step.sent.settle().catch((): Settled => ({ ok: true, confirmed: false }));
+    const extra = { tx_ref, confirmed: s.confirmed, fee_base: s.fee_base?.toString() };
+    if (!s.ok || (error && !s.confirmed)) return finish({ status: 'failed', reason: `${s.ok ? `Sending failed: ${this.safeError(error)}. It may have gone out` : `It did not go through: ${s.reason ?? 'unknown error'}`}. get_escrow says how the deal stands, and doing it again is safe.`, tx_ref }, extra);
+    return finish({ status: 'sent', network: net.id, asset: e.asset, amount: '0', amount_base: '0', from: record.from, to: deal.worker, tx_ref, confirmed: s.confirmed }, extra);
+  }
+
+  /** The kit runs a transaction before it sends it. If the escrow refuses it, says why in words. */
+  async #allowed<T>(run: Promise<T>): Promise<T> {
+    try {
+      return await run;
+    } catch (e) {
+      const data = (e as { data?: unknown }).data ?? (e as { cause?: { data?: unknown } }).cause?.data;
+      if (typeof data !== 'string' || data === '0x') throw e;
+      let name = '';
+      try { name = decodeErrorResult({ abi: ESCROW_ABI, data: data as Hex }).errorName; } catch {}
+      throw new NotAllowed(name === 'NotNow' ? 'The escrow says not now: this deal is already settled, or it is too early or too late for that. get_escrow says where it stands.'
+        : name === 'BadDeal' ? 'The escrow doesn’t take this deal.' : 'The escrow refuses it: the money isn’t there, or its deadline passed. get_escrow says where it stands.');
     }
   }
 
@@ -561,7 +721,10 @@ export class Wallet {
   }
 }
 
+/** The network would refuse it, so it isn't sent. */
+class NotAllowed extends WalletError {}
+
 function summary(a: ApprovalView): ApprovalSummary {
-  const { network, asset, amount, to, counterparty, reference } = a.request;
-  return { approval_id: a.id, status: a.status, network, asset, amount, to, counterparty, reference, reason: a.reason, created: a.created, expires: a.expires };
+  const { network, asset, amount, to, counterparty, reference, deal } = a.request;
+  return { approval_id: a.id, status: a.status, network, asset, amount, to, counterparty, reference, ...(deal && { deal }), reason: a.reason, created: a.created, expires: a.expires };
 }

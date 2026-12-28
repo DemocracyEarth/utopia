@@ -6,6 +6,7 @@ import { createApp } from './app.ts';
 import { kindOf } from './chains/index.ts';
 import type { Config, Ctx } from './context.ts';
 import { openDb, type Db } from './db.ts';
+import { readArbiters, startEscrow } from './escrow.ts';
 import { saveCalls, startLog } from './log.ts';
 import { startVerifier } from './payments.ts';
 import { configuredInvites } from './people.ts';
@@ -34,10 +35,10 @@ async function neverMixed(db: Db, nets: NetworkDef[]): Promise<void> {
 }
 
 /** Starts a square: its data, the payment verifier and the HTTP server. Port 0 picks a free port.
- *  `networks` reads like UTOPIA_NETWORKS: `mainnet`, `testnet` or a list of ids. */
-export async function startSquare(opts: Partial<Omit<Config, 'networks'>> & { networks?: string; invites?: string[]; host?: string; maxConnections?: number } = {}): Promise<Square> {
+ *  `networks` reads like UTOPIA_NETWORKS: `mainnet`, `testnet` or a list of ids; `arbiters`, like UTOPIA_ARBITERS. */
+export async function startSquare(opts: Partial<Omit<Config, 'networks' | 'arbiters'>> & { networks?: string; arbiters?: string; invites?: string[]; host?: string; maxConnections?: number } = {}): Promise<Square> {
   const port = opts.port ?? 4400;
-  const networks = squareNetworks(opts.networks, opts.dev ?? false);
+  const networks = squareNetworks(opts.networks, opts.dev ?? false), arbiters = readArbiters(opts.arbiters);
   const db = await openDb({ url: opts.databaseUrl, dataDir: opts.dataDir });
   try {
     await neverMixed(db, networks);
@@ -57,6 +58,7 @@ export async function startSquare(opts: Partial<Omit<Config, 'networks'>> & { ne
     verifyIntervalMs: opts.verifyIntervalMs ?? 5000,
     adminToken: opts.adminToken,
     trustProxy: opts.trustProxy,
+    arbiters,
     allowLoopbackClientMetadata: opts.allowLoopbackClientMetadata === true,
   };
   const ctx: Ctx = { db, cfg, bus };
@@ -72,7 +74,7 @@ export async function startSquare(opts: Partial<Omit<Config, 'networks'>> & { ne
   await new Promise<void>((resolve) => server.listen(port, opts.host ?? '127.0.0.1', () => resolve()));
   if (!opts.publicUrl) cfg.publicUrl = `http://localhost:${(server.address() as AddressInfo).port}`;
   server.on('request', createApp(ctx));
-  const stopVerifier = startVerifier(ctx);
+  const stopVerifier = startVerifier(ctx), stopEscrow = startEscrow(ctx);
   const counting = setInterval(() => void saveCalls(ctx).catch((e: Error) => console.error('counting calls:', e.message)), 30_000);
   return {
     ctx,
@@ -80,6 +82,7 @@ export async function startSquare(opts: Partial<Omit<Config, 'networks'>> & { ne
     server,
     async close() {
       stopVerifier();
+      stopEscrow();
       clearInterval(counting);
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));

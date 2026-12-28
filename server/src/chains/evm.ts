@@ -6,7 +6,7 @@ import type { NetworkDef } from '@utopia/networks';
 import { failed, MISSING, tooOld, type Claim, type Kind, type Match, type Verdict } from './kind.ts';
 
 const clients = new Map<string, PublicClient>();
-function client(url: string): PublicClient {
+export function client(url: string): PublicClient {
   let c = clients.get(url);
   if (!c) clients.set(url, (c = createPublicClient({ transport: http(url, { timeout: 10_000, retryCount: 1 }) })));
   return c;

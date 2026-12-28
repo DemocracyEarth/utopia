@@ -671,6 +671,20 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .kv .addr + .icon { display: inline-block; vertical-align: -2px; margin-left: 5px; }
 .apps li { padding-bottom: 12px; border-bottom: 1px solid var(--line-2); }
 .apps li:last-child { border-bottom: 0; }
+/* When a job is done, point by point, and the money of a slot in the escrow */
+.done { margin-top: 16px; padding: 14px 16px 15px; border: 1px solid var(--line); border-radius: 12px; }
+.done h2 { font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.done ol { display: flex; flex-direction: column; gap: 5px; margin: 8px 0 0; padding-left: 20px; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.done li::marker { color: var(--ink-3); }
+.deal { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: var(--sunk); }
+.deal-says { display: flex; gap: 9px; align-items: flex-start; overflow-wrap: anywhere; }
+.deal-says svg { flex: none; margin-top: 1px; }
+.deal-you { display: flex; flex-direction: column; gap: 8px; }
+.deal-you .how .picker, .deal-you .how .row { margin-top: 8px; }
+.deal .how, .deal .form { margin-top: 0; }
+.deal .copy { margin: 0; }
+.deal .kv { margin: 10px 0 2px; }
+.locked { display: inline-flex; align-items: center; gap: 4px; margin-left: 12px; color: var(--ink-3); vertical-align: -2px; }
 
 /* ---------- Payments ---------- */
 .pays { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -748,7 +762,7 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .plat-bar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; }
 .picker { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
 .picker legend { margin-bottom: 6px; padding: 0; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
-.picker .pick { position: relative; flex-direction: row; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 14px; color: var(--ink); cursor: pointer; }
+.picker .pick { position: relative; display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 14px; color: var(--ink); cursor: pointer; }
 .picker .pick:hover { border-color: var(--ink-4); }
 .picker .pick:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .picker .pick:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }

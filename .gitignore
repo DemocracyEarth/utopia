@@ -8,5 +8,5 @@ dist/
 .utopia-wallet/
 coverage/
 .DS_Store
-scripts/localchain/out/
-scripts/localchain/cache/
+contracts/out/
+contracts/cache/

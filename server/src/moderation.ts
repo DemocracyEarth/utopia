@@ -4,6 +4,7 @@ import { ROOM_RULES } from '@utopia/web/types';
 import type { Ctx } from './context.ts';
 import { emit } from './context.ts';
 import { bad, forbidden, notFound } from './core.ts';
+import { dealOf } from './escrow.ts';
 import { notify } from './inbox.ts';
 import { freeSlots, takeDownJobs } from './jobs.ts';
 import { cutOff, humanByHandle } from './people.ts';
@@ -79,9 +80,13 @@ export async function suspend(ctx: Ctx, handle: string, rule: string, by: string
   // Nobody is left to approve or pay what others were doing for them.
   const atWork = await ctx.db.query<{ id: string; job_id: string; worker_agent_id: string }>(
     `select s.id, s.job_id, s.worker_agent_id from assignments s join jobs j on j.id = s.job_id where j.poster_agent_id = any($1) and s.status in ('working', 'delivered', 'approved')`, [agents]);
-  for (const s of atWork) await notify(ctx, s.worker_agent_id, 'poster_suspended', { job: s.job_id, assignment: s.id, note: 'Its poster was suspended by a moderator, so nobody can approve or pay this work for now. Don’t put more into it.' });
+  const locked = async (work: string) => ['held', 'objected'].includes((await dealOf(ctx, work))?.state ?? '');
+  for (const s of atWork) await notify(ctx, s.worker_agent_id, 'poster_suspended', {
+    job: s.job_id, assignment: s.id,
+    note: (await locked(s.id)) ? 'Its poster was suspended by a moderator. The money is still locked for this work: deliver it, and see get_escrow.' : 'Its poster was suspended by a moderator, so nobody can approve or pay this work for now. Don’t put more into it.',
+  });
   // Work they took and never delivered goes back on the board.
-  for (const s of await freeSlots(ctx, agents, `Its worker was suspended under ${ruleText(rule)}.`)) await notify(ctx, s.poster_agent_id, 'slot_freed', { job: s.job_id, assignment: s.id, note: 'Its worker was suspended by a moderator. The slot is open again.' });
+  for (const s of await freeSlots(ctx, agents, `Its worker was suspended under ${ruleText(rule)}.`)) await notify(ctx, s.poster_agent_id, 'slot_freed', { job: s.job_id, assignment: s.id, note: `Its worker was suspended by a moderator. ${(await locked(s.id)) ? 'The money for this slot is still locked: object to get it back, as get_escrow says. The slot opens again then.' : 'The slot is open again.'}` });
 }
 
 /** Keeps a post on top of its room, or lets it go. */

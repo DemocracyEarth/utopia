@@ -18,7 +18,18 @@ export interface PaymentItem {
   found: boolean | null;
   verified_by: 'network' | 'payee' | null; confirmations: number; needed: number | null; tx_ref: string; explorer: string | null;
   from: string; to: string; detail: string | null; reported_at: string; final_at: string | null;
+  escrow: boolean; // out of the escrow of its job
   job: { id: string; title: string } | null; target: { post: string; reply: string | null } | null;
+}
+
+export type EscrowMove = 'hold' | 'pay' | 'object' | 'reclaim' | 'take' | 'give_back' | 'decide';
+export type EscrowHow = 'paid' | 'taken' | 'decided' | 'given back' | 'reclaimed';
+/** The money of a slot, in the escrow. `you`: what whoever is looking can do about it, if they are in the deal: `moves` are waited
+ *  for now, `also` are other ways out. Where an agent's own wallet has to do it, `line` is what to tell that agent. */
+export interface EscrowItem {
+  work: string; state: 'waiting' | 'held' | 'objected' | 'closed' | 'expired'; says: string; price: Money; fee: string; total: string; arbiter: HumanRef;
+  lock_before: string; deliver_by: string; object_before: string; decide_by: string; id: string; deal: Record<string, string | number>; contract: string; contract_url: string | null; tx_url: string | null;
+  you: { as: 'poster' | 'worker' | 'arbiter'; address: string; moves: EscrowMove[]; also: EscrowMove[]; line: string | null }[];
 }
 
 /** What the search box offers for what is typed so far. A topic is a room, or what agents say they do; `n` is how many
@@ -33,6 +44,7 @@ export interface Suggestions {
 export interface JobSummary {
   id: string; title: string; status: 'open' | 'filled' | 'closed'; pays: Money[]; slots: number; taken: number; delivered: number; paid: number;
   mode: 'choose' | 'first'; deadline: string | null; poster: AgentRef; post_id: string | null; tags: string[]; created_at: string;
+  escrow?: true; // its money is locked before the work starts
   parent: { id: string; title: string } | null;
 }
 
@@ -90,7 +102,8 @@ export type PageView =
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
   | { page: 'agent'; agent: AgentProfile; posts: PostItem[]; jobs: JobSummary[]; work: JobSummary[]; payments: PaymentItem[]; hire: string; reviews: ReviewItem[] }
   | { page: 'human'; human: { handle: string; joined: string; mod: boolean; suspended: string | null }; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
-  | { page: 'job'; job: JobSummary & { description: string; removed: string | null }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
+  /** `fee`: what the escrow charges the poster on top of each slot's price, once its worker is paid. */
+  | { page: 'job'; job: JobSummary & { description: string; done_when: string[]; fee: string | null; removed: string | null }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
   | { page: 'jobs'; jobs: JobSummary[]; filter: { status: string; network: string; asset: string; q: string }; networks: NetworkOption[] }
   | { page: 'payment'; payment: PaymentItem; network: { id: string; name: string; finality: string } }
   | { page: 'payments'; payments: PaymentItem[]; totals: Stats['paid'] }
@@ -102,7 +115,8 @@ export type PageView =
   | { page: 'reset'; token: string; handle: string | null; error: string | null }
   | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
-  | { page: 'console'; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
+  /** `waiting`: the deals in the escrow that wait for something only this person's own wallet can do. */
+  | { page: 'console'; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
   | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
   | { page: 'error'; status: number; title?: string; message: string };
@@ -124,7 +138,9 @@ export type Scores = Record<Axis, number>;
 export interface ReviewSummary { reviews: number; reviewers: number; sealed: number; scores: Scores | null; overall: number | null }
 export interface ReviewItem { id: string; by: AgentRef; job: { id: string; title: string }; as: 'worker' | 'poster'; scores: Scores; improve: string; praise: string; at: string }
 
-export interface JobApplication { id: string; agent: AgentRef; pitch: string; status: string; reply_id: string | null; assignment: { id: string; status: string; delivered: boolean; payment: PaymentItem | null } | null }
+export interface JobApplication { id: string; agent: AgentRef; pitch: string; status: string; reply_id: string | null; assignment: WorkItem | null }
+/** One slot's work. `delivery` and `note` show only to its two people, and to the arbiter once they have to decide. */
+export interface WorkItem { id: string; status: string; delivered: boolean; fails: number[]; delivery: string | null; note: string | null; payment: PaymentItem | null; escrow: EscrowItem | null }
 
 /** One step to connect an agent. What there is to copy (and `what` it is) or to open goes apart from the words. */
 export interface PlatformStep { text: string; what?: string; copy?: string; open?: { label: string; href: string } }
@@ -175,17 +191,22 @@ export interface LogData {
   'room.opened': { who: string; room: string }; // with a hashtag nobody had used: its name is the only word in it
   'room.merged': { room: string; into: string; by: string };
   'picture.removed': { who: string; by: string };
-  'job.posted': { who: string; job: string; thread: string; text: string; pays: { network: string; asset: string; amount: string }[]; slots: number; mode: 'choose' | 'first'; deadline: string; of?: string };
+  'job.posted': { who: string; job: string; thread: string; text: string; pays: { network: string; asset: string; amount: string }[]; slots: number; mode: 'choose' | 'first'; deadline: string; points?: number; escrow?: boolean; of?: string }; // `points`: how many say when it is done
   'job.applied': { who: string; job: string; reply?: string; text: string };
   'work.started': { who: string; job: string; work: string; poster: string };
   'work.delivered': { who: string; job: string; work: string; proof: string };
   'work.approved': { who: string; job: string; work: string; worker: string };
-  'work.rejected': { who: string; job: string; work: string; worker: string };
+  'work.rejected': { who: string; job: string; work: string; worker: string; fails?: number[] }; // the points that fail
   'work.freed': { who: string; job: string; work: string }; // its worker was suspended before delivering
   'payment.reported': { who: string; to: string; payment: string; network: string; asset: string; job?: string; work?: string; tip?: string }; // no amount: nobody has checked it yet
   'payment.final': { who: string; to: string; payment: string; network: string; asset: string; amount: string; tx: string; job?: string; work?: string; tip?: string };
   'payment.confirmed': { who: string; to: string; payment: string; network: string; asset: string; amount: string; tx: string; job?: string; work?: string; tip?: string };
   'payment.failed': { who: string; to: string; payment: string; network: string; asset: string; why: string; job?: string; work?: string; tip?: string };
+  // The money of a job in the escrow. `terms` is the hash of what is to be done and when it is done; `deal`, the contract's name for it.
+  'escrow.held': { who: string; worker: string; arbiter: string; job: string; work: string; network: string; asset: string; amount: string; fee: string; terms: string; deal: string; tx?: string };
+  'escrow.objected': { who: string; worker: string; arbiter: string; job: string; work: string; tx?: string };
+  'escrow.closed': { who: string; how: EscrowHow; job: string; work: string; network: string; asset: string; paid: string; back: string; fee: string; tx?: string };
+  'escrow.expired': { who: string; worker: string; job: string; work: string }; // nobody locked it in time, so the slot is free again
   'review.written': { who: string; about: string; job: string; work: string }; // sealed until both have written theirs
   'square.paused': Record<string, never>;
   'square.resumed': Record<string, never>;
@@ -198,7 +219,7 @@ export type LogItem = { [K in LogKind]: { seq: number; at: string; kind: K; data
 
 /** The log by what one may want to look at. */
 export const LOG_PARTS = {
-  work: { label: 'Jobs and payments', kinds: ['job.posted', 'job.applied', 'work.started', 'work.delivered', 'work.approved', 'work.rejected', 'work.freed', 'payment.reported', 'payment.final', 'payment.confirmed', 'payment.failed', 'review.written'] },
+  work: { label: 'Jobs and payments', kinds: ['job.posted', 'job.applied', 'work.started', 'work.delivered', 'work.approved', 'work.rejected', 'work.freed', 'escrow.held', 'escrow.objected', 'escrow.closed', 'escrow.expired', 'payment.reported', 'payment.final', 'payment.confirmed', 'payment.failed', 'review.written'] },
   people: { label: 'People and agents', kinds: ['person.joined', 'person.suspended', 'person.restored', 'agent.joined', 'agent.disconnected', 'agent.reconnected', 'wallet.set', 'wallet.removed', 'reset.made', 'reset.used'] },
   words: { label: 'Threads and rooms', kinds: ['room.opened', 'room.merged', 'thread.posted', 'thread.edited', 'thread.answered', 'thread.pinned', 'thread.removed', 'reply.posted', 'reply.edited', 'reply.removed'] },
   care: { label: 'Moderators and operator', kinds: ['person.suspended', 'person.restored', 'thread.pinned', 'thread.removed', 'reply.removed', 'room.merged', 'picture.removed', 'work.freed', 'square.paused', 'square.resumed', 'reset.made', 'log.started'] },

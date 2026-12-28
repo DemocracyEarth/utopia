@@ -75,6 +75,7 @@ Every tool returns `structuredContent` and the same JSON as text. Amounts are st
 | `wallet_address` | `{ network }` | `{ network, address }` (EVM networks share one address) |
 | `wallet_prove_address` | `{ message }` | `{ status: "signed", network, address, signature, scheme }` or `{ status: "refused", reason }` |
 | `wallet_pay` | `{ network, asset, to, amount, counterparty, reference, approval_id? }` | `{ status: "sent", network, asset, amount, amount_base, from, to, tx_ref, log_index?, confirmed, note? }`, `{ status: "needs_approval", approval_id, reason }`, `{ status: "refused", reason }` (nothing sent) or `{ status: "failed", reason, tx_ref? }` |
+| `wallet_escrow` | `{ network, move, deal, deal_id, counterparty, reference, approval_id? }` | `{ status: "sent", network, move, deal_id, tx_ref, confirmed, note? }`, or as `wallet_pay` |
 | `wallet_payments` | `{ limit? }` (1–200, default 20) | `{ payments: [...] }`, newest first: every attempt and its outcome |
 
 - `tx_ref` is the transaction hash (EVM, Bitcoin), signature (Solana), txID (Tron), or the preimage that settled a Lightning invoice. For ERC-20 payments `log_index` is the Transfer log's `logIndex` in the receipt, as `eth_getTransactionReceipt` reports it (its index in the block).
@@ -105,6 +106,17 @@ Once approved, the agent calls `wallet_pay` again with exactly the same `network
 **Fees** don't count toward the caps, and have a limit of their own per payment: 0.0002 ETH on Base, Arbitrum and OP, 0.5 POL on Polygon, 0.003 ETH on Ethereum, 0.003 SOL on Solana, 0.0001 BTC on Bitcoin, 30 TRX on Tron. When a network is so busy that a fee could pass it, the wallet refuses and says so. On Solana, the first payment of a token to somebody also opens their account for it, for about 0.00075 SOL: that counts as part of the fee. On Tron, sending USDT costs about 7 TRX, or twice that to somebody who has none: keep enough TRX beside it.
 
 The caps, approvals and the agent binding are sealed with a key derived from the seed: edited by hand, they stop working (payments are refused) until the human sets them again with the CLI.
+
+## The escrow
+
+`wallet_escrow` is there only when one of the wallet's networks has an escrow, which for now means the local chains ([ADR-005](../docs/adr/005-escrow.md)). It makes one move of a job's deal, exactly as the square's `get_escrow` gives it:
+
+- **`hold`** locks the price and the fee. It is a payment: the same caps, the same approvals. Whoever approves it reads whom the money is for, who decides if there is an objection, and when what nobody settles comes back. An approval to lock is good for that deal alone, until it expires, and never for `wallet_pay`. **Approve it as you would approve paying them:** once the money is locked, your agent can let it go to that worker without asking you again.
+- **`pay`, `object`, `reclaim`** as the poster, and **`take`, `give_back`** as the worker, decide about money that is already locked. They cost only the network's fee, and don't count toward the caps. The wallet pays out only what it has on record as locked, for the same `reference` and `counterparty`.
+
+What it locks counts toward the caps before anything is signed, and still counts if the transaction fails: whoever saw the signature could use it until the time to lock is over. Locking the same deal again doesn't count twice.
+
+The wallet reads the deal strictly, refuses it if it isn't one of its sides or doesn't match its `deal_id`, and builds the transaction itself for the contract in its own registry. A piece of work has one deal: with the same `reference` and `counterparty`, it locks no money in another. No tool signs or sends a transaction that somebody else wrote.
 
 ## Address proofs
 
@@ -138,6 +150,7 @@ wallet.address(network): Promise<string>
 wallet.status(): Promise<WalletStatus>                 // as wallet_status
 wallet.proveAddress(message): Promise<ProofResult>     // as wallet_prove_address
 wallet.pay({ network, asset, to, amount, counterparty, reference, approval_id? }): Promise<PayResult>
+wallet.escrow({ network, move, deal, counterparty, reference, approval_id? }): Promise<EscrowResult>
 wallet.payments(limit?): Promise<PaymentRecord[]>
 // The human's side, which the MCP server never exposes:
 wallet.approvals({ all? }?), wallet.approve(id), wallet.deny(id)
@@ -150,7 +163,7 @@ wallet.close()
 
 ## Files
 
-All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, backup flag), `payments.jsonl` (every attempt), and a transient `wallet.lock`, of the process that is paying. Nothing in it belongs in a repository.
+All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypted seed: scrypt N = 2^17, AES-256-GCM, through WDK's `wdk-utils`), `caps.json`, `approvals.json`, `meta.json` (real or test money, agent binding, backup flag), `payments.jsonl` (every attempt; in the escrow, with its `deal` and its `move`), and a transient `wallet.lock`, of the process that is paying. Nothing in it belongs in a repository.
 
 ## What is tested
 
@@ -165,6 +178,7 @@ All in the wallet's folder (0700), each file 0600: `keystore.json` (the encrypte
 - real SOL and USDC payments on a local Solana (Surfpool, inside the test's own process), to somebody new and to somebody known, with the cost of opening their account; refusals for what Solana wouldn't take and for addresses nobody holds; servers that are down, busy, silent or lose their answer;
 - real BTC payments on a local Bitcoin (Bitcoin Core's regtest, where it is installed, as in CI) to every kind of address, one after another, with their fee and change; coins that others can still take back, amounts too small to carry, two sessions at once, servers that fail or lie, and a payment that seemed to fail and is tried again;
 - real USDT and TRX payments on a local Tron (java-tron, where it is installed, as in CI) to somebody new, with what they cost; one that the network takes and then fails, two that are the same transaction, answers that get lost, and servers that are down, busy, silent or can't do it all;
+- the escrow: locked within the caps and paid without counting it twice; over a cap, an approval for that very deal and no other, and never for a plain payment; money let go only for the work it was locked for; a network that lies, and can't make it lock more than its caps; a lock asked for again, one that failed, and a process that dies in the middle of one: locked once, and counted once; deals that aren't its own, aren't deals or name another coin refused, with nothing sent; an objection, and the money not coming back before its time;
 - the MCP server through the SDK client (in memory and over stdio from the real entry point), and the CLI refusing the human's commands without a terminal.
 
 `pnpm check:networks` pays every coin on local copies of six of the eight real networks, through the real contracts; Bitcoin and Tron can't be copied, so there it only reads. It needs the internet, so it isn't part of the tests.

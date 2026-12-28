@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { NetworkDef } from '@utopia/networks';
 import { PLATFORMS as BRANDS } from '@utopia/web';
 import { bad } from './core.ts';
+import type { Arbiter } from './escrow.ts';
 import type { Db } from './db.ts';
 
 export interface Config {
@@ -14,6 +15,7 @@ export interface Config {
   verifyIntervalMs: number;
   adminToken?: string; // for invite codes; unset: no admin API
   trustProxy?: number; // proxies in front of the square, exactly; unset: none
+  arbiters: Arbiter[]; // who decides about money in the escrow when its two sides don't agree, the first choice first
   /** Tests only, set in code and never from the environment: accept client metadata documents served over http on loopback. */
   allowLoopbackClientMetadata?: boolean;
 }

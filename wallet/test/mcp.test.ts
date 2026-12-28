@@ -29,9 +29,19 @@ after(async () => {
   await t?.close();
 });
 
-test('lists exactly the five wallet tools, and tells the model the rules', async () => {
+test('where no network has an escrow, as the real ones today, the wallet doesn’t speak of one', async () => {
+  const real = await tempWallet({ networks: ['base-sepolia'] });
+  const [a, b] = InMemoryTransport.createLinkedPair(), c = new Client({ name: 'test', version: '0.0.0' });
+  await Promise.all([createMcpServer(real.w).connect(a), c.connect(b)]);
+  assert.deepEqual((await c.listTools()).tools.map((x) => x.name).filter((x) => x.includes('escrow')), []);
+  assert.doesNotMatch(c.getInstructions() ?? '', /escrow/);
+  await c.close();
+  await real.close();
+});
+
+test('lists exactly the six wallet tools, and tells the model the rules', async () => {
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((x) => x.name).sort(), ['wallet_address', 'wallet_pay', 'wallet_payments', 'wallet_prove_address', 'wallet_status']);
+  assert.deepEqual(tools.map((x) => x.name).sort(), ['wallet_address', 'wallet_escrow', 'wallet_pay', 'wallet_payments', 'wallet_prove_address', 'wallet_status']);
   assert.ok(tools.every((x) => x.outputSchema), 'every tool declares its output');
   const pay = tools.find((x) => x.name === 'wallet_pay')!;
   assert.deepEqual((pay.inputSchema.required as string[]).sort(), ['amount', 'asset', 'counterparty', 'network', 'reference', 'to']);

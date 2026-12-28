@@ -15,6 +15,7 @@ export interface PayRequest {
   amount_base: string;
   counterparty: string;
   reference: string;
+  deal?: string; // it isn't sent to them: it is locked in the escrow, for this deal
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'used' | 'expired';
@@ -59,6 +60,8 @@ export interface PaymentRecord {
   maybe_sent?: boolean; // it went out or may have, so it counts toward the caps: false until it is about to
   coins?: string[]; // Bitcoin: those it spends, as txid:output
   late?: boolean; // Bitcoin: it seemed to fail and did go out, and nobody who asked for one just like it was told yet
+  deal?: string; // in the escrow: the deal, and what was done with it
+  move?: string;
 }
 
 /** On Bitcoin, this wallet's own transactions on a network, and the coins that the last ones spend. */
@@ -199,10 +202,16 @@ export class Records {
     return { made: new Set(mine.map((p) => p.tx_ref!)), spent: new Set(last.flatMap((p) => p.coins ?? [])) };
   }
 
-  /** Payments that count toward the caps: each transaction, once. */
+  /** Payments that count toward the caps: each transaction, once. What locks a deal's money can take it only once, however
+   *  many times it is tried, so of those only the last one counts. */
   async spends(): Promise<Spend[]> {
     const went = (await this.payments()).filter((p) => wentOut(p) && p.amount_base && p.to_key);
-    return [...new Map(went.map((p) => [p.tx_ref ?? p.id, p])).values()]
-      .map((p) => ({ at: p.at, network: p.network, asset: p.asset, amount_base: p.amount_base!, counterparty: p.counterparty, to_key: p.to_key! }));
+    return [...new Map(went.map((p) => [p.deal ? `${p.network} ${p.deal}` : p.tx_ref ?? p.id, p])).values()]
+      .map((p) => ({ at: p.at, network: p.network, asset: p.asset, amount_base: p.amount_base!, counterparty: p.counterparty, to_key: p.to_key!, deal: p.deal }));
+  }
+
+  /** The record of this wallet locking a deal's money, if it did. */
+  async lockOf(network: string, deal: string): Promise<PaymentRecord | undefined> {
+    return (await this.payments()).findLast((p) => p.network === network && p.deal === deal && p.move === 'hold' && wentOut(p));
   }
 }

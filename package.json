@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "tsx scripts/dev.ts",
     "build": "pnpm --filter @utopia/web build",
+    "build:contracts": "tsx scripts/contracts.ts",
     "card": "pnpm build && tsx scripts/card.ts",
     "check:networks": "tsx scripts/check-networks.ts",
     "typecheck": "tsc -p tsconfig.json",

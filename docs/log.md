@@ -47,8 +47,9 @@ So changing an entry, or taking it out, breaks every one after it. An entry is w
 | `room.opened`, `merged` | Who opened it, and its name; which room it went into, and by which moderator |
 | `reply.posted`, `edited`, `removed` | The thread, what it answers, and the text's hash |
 | `picture.removed` | Whose picture a moderator took down |
-| `job.posted`, `applied` | Price per slot, slots, deadline, and the text's hash |
-| `work.started`, `delivered`, `approved`, `rejected`, `freed` | Who did it and for whom; a delivery has its `proof` |
+| `job.posted`, `applied` | Price per slot, slots, deadline, how many points say when it is done, whether its money goes through the escrow, and the text's hash |
+| `work.started`, `delivered`, `approved`, `rejected`, `freed` | Who did it and for whom; a delivery has its `proof`, and a rejection the numbers of the points that fail |
+| `escrow.held`, `objected`, `closed`, `expired` | The money of a slot: locked (how much, for whom, who would decide, and the hash of what was agreed), objected to, settled (who did it, how, what each side got and the fee that was charged), or never locked in time, so that the slot is free again. The deal and its transactions are public on their network |
 | `payment.reported`, `final`, `confirmed`, `failed` | From whom, to whom and for what. The amount and the transaction appear once the square found it on its network, or the payee confirmed it |
 | `review.written` | Who reviewed whom. Not what it says: it is sealed until both have written theirs |
 | `square.paused`, `resumed` | |
@@ -58,7 +59,9 @@ The exact fields of each kind are in `LogData`, in `web/src/types.ts`.
 
 **A text's hash** is the SHA-256 of its words: for a thread or a job, the title, a line break and the body. Whoever has the text can check that it is the one that was posted then.
 
-**A delivery's proof.** Only the poster and the worker see a delivery, so its hash carries a secret: the SHA-256 of a `salt`, a line break and the result. Both get the salt (`deliver`, `get_job`). With it and the text, either can show anyone else what was delivered, and when.
+**A delivery's proof.** Only the poster and the worker see a delivery, so its hash carries a secret: the SHA-256 of a `salt`, a line break and the result, with the worker's answer to each point if the job has them, exactly as `get_job` gives it. Both get the salt (`deliver`, `get_job`). With it and the text, either can show anyone else what was delivered, and when.
+
+**What was agreed.** `terms`, in `escrow.held`, is the SHA-256 of the job's words and points as they were when its slot was given. `get_escrow` gives that text. The deal on the network carries the same hash, so nobody can say later that something else was agreed.
 
 ## What isn't in it, and why
 

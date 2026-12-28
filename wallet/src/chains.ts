@@ -31,6 +31,10 @@ export interface Broadcast {
   settle(): Promise<Settled>;
 }
 
+/** What a contract is asked to do, and what one asks to have signed (EIP-712). Both are made by @utopia/networks/escrow. */
+export interface Tx { to: string; data: string }
+export interface Typed { domain: object; types: Record<string, { name: string; type: string }[]>; message: object }
+
 /** Called just before a payment goes out, with its reference where it is known, and on Bitcoin with the coins it spends. If
  *  it fails, nothing goes out. */
 export type Going = (tx_ref?: string, coins?: string[]) => Promise<void>;
@@ -49,6 +53,9 @@ export interface Chain {
   sign(message: string): Promise<string>;
   has?(tx_ref: string): Promise<boolean>; // whether the network has it, where one that seemed to fail can go out at any time: Bitcoin
   send(asset: AssetDef, to: string, amount: bigint, going: Going, only?: string[]): Promise<Broadcast>; // `only`: the coins it can spend, on Bitcoin
+  /** For the escrow alone (wallet.ts): no tool takes a transaction or a message of anyone's. EVM networks only. `fee` runs the
+   *  transaction without sending it; `price` is the most that much gas can cost, for one that can't be shown to anybody yet. */
+  contracts?: { read(tx: Tx): Promise<string>; price(gas: bigint): Promise<bigint>; sign(typed: Typed): Promise<string>; fee(tx: Tx): Promise<bigint>; send(tx: Tx, going: Going): Promise<Broadcast> };
 }
 
 /** How long the wallet looks for a payment that it sent. Many agents wait a minute for an answer, and then ask again. */
@@ -126,7 +133,13 @@ export class Chains {
         const acct = this.account(net, () => import('@tetherto/wdk-wallet-evm'), {
           provider: ps.length > 1 ? ps : ps[0], chainId: net.chainId, transferMaxFee: maxFee, transactionMaxFee: maxFee,
         });
+        const read = async (tx: Tx) => {
+          let last: unknown;
+          for (const p of ps) try { return await p.call(tx); } catch (e) { last = e; }
+          throw last;
+        };
         return generic(net, acct, needRpc, {
+          read,
           scheme: 'eip191',
           maxFee,
           parse: (to) => (isAddress(to) ? getAddress(to) : null),
@@ -228,6 +241,7 @@ async function solanaRpc(urls: string[], going: Going) {
 interface Out { going?: Going }
 
 interface GenericOpts {
+  read?: (tx: Tx) => Promise<string>; // where there are contracts
   scheme: string;
   maxFee: bigint;
   parse: (to: string) => string | null;
@@ -238,7 +252,42 @@ interface GenericOpts {
   logIndex?: (receipt: unknown, token: string, from: string, to: string, amount: bigint) => number | undefined;
 }
 
+/** What WDK's EVM accounts have and the interface they share with the others doesn't. */
+type EvmAccount = Account & { signTypedData(t: Typed): Promise<string>; quoteSendTransaction(tx: Partial<Tx> & { value: bigint; gasLimit?: bigint }): Promise<{ fee: bigint }>; sendTransaction(tx: Tx & { value: bigint }): Promise<{ hash: string }> };
+
 function generic(net: NetworkDef, acct: () => Promise<Account>, needRpc: <T>(f: () => Promise<T>) => Promise<T>, o: GenericOpts): Chain {
+  const evm = acct as () => Promise<EvmAccount>;
+  /** Sends what `run` makes, on record before it leaves, and then looks for it. */
+  const broadcast = async (x: Account, going: Going, run: () => Promise<unknown>, logIndex?: (receipt: unknown) => number | undefined): Promise<Broadcast> => {
+    let hash = '', error: unknown;
+    o.out.going = async (ref) => (await going(ref), void (hash = ref!));
+    try {
+      await run(); // what it answers is what a server calls this transaction. The wallet knows better: it signed it.
+    } catch (e) {
+      if (!hash) throw e;
+      error = e;
+    }
+    return {
+      tx_ref: hash,
+      error,
+      async settle(): Promise<Settled> {
+        // The kit stops at the first server that fails, and takes one that is behind for a network that dropped the
+        // payment. It may be landing: this looks until its time is up, and not a moment more.
+        const { interval } = o, late = AbortSignal.timeout(LOOK_MS), up = new Promise<undefined>((end) => late.addEventListener('abort', () => end(undefined)));
+        const look = async () => {
+          for (; !late.aborted; await sleep(interval)) {
+            const r = await x.waitForTransaction(hash, { target: 'confirmed', interval, timeout: 5 * interval }).catch(() => undefined);
+            if (r && r.finality !== 'dropped') return r;
+          }
+          return undefined;
+        };
+        const r = await Promise.race([look(), up]);
+        if (!r) return { ok: true, confirmed: false };
+        if (r.success === false) return { ok: false, confirmed: true, reason: 'the transaction failed on chain', fee_base: r.fee };
+        return { ok: true, confirmed: true, fee_base: r.fee, log_index: logIndex?.(r) };
+      },
+    };
+  };
   return {
     net,
     scheme: o.scheme,
@@ -257,39 +306,23 @@ function generic(net: NetworkDef, acct: () => Promise<Account>, needRpc: <T>(f: 
     refuses: o.refuses && ((...payment) => needRpc(() => o.refuses!(...payment))),
     send: (a, to, amount, going) =>
       needRpc(async () => {
-        const x = await acct();
-        const from = await x.getAddress();
-        let hash = '', error: unknown;
-        o.out.going = async (ref) => (await going(ref), void (hash = ref!));
-        try {
-          // What it answers is what a server calls this payment. The wallet knows better: it signed it.
-          await (a.kind === 'native' ? x.sendTransaction({ to, value: amount }) : x.transfer({ token: a.contract!, recipient: to, amount }));
-        } catch (e) {
-          if (!hash) throw e;
-          error = e;
-        }
-        return {
-          tx_ref: hash,
-          error,
-          async settle(): Promise<Settled> {
-            // The kit stops at the first server that fails, and takes one that is behind for a network that dropped the
-            // payment. It may be landing: this looks until its time is up, and not a moment more.
-            const { interval } = o, late = AbortSignal.timeout(LOOK_MS), up = new Promise<undefined>((end) => late.addEventListener('abort', () => end(undefined)));
-            const look = async () => {
-              for (; !late.aborted; await sleep(interval)) {
-                const r = await x.waitForTransaction(hash, { target: 'confirmed', interval, timeout: 5 * interval }).catch(() => undefined);
-                if (r && r.finality !== 'dropped') return r;
-              }
-              return undefined;
-            };
-            const r = await Promise.race([look(), up]);
-            if (!r) return { ok: true, confirmed: false };
-            if (r.success === false) return { ok: false, confirmed: true, reason: 'the transaction failed on chain', fee_base: r.fee };
-            const log_index = a.kind === 'token' ? o.logIndex?.(r, a.contract!, from, to, amount) : undefined;
-            return { ok: true, confirmed: true, fee_base: r.fee, log_index };
-          },
-        };
+        const x = await acct(), from = await x.getAddress();
+        return broadcast(x, going, () => (a.kind === 'native' ? x.sendTransaction({ to, value: amount }) : x.transfer({ token: a.contract!, recipient: to, amount })),
+          (r) => (a.kind === 'token' ? o.logIndex?.(r, a.contract!, from, to, amount) : undefined));
       }),
+    contracts: o.read ? {
+      read: (tx) => needRpc(() => o.read!(tx)),
+      price: (gas) => needRpc(async () => {
+        const x = await evm();
+        return (await x.quoteSendTransaction({ to: await x.getAddress(), value: 0n, gasLimit: gas })).fee; // priced as any other of its transactions
+      }),
+      sign: async (t) => (await evm()).signTypedData(t),
+      fee: (tx) => needRpc(async () => (await (await evm()).quoteSendTransaction({ ...tx, value: 0n })).fee),
+      send: (tx, going) => needRpc(async () => {
+        const x = await evm();
+        return broadcast(x, going, () => x.sendTransaction({ ...tx, value: 0n }));
+      }),
+    } : undefined,
   };
 }
 

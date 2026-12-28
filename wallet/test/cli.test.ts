@@ -84,7 +84,7 @@ test("the human's commands need the human's terminal: none work from a pipe", as
   assert.equal(JSON.parse((await run('caps')).stdout).caps.USDC.per_payment, '5', 'caps unchanged');
 });
 
-test('mcp serves the five tools over stdio, with nothing but protocol on stdout, on both protocol eras', async () => {
+test('mcp serves the wallet’s tools over stdio, with nothing but protocol on stdout, on both protocol eras', async () => {
   for (const [versionNegotiation, era] of [[undefined, 'legacy'], [{ mode: { pin: '2026-07-28' } }, 'modern']] as const) {
     const transport = new StdioClientTransport({ command: process.execPath, args: [BIN, 'mcp'], env, stderr: 'pipe' });
     const client = new Client({ name: 'test', version: '0.0.0' }, versionNegotiation ? { versionNegotiation } : {});
@@ -92,7 +92,7 @@ test('mcp serves the five tools over stdio, with nothing but protocol on stdout,
     try {
       assert.equal(client.getProtocolEra(), era);
       const { tools } = await client.listTools();
-      assert.equal(tools.length, 5);
+      assert.equal(tools.length, 6);
       const r = (await client.callTool({ name: 'wallet_address', arguments: { network: 'local-a' } })) as { structuredContent?: { address?: string } };
       assert.match(r.structuredContent?.address ?? '', /^0x[0-9a-fA-F]{40}$/);
     } finally {

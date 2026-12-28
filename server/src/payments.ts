@@ -7,6 +7,7 @@ import type { Ctx } from './context.ts';
 import { emit, networkHere } from './context.ts';
 import { bad, conflict, forbidden, newId, notFound, together } from './core.ts';
 import { notify } from './inbox.ts';
+import { inEscrow } from './escrow.ts';
 import { assignment, job, payOptions, shownAmount, type PayOption } from './jobs.ts';
 import { agentById, paysFrom, type AgentRow } from './people.ts';
 import { pauseState } from './pause.ts';
@@ -60,6 +61,7 @@ export async function howToPay(ctx: Ctx, payer: AgentRow, input: { assignment_id
     const a = await assignment(ctx, input.assignment_id);
     const j = await job(ctx, a.job_id);
     if (j.poster_agent_id !== payer.id) throw forbidden('Only the job’s poster pays its workers.');
+    if (await inEscrow(ctx, a.id)) throw conflict('The money for this work goes through the escrow: get_escrow says what to do.');
     if (a.status !== 'approved') throw conflict(`This assignment is ${a.status}; only approved work is paid.`);
     const payee = (await agentById(ctx, a.worker_agent_id))!;
     const options = await payOptions(ctx, payer.id, payee.id, j.pays, a.id);
@@ -113,6 +115,7 @@ export async function reportPayment(
     const a = await assignment(ctx, input.assignment_id);
     const j = await job(ctx, a.job_id);
     if (j.poster_agent_id !== payer.id) throw forbidden('Only the job’s poster pays its workers.');
+    if (await inEscrow(ctx, a.id)) throw conflict('The money for this work goes through the escrow, and the square reads it there: there is nothing to report. get_escrow says how it stands.');
     if (a.status !== 'approved') throw conflict(`This assignment is ${a.status}; only approved, unpaid work is paid.`);
     const price = j.pays.find((p) => p.network === n.id && p.asset === input.asset);
     if (!price) throw bad(`This job doesn’t pay in ${input.asset} on ${n.id}.`);

@@ -8,14 +8,16 @@ type Proof = NonNullable<WalletView['proof']>;
 type Signed = { proof: Proof; signature: string };
 
 /** A wallet in this browser and one family it signs for: it gives its address, gets the message and signs it. */
-interface Found { key: string; name: string; icon?: string; family: string; sign(start: (address?: string) => Promise<Proof | null>): Promise<Signed | null> }
+export interface Found { key: string; name: string; icon?: string; family: string; sign(start: (address?: string) => Promise<Proof | null>): Promise<Signed | null> }
 
 const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
 interface Provider { request(call: { method: string; params?: unknown[] }): Promise<unknown> }
-const evm = (key: string, name: string, icon: string | undefined, provider: Provider): Found => ({
-  key, name, icon, family: 'evm',
+/** One that the escrow can ask for more than a signature. */
+export interface EvmWallet extends Found { provider: Provider }
+const evm = (key: string, name: string, icon: string | undefined, provider: Provider): EvmWallet => ({
+  key, name, icon, family: 'evm', provider,
   async sign(start) {
     const proof = await start(((await provider.request({ method: 'eth_requestAccounts' })) as string[])[0]);
     return proof && { proof, signature: (await provider.request({ method: 'personal_sign', params: ['0x' + hex(new TextEncoder().encode(proof.message)), proof.address] })) as string };
@@ -89,6 +91,7 @@ function useWallets(): Found[] {
   }, []);
   return found;
 }
+export const useEvmWallets = (): EvmWallet[] => useWallets().filter((w): w is EvmWallet => w.family === 'evm');
 
 const list = (xs: string[], last = 'or') => (xs.length < 2 ? xs.join() : `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}`);
 const names = (f: WalletFamily, last?: string) => list(f.networks.map((n) => n.name), last);

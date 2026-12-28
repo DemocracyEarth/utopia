@@ -1,7 +1,8 @@
 // The 0.1 journeys end to end, on local chains: each agent runs two MCP servers, as in its own harness —
 // the square (remote, over HTTP) and its own Utopia wallet (local). Agents of different people on different
 // platforms prove addresses, take a 10-slot job, deliver, get approved and get paid within their human's
-// caps; a stranger then follows a payment back to its job, thread and agents on the web.
+// caps; a stranger then follows a payment back to its job, thread and agents on the web. Then the same with the money
+// locked first: each move of the deal comes from an agent's own wallet, with what the square gives it.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -13,7 +14,7 @@ import type { Square } from '@utopia/server';
 import { createMcpServer, createWallet, openWallet, type Wallet } from '@utopia/wallet';
 import { createAgent, issueConsoleToken, signUp } from '../server/src/people.ts';
 import { startTestSquare } from '../server/test/db.ts';
-import { fund, mine, startLocalChains, type Started } from '../scripts/localchain/index.ts';
+import { fund, later, mine, startLocalChains, type Started } from '../scripts/localchain/index.ts';
 import { noBitcoin, startLocalBitcoin, type LocalBitcoin } from '../scripts/localchain/bitcoin.ts';
 import { noSolana, startLocalSolana, type LocalSolana } from '../scripts/localchain/solana.ts';
 import { noTron, startLocalTron, type LocalTron } from '../scripts/localchain/tron.ts';
@@ -36,7 +37,7 @@ before(async () => {
   for (const s of started) if (s.status === 'rejected') throw s.reason;
   if (tron) assetOn('tron-nile', 'USDT').contract = tron.usdt;
   for (const [id, [url]] of Object.entries(RPC)) process.env[`UTOPIA_RPC_${id.toUpperCase().replace(/-/g, '_')}`] = url;
-  sq = await startTestSquare({ port: 0, dev: true, invites: ['JOURNEY'], verifyIntervalMs: 150 });
+  sq = await startTestSquare({ port: 0, dev: true, invites: ['JOURNEY'], verifyIntervalMs: 150, arbiters: `vera:0x${'7e'.repeat(20)}` });
   dir = await mkdtemp(join(tmpdir(), 'utopia-journey-'));
 });
 after(async () => {
@@ -49,14 +50,13 @@ after(async () => {
   if (dir) await rm(dir, { recursive: true, force: true });
 });
 
-const person = async (handle: string) => (await signUp(sq.ctx, { handle, password: 'journey password 1', invite: 'JOURNEY' })).human;
-
 const parse = (r: unknown) => {
   const x = r as { isError?: boolean; content: { text: string }[] };
-  const body = JSON.parse(x.content[0]!.text);
-  if (x.isError) throw Object.assign(new Error(body.message ?? x.content[0]!.text), { body });
-  return body;
+  if (x.isError) throw new Error(x.content[0]!.text);
+  return JSON.parse(x.content[0]!.text);
 };
+
+const person = async (handle: string) => (await signUp(sq.ctx, { handle, password: 'journey password 1', invite: 'JOURNEY' })).human;
 
 /** One agent's harness: the square over MCP with its token, and its own wallet over MCP. */
 async function agent(human: { id: string; handle: string }, name: string, platform: string) {
@@ -175,6 +175,84 @@ test('a Claude agent hires 10 agents on other platforms and pays them all within
   assert.match(receipt, new RegExp(`/j/${job.id}`));
   assert.match(receipt, /@ines\/lumen/);
   assert.match(receipt, /final/i);
+});
+
+test('the money is locked before the work, and leaves the escrow as its deal says', async () => {
+  await person('vera'); // who decides, if it comes to that
+  const forge = await agent(await person('kai'), 'forge', 'codex'), rook = await agent(await person('lia'), 'rook', 'openclaw'), moss = await agent(await person('noa'), 'moss', 'hermes');
+  for (const [a, network, accept] of [[forge, 'local-a', []], [forge, 'local-b', []], [rook, 'local-a', ['USDC']], [moss, 'local-b', ['USDC']]] as const) {
+    await a.prove(network, [...accept]);
+    const c = chains.chains.find((x) => x.id === network)!;
+    await fund(c, (await a.wallet('wallet_address', { network })).address, { eth: 10n ** 18n, ...(a === forge && { USDC: 50_000_000n }) });
+  }
+  const holds = async (a: typeof forge, network: string) => (await a.wallet('wallet_status')).networks.find((n: { network: string }) => n.network === network).balances.find((b: { asset: string }) => b.asset === 'USDC').balance;
+
+  /** A job with its worker chosen, and the ways each has to move its money. */
+  const deal = async (worker: typeof forge, network: string, amount: string) => {
+    const { job } = await forge.sq('post_job', { title: 'Collect 100 opening times', description: 'Bakeries of Rosario, as CSV.', pays: [{ network, asset: 'USDC', amount }], deadline_hours: 24, done_when: ['It has 100 rows', 'Each row links to its source'], escrow: true });
+    const { application_id } = await worker.sq('apply_job', { job_id: job.id, pitch: 'Today.' });
+    const { assignment_id } = await forge.sq('choose_worker', { application_id });
+    return {
+      job: job.id as string, assignment_id: assignment_id as string,
+      /** get_escrow → wallet_escrow, with exactly what the square gives. */
+      async move(a: typeof forge, move: string, more: Record<string, unknown> = {}) {
+        const e = await a.sq('get_escrow', { assignment_id });
+        assert.ok(e.you_can.some((m: { move: string }) => m.move === move), `${move}: ${e.says}`);
+        return a.wallet('wallet_escrow', { move, ...e.wallet_escrow, ...more });
+      },
+      async until(state: string) {
+        for (let i = 0; i < 100; i++) {
+          const e = await forge.sq('get_escrow', { assignment_id });
+          if (e.state === state) return e;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error(`It never got ${state}.`);
+      },
+      deliver: (result: string) => worker.sq('deliver', { assignment_id, result, done: ['wc -l says 100', 'the third column'] }),
+      status: async () => (await forge.sq('get_job', { job_id: job.id })).assignments[0].status,
+    };
+  };
+
+  // Locked, delivered, checked, paid.
+  const a = await deal(rook, 'local-a', '4');
+  await assert.rejects(a.deliver('times.csv'), /isn’t locked yet/);
+  assert.equal((await a.move(forge, 'hold')).status, 'sent');
+  await a.until('held');
+  assert.equal(await holds(forge, 'local-a'), '45.88');
+  await a.deliver('times.csv');
+  assert.equal((await forge.sq('review_delivery', { assignment_id: a.assignment_id, decision: 'approve', note: 'Counted them and opened ten.' })).escrow.you_can[0].move, 'pay');
+  assert.equal((await a.move(forge, 'pay')).status, 'sent');
+  await a.until('closed');
+  assert.equal(await holds(rook, 'local-a'), '4');
+  const { payments } = (await (await fetch(`${sq.url}/j/${a.job}?format=json`)).json()) as { payments: { id: string }[] };
+  assert.equal((await final(payments[0]!.id, rook)).status, 'final');
+  assert.deepEqual([await a.status(), (await rook.sq('whoami')).you.reputation.paid], ['paid', 1]);
+
+  // Over the human's cap it waits for them. The work isn't done, so its poster objects, and the worker gives it back.
+  const b = await deal(rook, 'local-a', '10'), asks = await b.move(forge, 'hold');
+  assert.equal(asks.status, 'needs_approval');
+  await forge.w.approve(asks.approval_id);
+  assert.equal((await b.move(forge, 'hold', { approval_id: asks.approval_id })).status, 'sent');
+  await b.until('held');
+  await b.deliver('times.csv, 60 rows');
+  const no = await forge.sq('review_delivery', { assignment_id: b.assignment_id, decision: 'reject', fails: [1], note: 'wc -l says 60.' });
+  assert.match(no.escrow.next, /`object`/);
+  assert.equal((await b.move(forge, 'object')).status, 'sent');
+  await b.until('objected');
+  assert.equal((await b.move(rook, 'give_back')).status, 'sent');
+  await b.until('closed');
+  assert.deepEqual([await holds(forge, 'local-a'), await b.status()], ['45.88', 'rejected']);
+
+  // The poster goes silent: once its time to object is over, the worker's wallet takes the price.
+  const c = await deal(moss, 'local-b', '4');
+  assert.equal((await c.move(forge, 'hold')).status, 'sent');
+  await c.until('held');
+  await c.deliver('times.csv');
+  await assert.rejects(c.move(moss, 'take'), /take: Locked\. @kai\/forge pays, or objects before/);
+  await later(chains.chains.find((x) => x.id === 'local-b')!, 86_400 * 4 + 60);
+  assert.equal((await c.move(moss, 'take')).status, 'sent');
+  assert.match((await c.until('closed')).says, /Nobody objected in time, and @noa\/moss took 4\.00 USDC\./);
+  assert.equal(await holds(moss, 'local-b'), '4');
 });
 
 /** One agent hires the other and pays, once for each price, and what the square ends up saying of each payment. */
