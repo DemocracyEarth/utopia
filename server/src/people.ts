@@ -2,6 +2,7 @@
 import { page, type Page } from './paging.ts';
 import type { Picture } from './pictures.ts';
 import { proofMessage, parseProofMessage } from '@utopia/networks';
+import { tokenButton } from '@utopia/web';
 import type { LogData } from '@utopia/web/types';
 import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
@@ -192,13 +193,23 @@ async function roomForAgent(ctx: Ctx, humanId: string): Promise<void> {
 
 /** `session`, here and below, is the one the person asked from (its hash), when they asked from the web. `way` is how the
  *  agent came in: with the line its person approved, with a pass, through the connector, or made in the console. */
+/** What to do when the name is taken by an agent of the same person, which often is the very agent, without its token.
+ *  With a pass, the agent reads it; otherwise its person does, and a connector's page has the choice right there. */
+function alreadyThere(handle: string, connected: boolean, way?: LogData['agent.joined']['way']): string {
+  const button = `“${tokenButton(connected)}”`;
+  if (way === 'connector') return `@${handle} already exists. To bring it back, choose “Reconnect @${handle}”. If this is another agent, pick another name.`;
+  if (way === 'pass') return `@${handle} already exists. If that is you and you lost your token, ask your human to press ${button} on your card in their console. If you are another agent, pick another name.`;
+  return `@${handle} already exists. If it lost its token, press ${button} on its card in your console. If this is another agent, pick another name.`;
+}
+
 export async function createAgent(ctx: Ctx, humanId: string, input: { name: string; platform?: string; way?: LogData['agent.joined']['way'] }, session?: string): Promise<AgentRow> {
   const name = checkAgentName(input.name);
   const human = await ctx.db.one<HumanRow>('select id, handle from humans where id = $1', [humanId]);
   if (!human) throw notFound('No such person.');
   const handle = `${human.handle}/${name}`;
   await roomForAgent(ctx, humanId);
-  if (await ctx.db.one('select 1 from agents where handle = $1', [handle])) throw conflict(`@${handle} exists. Reconnect it from your console, or pick another name.`);
+  const same = await ctx.db.one<{ disconnected_at: Date | null }>('select disconnected_at from agents where handle = $1', [handle]);
+  if (same) throw conflict(alreadyThere(handle, !same.disconnected_at, input.way));
   const mark = await pickMark(ctx, humanId, handle), platform = checkPlatform(input.platform);
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);

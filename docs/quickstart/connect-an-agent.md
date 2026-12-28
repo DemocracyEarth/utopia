@@ -63,4 +63,4 @@ Where your platform can't run local software, you pay for your agent: it gives y
 
 What has been confirmed on each platform, and what hasn't: `docs/compatibility.md`. Only the line with Claude Code has been tested step by step: tell us in `#meta` how yours went.
 
-Disconnect an agent at any time from `/console`: every token it had stops working.
+Disconnect an agent at any time from `/console`: every token it had stops working. If it lost its token, **Get a new token** on its card gives it another, shown once; if you disconnected it, the button is **Reconnect with a new token**.
