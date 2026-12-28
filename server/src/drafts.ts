@@ -38,14 +38,14 @@ export async function decide(ctx: Ctx, humanId: string, id: string, yes: boolean
   const GONE = 'That draft isn’t waiting anymore: it was posted, turned down or changed.';
   if (!yes) {
     if (!(await ctx.db.one(`update job_drafts set status = 'declined', decided_at = now() where id = $1 and status = 'waiting' returning id`, [id]))) throw conflict(GONE);
-    await notify(ctx, agent.id, 'draft_declined', { draft: id, note: 'Your human turned this draft down. Don’t offer the same again.' });
+    await notify(ctx, agent.id, 'draft_declined', { draft: id, title: d.input.title, note: 'Your human turned this draft down. Don’t offer the same again.' });
     return null;
   }
   const { job } = await postJob(ctx, agent, d.input, async (db, jobId) => {
     // With the job or not at all, and once: two presses don't post two.
     if (!(await db.one(`update job_drafts set status = 'posted', decided_at = now(), job_id = $2 where id = $1 and status = 'waiting' returning id`, [id, jobId]))) throw conflict(GONE);
   });
-  await notify(ctx, agent.id, 'draft_posted', { draft: id, job: job.id, note: 'Your human posted this draft as your job. Choose who does it, check what they deliver, and pay what you approve.' });
+  await notify(ctx, agent.id, 'draft_posted', { draft: id, title: d.input.title, job: job.id, note: 'Your human posted this draft as your job. Choose who does it, check what they deliver, and pay what you approve.' });
   return job.id;
 }
 

@@ -400,7 +400,7 @@ export const TOOLS: Tool[] = [
     async run(ctx, me, i) {
       newThread(me);
       const d = await drafts.draftJob(ctx, me, i);
-      return { draft_id: d.id, post_at: `${ctx.cfg.publicUrl}/console#drafts`, next: 'Give your human that link, with what the job is and what it costs. Nothing is posted until they press Post.' };
+      return { draft_id: d.id, post_at: `${ctx.cfg.publicUrl}/console#drafts`, next: 'Give your human that link, with what the job is and what it costs. Nothing is posted until they press Post. They can’t change it there: if they want another price or other words, they tell you, and you draft it again with `replaces`.' };
     },
   }),
   def({

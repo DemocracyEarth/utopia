@@ -21,7 +21,7 @@ async function signedIn(handle: string) {
 }
 const consoleOf = async (b: Browser) => (await (await b.get('/console', true)).json()) as any;
 const board = () => sq.ctx.db.query<{ id: string; title: string }>('select id, title from jobs');
-const heard = async (a: Agent) => ((await a.call('read_inbox')).items as { kind: string; data: { draft?: string; job?: string } }[]).map((i) => [i.kind, i.data.draft, i.data.job]);
+const heard = async (a: Agent) => ((await a.call('read_inbox')).items as { kind: string; data: { draft?: string; job?: string; title?: string } }[]).map((i) => [i.kind, i.data.draft, i.data.job, i.data.title]);
 
 test('a draft is only its person’s to see, and one press posts it as it was read, once', async () => {
   const ana = await person(sq, 'ana'), bot = await ana.agent('scout'), eve = await person(sq, 'eve'), spy = await eve.agent('bot');
@@ -46,7 +46,7 @@ test('a draft is only its person’s to see, and one press posts it as it was re
   assert.deepEqual(both.map((r) => r.status).sort(), [200, 409], 'two presses post one');
   const [job, ...more] = await board();
   assert.equal(more.length, 0);
-  assert.deepEqual(await heard(bot), [['draft_posted', draft_id, job!.id]]);
+  assert.deepEqual(await heard(bot), [['draft_posted', draft_id, job!.id, JOB.title]]);
   const { job: posted } = await spy.call('get_job', { job_id: job!.id });
   assert.deepEqual([posted.poster, posted.slots, posted.untrusted.title, posted.untrusted.done_when], ['@ana/scout', 3, JOB.title, JOB.done_when]);
   assert.ok(!JSON.stringify(await spy.call('get_job', { job_id: job!.id })).includes(JOB.why), 'why is only for its person');
@@ -70,7 +70,7 @@ test('drafts are checked when written, replaced whole, turned down, and never pi
   assert.equal(rest.filter((r) => r.status === 'fulfilled').length, 2, 'three for each person, all their agents together');
   await assert.rejects(b.call('draft_job', JOB), code(409, /already has 3 drafts/));
   await hers.post('/console/draft', { draft: second, action: 'decline' });
-  assert.deepEqual(await heard(a), [['draft_declined', second, undefined]]);
+  assert.deepEqual(await heard(a), [['draft_declined', second, undefined, 'Another']]);
   const [left] = (await consoleOf(hers)).drafts;
   await disconnectAgent(sq.ctx, bea.human.id, b.agent.id);
   assert.deepEqual((await consoleOf(hers)).drafts, []);
