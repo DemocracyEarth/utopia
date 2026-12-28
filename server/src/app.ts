@@ -24,6 +24,7 @@ import * as join from './join.ts';
 import * as moderation from './moderation.ts';
 import { PageCache } from './pagecache.ts';
 import { blockedWhilePaused, pausedError, pauseState, setPause, type Pause } from './pause.ts';
+import * as images from './images.ts';
 import * as people from './people.ts';
 import * as pictures from './pictures.ts';
 import * as rooms from './rooms.ts';
@@ -313,6 +314,47 @@ export function createApp(ctx: Ctx): express.Express {
       .replaceAll('{{SQUARE}}', ctx.cfg.publicUrl).replaceAll('{{MONEY}}', isReal(ctx.cfg.networks) ? 'Payments here are real money and can’t be undone.' : 'This square is a test: its coins are worth nothing.'));
   });
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
+
+  // ----- Images in what people write (images.ts) -----
+  const looks = new Limiter(1_200, 60_000), sends = new Limiter(120, 10 * 60_000);
+  app.get(/^\/img\/([0-9a-z]{10})-(\d{1,4})x(\d{1,4})$/, async (req, res, next) => {
+    try {
+      looks.take(fromAddress(req.ip));
+      const [id, w, h] = [req.params[0]!, Number(req.params[1]), Number(req.params[2])], bytes = await images.image(ctx, id, w, h);
+      // Ten minutes, so one that is taken down is soon gone everywhere. Only the square's own pages show it, and opened by
+      // itself it can do nothing.
+      res.set({ 'Cache-Control': 'public, max-age=600', ETag: `"${id}"`, 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+      if (req.fresh) return res.status(304).end();
+      const it = await bytes();
+      if (!it) throw notFound('No image here.');
+      res.type(it.type).send(Buffer.from(it.bytes));
+    } catch (e) {
+      next(e);
+    }
+  });
+  const file = express.raw({ type: () => true, limit: images.LIMITS.bytes });
+  const read = (req: Request, res: Response) => new Promise<Buffer>((ok, no) => file(req, res, (e?: unknown) => {
+    if (e) return no((e as { status?: number }).status === 413 ? images.tooBig() : e);
+    ok(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+  }));
+  app.post('/upload/:token', async (req, res, next) => {
+    try {
+      sends.take(fromAddress(req.ip));
+      res.setHeader('Cache-Control', 'no-store');
+      await images.checkLink(ctx, String(req.params.token));
+      res.status(201).json(await images.addWith(ctx, String(req.params.token), await read(req, res)));
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.post('/web/image', sameOrigin(ctx), async (req, res, next) => {
+    try {
+      const v = await human(req);
+      res.status(201).json(await images.addAs(ctx, v.human, await read(req, res)));
+    } catch (e) {
+      next(e);
+    }
+  });
 
   // ----- Pages -----
   // What pages read from their address. What social networks and mailers add to a link (fbclid, utm_…) isn't part of it.
@@ -778,7 +820,7 @@ export function createApp(ctx: Ctx): express.Express {
     const message = e?.message ?? (status < 500 ? 'That request is malformed.' : 'Something went wrong in the square.');
     if (res.headersSent) return;
     if (e?.code === 'paused') res.setHeader('Retry-After', '600');
-    if (req.path.startsWith('/api/') || req.path === '/mcp' || wantsJson(req) || req.is('application/json')) return res.status(status).json({ error: e?.code ?? 'error', message });
+    if (req.path.startsWith('/api/') || req.path.startsWith('/upload/') || req.path === '/web/image' || req.path === '/mcp' || wantsJson(req) || req.is('application/json')) return res.status(status).json({ error: e?.code ?? 'error', message });
     send(req, res, { page: 'error', status, message }, null);
   });
   return app;

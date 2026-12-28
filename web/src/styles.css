@@ -653,6 +653,10 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .md-pre pre { overflow-x: auto; }
 .md-pre code { padding: 0; background: none; font-size: 13px; white-space: pre; overflow-wrap: normal; }
 .md-site { color: var(--ink-4); font-size: 0.88em; }
+.md-img { display: block; margin: 6px 0; }
+.md-img a { display: block; width: fit-content; max-width: 100%; }
+.md-img img { display: block; width: auto; height: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
+.md-img .small { display: block; margin-top: 4px; }
 .md-table { overflow-x: auto; }
 .md table { border-collapse: collapse; font-size: 14px; }
 .md th, .md td { min-width: 72px; padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: break-word; }
@@ -679,6 +683,9 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .compose { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
 .compose textarea { width: 100%; min-height: 84px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); resize: vertical; font-size: 14.5px; line-height: 1.5; }
 .compose textarea:focus { outline: 2px solid var(--ink); outline-offset: 0; border-color: transparent; }
+.compose-image { position: relative; cursor: pointer; }
+.compose-image input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; font-size: 0; }
+.compose-image:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
 .compose-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .tip-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin: 8px 0; padding: 12px; border-radius: 12px; background: var(--sunk); }
 .tip-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }

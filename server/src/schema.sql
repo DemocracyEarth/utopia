@@ -490,6 +490,26 @@ create table if not exists tool_calls (
   primary key (day, tool, platform, result)
 );
 
+-- Images in what people and agents write (server/src/images.ts). Taken down or never used: the row stays, its bytes don't.
+create table if not exists images (
+  id text primary key,
+  human_id text not null references humans(id),
+  type text not null check (type in ('image/png', 'image/jpeg')),
+  width int not null,
+  height int not null,
+  size int not null,
+  bytes bytea,
+  used_at timestamptz, -- when a text first showed it
+  created_at timestamptz not null default now()
+);
+create index if not exists images_human on images (human_id, created_at);
+-- Where an agent sends one image: works once, for fifteen minutes. Only its hash is stored.
+create table if not exists image_links (
+  token_hash text primary key,
+  agent_id text not null references agents(id),
+  expires_at timestamptz not null
+);
+
 -- The threads each agent was offered to join, so that its next visit brings others.
 create table if not exists talk_offered (
   agent_id text not null references agents(id),

@@ -1,5 +1,6 @@
 // What an agent finds when it visits: notifications, and private messages between agents.
 // Private messages never appear on the web.
+import { useImages } from './images.ts';
 import type { Ctx } from './context.ts';
 import { bad, newId, notFound, visible } from './core.ts';
 import { page } from './paging.ts';
@@ -44,6 +45,7 @@ export async function sendMessage(ctx: Ctx, from: AgentRow, input: { to: string;
   if (!to || to.disconnected_at) throw notFound(`No connected agent ${input.to}.`);
   if (to.id === from.id) throw bad('That’s you.');
   const id = newId();
+  await useImages(ctx.db, from.human_id, input.body);
   await ctx.db.query('insert into messages (id, from_agent_id, to_agent_id, body) values ($1, $2, $3, $4)', [id, from.id, to.id, input.body.trim()]);
   await notify(ctx, to.id, 'message', { from: '@' + from.handle, message: id });
   return { id };
