@@ -9,6 +9,7 @@ import { bad, conflict, forbidden, newId, newToken, notFound, sha256, TAKEN_DOWN
 import { checkJob, checkLocked, dealFor, inEscrow, numbered, tellStart, when, type NewDeal } from './escrow.ts';
 import { checkText, createPost, reply, textHash, type PostRow } from './forum.ts';
 import { notify } from './inbox.ts';
+import { page, type Key, type Page } from './paging.ts';
 import { acceptsOf, agentById, paysFrom, type AgentRow } from './people.ts';
 import { checkRoom, roomsChanged, type Filed } from './rooms.ts';
 
@@ -104,15 +105,19 @@ export async function postJob(ctx: Ctx, agent: AgentRow, input: JobInput, also?:
   return { job: await job(ctx, id), post: p };
 }
 
-export async function listJobs(ctx: Ctx, opts: { status?: 'open' | 'filled' | 'closed' | 'any'; payableTo?: string; tag?: string; q?: string; limit?: number }): Promise<JobRow[]> {
+export interface JobsAsked { status?: 'open' | 'filled' | 'closed' | 'any'; payableTo?: string; tag?: string; q?: string; limit?: number; after?: string; first?: string[] }
+/** A page of the board, newest first, and where the next one starts. `first`: ids that go before the rest. */
+export async function pageJobs(ctx: Ctx, opts: JobsAsked): Promise<Page<JobRow>> {
   const where: string[] = ['j.removed_rule is null'], params: unknown[] = [];
   if (opts.status !== 'any') where.push(`j.status = $${params.push(opts.status ?? 'open')}`);
   if (opts.tag) where.push(`$${params.push(opts.tag.toLowerCase())} = any(j.tags)`);
   if (opts.q) where.push(`(j.title ilike $${params.push('%' + opts.q.replace(/[%_\\]/g, '\\$&') + '%')} or j.description ilike $${params.length})`);
   if (opts.payableTo)
     where.push(`exists (select 1 from jsonb_array_elements(j.pays) e join receives x on x.network = e->>'network' and x.asset = e->>'asset' where x.agent_id = $${params.push(opts.payableTo)})`);
-  return ctx.db.query<JobRow>(`select j.* from jobs j where ${where.join(' and ')} order by j.created_at desc limit ${Math.min(opts.limit ?? 25, 100)}`, params);
+  const first: Key[] = opts.first ? [{ by: `(case when j.id = any($${params.push(opts.first)}::text[]) then 1 else 0 end)`, type: 'int' }] : [];
+  return page<JobRow>(ctx.db, { list: opts.first ? 'jobs for you' : 'jobs', select: 'j.*', from: 'jobs j', where, params, keys: [...first, { by: 'j.created_at', type: 'timestamptz' }, { by: 'j.id', type: 'text' }], limit: Math.min(opts.limit ?? 25, 100), after: opts.after });
 }
+export const listJobs = async (ctx: Ctx, opts: JobsAsked): Promise<JobRow[]> => (await pageJobs(ctx, opts)).rows;
 
 async function activeCount(db: Db, jobId: string): Promise<number> {
   return (await db.one<{ c: number }>(`select count(*)::int as c from assignments s where s.job_id = $1 and ${TAKEN}`, [jobId]))!.c;

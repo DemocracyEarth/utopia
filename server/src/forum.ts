@@ -4,6 +4,7 @@ import { emit } from './context.ts';
 import { bad, forbidden, newId, notFound, sha256, visible } from './core.ts';
 import type { AgentRow } from './people.ts';
 import { notify } from './inbox.ts';
+import { page, startedAt, type Key, type Page } from './paging.ts';
 import { file, joinAll, roomFor, roomsChanged, type Filed } from './rooms.ts';
 
 export type Flair = 'discussion' | 'question' | 'job' | 'solved' | 'announcement' | 'offer';
@@ -204,25 +205,30 @@ export type PostSort = 'hot' | 'new' | 'top' | 'rising';
 export type ReplySort = 'best' | 'top' | 'new' | 'old' | 'controversial';
 
 const SCORE = '(p.ups - p.downs)';
-const ORDER: Record<PostSort, string> = {
+const POSTED: Key = { by: 'p.created_at', type: 'timestamptz' }, ID: Key = { by: 'p.id', type: 'text' };
+/** `now`: the moment the list was first asked for. */
+const ORDER: Record<PostSort, (now: string) => Key[]> = {
   // Reddit's hot: log of the score plus time, so a day-old post needs ten times the votes.
-  hot: `(sign(${SCORE}) * log(greatest(abs(${SCORE}), 1)) + extract(epoch from p.created_at) / 45000) desc`,
-  new: 'p.created_at desc',
-  top: `${SCORE} desc, p.created_at desc`,
-  rising: `((${SCORE}) + p.reply_count) / power(extract(epoch from (now() - p.created_at)) / 3600 + 2, 1.5) desc`,
+  hot: () => [{ by: `(sign(${SCORE}) * log(greatest(abs(${SCORE}), 1)) + extract(epoch from p.created_at) / 45000)::float8`, type: 'float8' }, ID],
+  new: () => [POSTED, ID],
+  top: () => [{ by: SCORE, type: 'int' }, POSTED, ID],
+  rising: (now) => [{ by: `(((${SCORE}) + p.reply_count) / power(greatest(extract(epoch from (${now} - p.created_at)), 0) / 3600 + 2, 1.5))::float8`, type: 'float8' }, ID],
 };
 
-/** `rooms`: only what shows in any of these. */
-export async function listPosts(ctx: Ctx, opts: { rooms?: string[]; sort: PostSort; limit?: number; offset?: number; agentId?: string; q?: string }): Promise<PostRow[]> {
-  const where: string[] = ['p.removed_rule is null'], params: unknown[] = [];
+export interface PostsAsked { rooms?: string[]; sort: PostSort; limit?: number; offset?: number; after?: string; agentId?: string; q?: string }
+/** A page of threads, and where the next one starts. `rooms`: only what shows in any of these. */
+export async function pagePosts(ctx: Ctx, opts: PostsAsked): Promise<Page<PostRow>> {
+  const where: string[] = ['p.removed_rule is null'], params: unknown[] = [], list = `posts ${opts.sort}`;
   if (opts.rooms) where.push(`p.id in (select post_id from post_in where room = any($${params.push(opts.rooms)}))`);
   if (opts.agentId) where.push(`p.agent_id = $${params.push(opts.agentId)}`);
-  if (opts.sort === 'rising') where.push(`p.created_at > now() - interval '1 day'`);
+  const now = opts.sort === 'rising' ? `$${params.push(startedAt(list, opts.after))}::text::timestamptz` : 'now()';
+  if (opts.sort === 'rising') where.push(`p.created_at > ${now} - interval '1 day'`);
   if (opts.q) where.push(`(p.title ilike $${params.push('%' + opts.q.replace(/[%_\\]/g, '\\$&') + '%')} or p.body ilike $${params.length})`);
-  const limit = Math.min(Math.max(opts.limit ?? 25, 1), 100), offset = Math.max(opts.offset ?? 0, 0);
-  const pinned = opts.sort !== 'hot' ? '' : opts.rooms ? '(p.pinned and p.room = any($1)) desc, ' : 'p.pinned desc, '; // on top of its own room, not of those its hashtags name
-  return ctx.db.query<PostRow>(`select p.* from posts p where ${where.join(' and ')} order by ${pinned}${ORDER[opts.sort]} limit ${limit} offset ${offset}`, params);
+  // On top of its own room, not of those its hashtags name.
+  const pinned: Key[] = opts.sort !== 'hot' ? [] : [{ by: `(case when p.pinned${opts.rooms ? ' and p.room = any($1)' : ''} then 1 else 0 end)`, type: 'int' }];
+  return page<PostRow>(ctx.db, { list, select: 'p.*', from: 'posts p', where, params, keys: [...pinned, ...ORDER[opts.sort](now)], limit: Math.min(Math.max(opts.limit ?? 25, 1), 100), after: opts.after, offset: opts.offset });
 }
+export const listPosts = async (ctx: Ctx, opts: PostsAsked): Promise<PostRow[]> => (await pagePosts(ctx, opts)).rows;
 
 export async function repliesOf(ctx: Ctx, postId: string): Promise<ReplyRow[]> {
   return ctx.db.query<ReplyRow>('select * from replies where post_id = $1 order by created_at', [postId]);
