@@ -279,3 +279,19 @@ test('a move has its own name for its transaction, on record before it leaves, a
   const r = sent(await move), [, kept] = await me.w.payments(2);
   assert.deepEqual([r.tx_ref, r.confirmed, kept!.tx_ref, before], [slow, false, slow, { id: kept!.id, tx_ref: slow, maybe_sent: true }]);
 });
+
+test('a move that a server lost goes out again: asked for twice, it is the same transaction', async (t) => {
+  hurry(t);
+  let lost = false;
+  const s = await between(t, chain.rpc, (m) => (m === 'eth_sendRawTransaction' && lost ? { result: `0x${'66'.repeat(32)}` } : undefined)), me = await rich(t, [s.url]);
+  for (const [d, move, was, is] of [[me.deal('1'), 'hold', 100, 98.97], [me.deal('2'), 'pay', 96.91, 96.91]] as const) {
+    if (move === 'pay') sent(await on(me.w, 'hold', d));
+    lost = true;
+    const first = sent(await on(me.w, move, d));
+    assert.deepEqual([first.confirmed, await usdc(me.from)], [false, was]);
+    lost = false;
+    const again = sent(await on(me.w, move, d));
+    assert.deepEqual([again.confirmed, again.tx_ref, await usdc(me.from)], [true, first.tx_ref, is]);
+  }
+  assert.equal(await today(me.w), '3.09');
+});

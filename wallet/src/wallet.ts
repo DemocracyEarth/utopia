@@ -408,8 +408,8 @@ export class Wallet {
       made: undefined as PaymentRecord | undefined, // a payment that is this same transaction
       going: async (tx_ref?: string, coins?: string[]) => {
         // On Solana and Tron, two equal payments made within a moment can be one and the same transaction. So can one that failed and is
-        // tried again, on any network: that one goes out again, and is still one.
-        out.made = tx_ref ? (await this.#records.payments()).find((p) => p.tx_ref === tx_ref && p.id !== id && p.status !== 'failed') : undefined;
+        // tried again, on any network, and a move of a deal asked for twice: those go out again, and are still one.
+        out.made = tx_ref ? (await this.#records.payments()).find((p) => p.tx_ref === tx_ref && p.id !== id && p.status !== 'failed' && !p.deal) : undefined;
         if (out.made) throw new WalletError('it already went out');
         await this.#records.logPayment({ id, tx_ref, coins, maybe_sent: true }); // it counts toward the caps from now on
         // Whoever takes the lock from this process finds this payment written down. If it took it before that, this one stops.
@@ -607,8 +607,7 @@ export class Wallet {
         await this.#records.logPayment({ ...record, status: 'submitting', maybe_sent: false });
         return { sent: await this.#allowed(calls.send(tx, out.going)) };
       } catch (x) {
-        const why = out.made ? `Nothing more was sent: it is so equal to ${out.made.id}, made a moment before, that both are one transaction (${out.made.tx_ref}). get_escrow says how the deal stands.` : `Nothing was sent: ${this.safeError(x)}.`;
-        return { done: await finish(x instanceof NotAllowed ? refused(x.message) : { status: 'failed', reason: why }, { maybe_sent: false }) };
+        return { done: await finish(x instanceof NotAllowed ? refused(x.message) : { status: 'failed', reason: `Nothing was sent: ${this.safeError(x)}.` }, { maybe_sent: false }) };
       }
     });
     if ('done' in step) return step.done;
