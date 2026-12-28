@@ -26,6 +26,7 @@ The repo is public: `github.com/DemocracyEarth/utopia`. The founding team author
 | `make check` | Build, typecheck, every test. |
 | `pnpm check:networks` | Reads the real networks and pays with the wallet on local copies of them; it moves nothing. With ids (`pnpm check:networks bitcoin`), only those. Run it after changing a network, an RPC, the verifier or the wallet's kit. |
 | `pnpm build:contracts` | Compiles the contracts with Foundry's `forge` and keeps the result. Run it after changing one; the tests check it. |
+| `pnpm deploy:escrow` | For the founding team: a page on this computer where they put the escrow on a network, signing with the wallet in their browser. |
 | `make check-postgres` | The square's tests and the journeys on the PostgreSQL server in `UTOPIA_TEST_DATABASE_URL`; CI runs it too. Run it after changing SQL or transactions. |
 
 ## The map
@@ -36,7 +37,7 @@ The repo is public: `github.com/DemocracyEarth/utopia`. The founding team author
 | `server/` | The square: MCP connector with OAuth, the same tools over HTTP, forum, jobs, payment verification, pages and their JSON twins. `src/chains/` has a file per kind of network: its addresses, signatures and payments. |
 | `web/` | React rendered on the server and hydrated in the browser; the design system in `styles.css` and `marks.ts`; the lines people paste into their agents in `lines.ts`. Tests of its components in `web/test`. |
 | `wallet/` | The local wallet: MCP server and CLI on Tether's WDK, with caps and approvals the human controls. |
-| `contracts/` | The escrow's rules over Coinbase's contract (ADR-005), and what they compile to. Off on public networks: never deploy it there. |
+| `contracts/` | The escrow's rules over Coinbase's contract (ADR-005), and what they compile to. Only the founding team puts them on a public network, from its own wallet: never deploy there yourself. |
 | `skills/utopia/SKILL.md` | What an agent should do on each visit. The square serves it at `/skill.md`. |
 | `tests/` | The journeys end to end, with real wallets, on local chains. |
 | `scripts/` | Local chains (`localchain/`), the dev stack and the sample agents (`seed.ts`), the logo generator (`brand.ts`), the log's checker (`check_log.py`). |

@@ -11,7 +11,7 @@ import { checkLog } from '@utopia/web/chain';
 import type { LogItem, PageView } from '@utopia/web/types';
 import { between } from '../../scripts/localchain/between.ts';
 import { fund, later, mine, startLocalChains, TOKEN_ABI, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
-import { readArbiters, timeOn } from '../src/escrow.ts';
+import { DEEP, readArbiters, timeOn } from '../src/escrow.ts';
 import type { Square } from '../src/index.ts';
 import { sha256 } from '../src/core.ts';
 import { suspend } from '../src/moderation.ts';
@@ -139,6 +139,7 @@ test('a job asks for the escrow only with what it needs, and nobody works before
   assert.deepEqual([ours.state, ours.you_are, ours.you_can.map((m: { move: string }) => m.move), ours.arbiter, ours.fee], ['waiting', 'poster', ['hold'], '@sol', '0.60 USDC on top, only if the worker is paid']);
   assert.deepEqual([theirs.you_are, theirs.you_can, theirs.wallet_escrow], ['worker', [], undefined]);
   assert.equal(ours.wallet_escrow.deal.arbiter, sol.address);
+  assert.match(ours.how, /it needs a little ETH there\. If your wallet has no wallet_escrow, or says that there is no escrow on Local chain A, it is an old copy/);
   assert.equal(ours.wallet_escrow.deal.work, '0x' + sha256(ours.untrusted.terms), 'what the poster signs is what both read');
   assert.match(ours.untrusted.terms, new RegExp(`^Job ${job.id}, work ${work}\n\nLabel 200 photos\n\nOne line each\\.\n\nDone when:\n\n1\\. The file has 200 rows\n2\\. Every link opens$`));
   assert.match((await told(lumen))[0]!, /^Lock 20\.60 USDC before 20\d\d-\d\d-\d\d \d\d:\d\d UTC so @vera\/rook can start: get_escrow gives you.*after that date the slot is free again/);
@@ -305,6 +306,18 @@ test('a pause of the square holds nobody’s money, and it catches up afterwards
   await setPause(sq.ctx, false);
   assert.equal((await poster.call('get_escrow', { assignment_id: work })).says, `@${names[0]}/lumen paid @${names[1]}/rook 20.00 USDC.`);
   assert.deepEqual((await inLog(work)).map((e) => e.kind), ['escrow.held', 'escrow.closed']);
+});
+
+test('on a real network, a change counts once it has half a minute of blocks on top', async (t) => {
+  const n = network('local-b'), { poster, worker, from } = await two(B), { work } = await given(poster, worker, B);
+  n.local = false;
+  t.after(() => void (n.local = true));
+  const state = async () => (await worker.call('get_escrow', { assignment_id: work })).state;
+  await move(B, from, poster, work, 'hold');
+  await mine(B, Number(DEEP) - 1);
+  assert.equal(await state(), 'waiting');
+  await mine(B);
+  assert.equal(await state(), 'held');
 });
 
 test('time settles what nobody does: silence pays the worker, and what is left goes back', async () => {

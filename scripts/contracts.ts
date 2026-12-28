@@ -23,7 +23,7 @@ export function forgeBin(): string {
 export function compile(c: (typeof CONTRACTS)[number]): Compiled {
   const tmp = mkdtempSync(join(tmpdir(), 'utopia-contracts-'));
   try {
-    execFileSync(forgeBin(), ['build', '--root', join(root, 'contracts'), '--contracts', join(root, c.from), '--out', join(tmp, 'out'), '--cache-path', join(tmp, 'cache'), '--silent'], { stdio: ['ignore', 'ignore', 'inherit'] });
+    execFileSync(forgeBin(), ['build', '--root', join(root, 'contracts'), '--contracts', join(root, c.from), '--out', join(tmp, 'out'), '--cache-path', join(tmp, 'cache'), '--skip', 'test', '--silent'], { stdio: ['ignore', 'ignore', 'inherit'] });
     const made = JSON.parse(readFileSync(join(tmp, 'out', `${c.name}.sol`, `${c.name}.json`), 'utf8')) as { abi: unknown[]; bytecode: { object: string } };
     return { abi: made.abi, bytecode: made.bytecode.object };
   } finally {

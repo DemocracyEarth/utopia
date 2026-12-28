@@ -561,6 +561,13 @@ export class Wallet {
     return `${net.name} is expensive right now: the fee could reach ${displayAmount(fee, a)}, and this wallet pays at most ${displayAmount(maxFee, a)}. Try later, or on another network.`;
   }
 
+  /** What this wallet lacks to pay a network's fee when nothing else leaves it, or null. */
+  async #tooPoor(chain: Chain, fee: bigint): Promise<string | null> {
+    const { net } = chain, a = net.assets.find((x) => x.asset === net.feeAsset)!, have = await withTimeout(chain.balance(a), 30_000, `${net.name} balance check`);
+    if (have >= fee) return null;
+    return `The network charges for this, about ${displayAmount(fee, a)}, and this wallet has ${have ? `only ${displayAmount(have, a)}` : `no ${a.asset}`} on ${net.name}. Nothing was sent. Ask your human to send a little ${a.asset} to ${await chain.address()} there, and then do the same again. get_escrow says until when you can.`;
+  }
+
   // ---------- the escrow ----------
 
   /** One move on the money of a job, held until its work is done (contracts/UtopiaEscrow.sol). The wallet makes the
@@ -619,8 +626,8 @@ export class Wallet {
     const step = await withLock(this.home, async (held): Promise<{ done: EscrowResult } | { sent: Broadcast }> => {
       const out = this.#leaving(payment, held);
       try {
-        const dear = this.#tooDear(chain, await withTimeout(this.#allowed(calls.fee(tx)), 30_000, `${net.name} fee check`));
-        if (dear) return { done: await finish(refused(dear)) };
+        const fee = await withTimeout(this.#allowed(calls.fee(tx)), 30_000, `${net.name} fee check`), no = this.#tooDear(chain, fee) ?? (await this.#tooPoor(chain, fee));
+        if (no) return { done: await finish(refused(no)) };
         await this.#records.logPayment({ ...record, status: 'submitting', maybe_sent: false });
         return { sent: await this.#allowed(calls.send(tx, out.going)) };
       } catch (x) {

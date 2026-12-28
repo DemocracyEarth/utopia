@@ -21,6 +21,7 @@ import { NETWORKS, displayAmount, fromBase, toBase, type AssetDef, type NetworkD
 import { COLLECTOR, dealId, HOLD_GAS, moveTx, totalOf, VAULT, type Deal } from '@utopia/networks/escrow';
 import escrow from '../contracts/UtopiaEscrow.json' with { type: 'json' };
 import { usual } from '../server/src/chains/solana.ts';
+import { DEEP } from '../server/src/escrow.ts';
 import { verifyTransfer, type Claim } from '../server/src/verify.ts';
 import { Esplora } from '../wallet/src/bitcoin.ts';
 import { DEFAULT_CAPS, createWallet, openWallet } from '../wallet/src/index.ts';
@@ -169,7 +170,10 @@ async function listsLogs(n: NetworkDef): Promise<string> {
   };
   const hosts = (await Promise.all(n.rpc.map((url) => lists(url).catch(() => '')))).filter(Boolean);
   expect(hosts.length >= 3, `an escrow needs three servers that list what happened in a block, and of these only ${hosts.join(' and ') || 'none'} does`);
-  return `${hosts.join(', ')} list what happened in a block`;
+  // And it waits for a change to have some blocks on top. Networks get faster: they must still be worth a while.
+  const c = createPublicClient({ transport: http(n.rpc[1]!, { timeout: 15_000 }) }), top = await c.getBlock(), under = await c.getBlock({ blockNumber: top.number - DEEP }), wait = Number(top.timestamp - under.timestamp);
+  expect(wait >= 20, `${DEEP} blocks take only ${wait} seconds here now, too few to believe a change: raise DEEP in server/src/escrow.ts`);
+  return `${hosts.join(', ')} list what happened in a block, and a change is believed after ${wait} seconds`;
 }
 
 /** Our escrow over Coinbase's contracts and the real coin: locked and paid, locked and split by the arbiter, locked and given
