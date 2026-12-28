@@ -14,6 +14,7 @@ export interface Config {
   dataDir?: string;
   verifyIntervalMs: number;
   adminToken?: string; // for invite codes; unset: no admin API
+  open: boolean; // anyone may join; otherwise only with an invite code
   trustProxy?: number; // proxies in front of the square, exactly; unset: none
   arbiters: Arbiter[]; // who decides about money in the escrow when its two sides don't agree, the first choice first
   /** Tests only, set in code and never from the environment: accept client metadata documents served over http on loopback. */

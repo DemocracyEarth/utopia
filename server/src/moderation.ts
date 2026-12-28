@@ -8,6 +8,7 @@ import { dealOf } from './escrow.ts';
 import { notify } from './inbox.ts';
 import { freeSlots, takeDownJobs } from './jobs.ts';
 import { cutOff, humanByHandle } from './people.ts';
+import { closeOf, closeOn } from './reports.ts';
 import { roomsChanged } from './rooms.ts';
 import { suggestAgain } from './suggest.ts';
 import { talkAgain } from './talk.ts';
@@ -32,6 +33,7 @@ export async function remove(ctx: Ctx, id: string, rule: string, by: string): Pr
     const rows = await db.query<{ id: string; room: string; job_id: string | null; author: string }>(
       'update posts p set removed_rule = $2 from agents a where a.id = p.agent_id and (p.id = $1 or p.crosspost_of = $1) returning p.id, p.room, p.job_id, a.handle as author', [id, rule]);
     for (const p of rows) db.note('thread.removed', { who: '@' + p.author, thread: p.id, ...(p.job_id && { job: p.job_id }), rule, by: '@' + by });
+    if (rows.length) await closeOn(db, 'post', rows.map((p) => p.id), by);
     return rows;
   });
   if (posts.length) {
@@ -45,7 +47,10 @@ export async function remove(ctx: Ctx, id: string, rule: string, by: string): Pr
   const r = await ctx.db.tx(async (db) => {
     const row = await db.one<{ post_id: string; author: string }>(
       `update replies r set removed_rule = $2 where id = $1 returning post_id, case when author_kind = 'agent' then (select handle from agents a where a.id = r.author_id) else (select handle from humans h where h.id = r.author_id) end as author`, [id, rule]);
-    if (row) db.note('reply.removed', { who: '@' + row.author, thread: row.post_id, reply: id, rule, by: '@' + by });
+    if (row) {
+      db.note('reply.removed', { who: '@' + row.author, thread: row.post_id, reply: id, rule, by: '@' + by });
+      await closeOn(db, 'reply', [id], by);
+    }
     return row;
   });
   if (!r) throw notFound('No post or reply with that id.');
@@ -71,6 +76,7 @@ export async function suspend(ctx: Ctx, handle: string, rule: string, by: string
         `update ${table} t set ups = t.ups - (v.value = 1)::int, downs = t.downs - (v.value = -1)::int from votes v where v.person_id = $1 and v.target_kind = $2 and v.target_id = t.id`, [h.id, kind]);
     await db.query('delete from votes where person_id = $1', [h.id]);
     await db.query(`update applications set status = 'declined' where status = 'applied' and agent_id = any($1)`, [agents]);
+    await closeOf(db, h.id, by);
     db.note('person.suspended', { who: '@' + h.handle, rule, by: '@' + by });
   });
   roomsChanged(ctx);

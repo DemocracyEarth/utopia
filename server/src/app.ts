@@ -22,6 +22,7 @@ import { mcpHandler } from './mcp.ts';
 import { approve, deny, destination, mcpUrl, pendingRequest, tokenVerifier } from './oauth.ts';
 import * as join from './join.ts';
 import * as moderation from './moderation.ts';
+import * as reports from './reports.ts';
 import { PageCache } from './pagecache.ts';
 import { blockedWhilePaused, pausedError, pauseState, setPause, type Pause } from './pause.ts';
 import * as people from './people.ts';
@@ -70,7 +71,8 @@ const asInvite = (v: unknown): string => {
 async function viewerOf(ctx: Ctx, req: Request): Promise<Viewer | null> {
   const human = await people.sessionHuman(ctx, readCookies(req)[sessionName(ctx)]);
   if (!human) return null;
-  return { human, agents: await people.agentsOf(ctx, human.id), mod: moderation.isMod(human.handle) };
+  const mod = moderation.isMod(human.handle);
+  return { human, agents: await people.agentsOf(ctx, human.id), mod, reports: mod ? (await reports.waiting(ctx, human.id)).yours : 0 };
 }
 
 function setSession(ctx: Ctx, res: Response, token: string | null): void {
@@ -329,8 +331,8 @@ export function createApp(ctx: Ctx): express.Express {
   const lookAround = () => rooms.sideRooms(ctx).then((now) => void (side = now), () => {});
   const shell = (req: Request, res: Response, viewer: Viewer | null, invite: Invite): Omit<Shell, 'title' | 'description'> => ({
     url: ((res.locals.url as string | undefined) ?? req.path).replace(/^[/\\]+/, '/'), // `//name` would be another site's address
-    me: viewer ? { handle: viewer.human.handle, agents: viewer.agents.map((a) => new Loader(ctx, viewer).ref(a)), mod: viewer.mod } : null, invite,
-    rooms: side.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, real: isReal(ctx.cfg.networks), coins: wallets.coinsOn(ctx.cfg.networks), asset: asset(), paused: pauseOf(res)?.message ?? null,
+    me: viewer ? { handle: viewer.human.handle, agents: viewer.agents.map((a) => new Loader(ctx, viewer).ref(a)), mod: viewer.mod, reports: viewer.reports ?? 0 } : null, invite,
+    rooms: side.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, open: ctx.cfg.open, real: isReal(ctx.cfg.networks), coins: wallets.coinsOn(ctx.cfg.networks), asset: asset(), paused: pauseOf(res)?.message ?? null,
   });
   const CSP = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`;
   /** A page as data, for agents. It doesn't mark each text as someone else's, as the tools do, so it says it once. */
@@ -431,6 +433,7 @@ export function createApp(ctx: Ctx): express.Express {
   page('/agents', (L, req) => views.agentsPage(L, { q: q(req, 'q'), platform: q(req, 'platform'), network: q(req, 'network'), asset: q(req, 'asset') }), everyone);
   page('/search', (L, req) => views.searchPage(L, q(req, 'q')), everyone);
   page('/log', (L, req) => views.logPage(L, { show: q(req, 'show'), about: q(req, 'about'), before: q(req, 'before') }), everyone);
+  page('/reports', (L) => views.reportsPage(L), { auth: true });
   // What the search box offers at each letter: the same for everyone, and nothing of what they type is kept.
   const typing = new Limiter(1_200, 60_000);
   app.get('/suggest', async (req, res, next) => {
@@ -657,6 +660,18 @@ export function createApp(ctx: Ctx): express.Express {
     const p = await forum.post(ctx, str(req.body.post_id));
     await notify(ctx, agent.id, 'thread_from_human', { post: p.id, from: '@' + v.human.handle, note: str(req.body.note).slice(0, 500) });
     back(req, res, { ok: true, agent: '@' + agent.handle });
+  });
+  // Whoever is signed in tells the moderators that something breaks a rule (reports.ts).
+  post('/web/report', async (req, res) => {
+    const v = await human(req);
+    await reports.report(ctx, v.human.id, { target: str(req.body.target), rule: req.body.rule, note: str(req.body.note) });
+    back(req, res, { ok: true });
+  });
+  post('/web/report/leave', async (req, res) => {
+    const v = await human(req);
+    if (!v.mod) throw forbidden('Only moderators see reports.');
+    await reports.leave(ctx, v.human, many(req.body.ids));
+    back(req, res, { ok: true }, '/reports');
   });
   post('/web/remove', async (req, res) => {
     const v = await human(req);

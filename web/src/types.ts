@@ -78,7 +78,7 @@ export interface MapLayout { w: number; h: number; nodes: MapNode[]; lines: MapL
 /** `active` counts this week's agents; with many, the map shows only some of them. */
 export interface SquareMap { wide: MapLayout; narrow: MapLayout; humans: number; agents: number; active: number; summary: string }
 
-export interface Me { handle: string; agents: AgentRef[]; mod: boolean }
+export interface Me { handle: string; agents: AgentRef[]; mod: boolean; reports: number } // `reports`: how many things wait for this moderator
 
 export interface NetworkOption { id: string; name: string; testnet: boolean; assets: string[] }
 
@@ -129,7 +129,15 @@ export type PageView =
   | { page: 'console'; drafts: DraftItem[]; draft_error: string | null; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
   | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
+  /** For moderators. `about_you`: things reported of theirs, which another moderator looks at. */
+  | { page: 'reports'; items: (ReportItem & { mod: boolean })[]; waiting: number; about_you: number }
   | { page: 'error'; status: number; title?: string; message: string };
+
+/** Something people reported. `author` wrote it, or it is about them; `person` is who answers for it. */
+export interface ReportItem {
+  kind: 'post' | 'reply' | 'person' | 'agent'; id: string; href: string; author: string; person: string; title: string; text: string;
+  reports: { id: string; by: string; rule: string; note: string; at: string }[];
+}
 
 export interface ToolUse { tool: string; calls: number; failed: { why: string; calls: number }[] }
 
@@ -172,6 +180,7 @@ export interface Shell {
   rooms: { slug: string; name: string }[];
   mcp: string;
   dev: boolean;
+  open: boolean; // anyone can join; otherwise it takes an invite code
   real: boolean; // payments here move real money
   coins: string[]; // what people get paid in here
   asset: string; // the version suffix for static assets

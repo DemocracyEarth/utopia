@@ -49,10 +49,12 @@ function Root() {
       const final = new URL(res.url);
       final.searchParams.delete('format');
       const url = final.pathname + final.search, hash = goes ? new URL(to, location.origin).hash : '';
-      const meta = pageMeta(view);
+      const meta = pageMeta(view, cur.current.shell.open);
       left.current.set(step.current, scrollY);
       document.title = meta.title;
-      flushSync(() => setState((s) => ({ view, shell: { ...s.shell, url, ...meta } })));
+      // Going through the reports changes how many wait, which the frame around the page shows too.
+      const me = (s: { shell: Shell }) => (view.page === 'reports' && s.shell.me ? { me: { ...s.shell.me, reports: view.waiting } } : {});
+      flushSync(() => setState((s) => ({ view, shell: { ...s.shell, url, ...meta, ...me(s) } })));
       if (how === 'back') {
         step.current = back;
         scrollTo(0, left.current.get(back) ?? 0);

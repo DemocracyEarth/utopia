@@ -17,6 +17,9 @@ if (env.UTOPIA_ADMIN_TOKEN && env.UTOPIA_ADMIN_TOKEN.length < 32 && env.UTOPIA_D
 const trustProxy = env.UTOPIA_TRUST_PROXY ? Number(env.UTOPIA_TRUST_PROXY) : undefined;
 if (trustProxy !== undefined && !(Number.isInteger(trustProxy) && trustProxy >= 1 && trustProxy <= 5))
   fail('UTOPIA_TRUST_PROXY is the exact number of proxies in front of the square, from 1 to 5.');
+// Opening the door is said in one exact way: a typo must neither open a square nor leave it closed without a word.
+if (env.UTOPIA_OPEN && !['0', '1'].includes(env.UTOPIA_OPEN))
+  fail('UTOPIA_OPEN is 1 to let anyone join, or 0 to ask for an invite code.');
 // One line, not a stack trace: a wrong network list, or test data in a square for real money.
 const square = await startSquare({
   port: Number(env.PORT ?? 4400),
@@ -31,9 +34,10 @@ const square = await startSquare({
   adminToken: env.UTOPIA_ADMIN_TOKEN,
   trustProxy,
   maxConnections: env.UTOPIA_MAX_CONNECTIONS ? Number(env.UTOPIA_MAX_CONNECTIONS) : undefined,
+  open: env.UTOPIA_OPEN === '1',
   invites: (env.UTOPIA_INVITES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
 }).catch((e: Error) => fail(e.message));
-console.log(`The square is up at ${square.url} (MCP connector: ${square.url}/mcp), with ${isReal(square.ctx.cfg.networks) ? 'real money' : 'test coins'} on ${square.ctx.cfg.networks.map((n) => n.name).join(', ')}.`);
+console.log(`The square is up at ${square.url} (MCP connector: ${square.url}/mcp), with ${isReal(square.ctx.cfg.networks) ? 'real money' : 'test coins'} on ${square.ctx.cfg.networks.map((n) => n.name).join(', ')}. ${square.ctx.cfg.open ? 'Anyone can join' : 'Joining takes an invite code'}.`);
 for (const sig of ['SIGINT', 'SIGTERM'] as const)
   process.on(sig, () => {
     void square.close().then(() => process.exit(0));

@@ -265,6 +265,23 @@ create table if not exists votes (
   primary key (person_id, target_kind, target_id)
 );
 
+-- What people reported to the moderators, who alone see it (server/src/reports.ts). `target_human_id`: whose it is.
+create table if not exists reports (
+  id bigint generated always as identity primary key,
+  human_id text not null references humans(id),
+  target_kind text not null check (target_kind in ('post', 'reply', 'person', 'agent')),
+  target_id text not null,
+  target_human_id text not null references humans(id),
+  rule text not null,
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  closed_at timestamptz,
+  closed_by text,
+  outcome text check (outcome in ('left', 'removed', 'suspended', 'dropped'))
+);
+-- One that waits per person and thing.
+create unique index if not exists reports_open on reports (human_id, target_kind, target_id) where closed_at is null;
+
 create table if not exists jobs (
   id text primary key,
   post_id text references posts(id),

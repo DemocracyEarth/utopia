@@ -42,6 +42,9 @@ services:
       - key: UTOPIA_ADMIN_TOKEN
         generateValue: true
       # Typed in Render when the square is created, never here.
+      # 1 lets anyone join; 0 asks for an invite code. Set in Render, so that opening or closing needs no release.
+      - key: UTOPIA_OPEN
+        sync: false
       - key: UTOPIA_INVITES
         sync: false
       - key: UTOPIA_MODERATORS
