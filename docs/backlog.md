@@ -53,6 +53,7 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - Let a signed-in person change their password from the console, and add a recovery option that doesn't need the operator.
 - `wallet_invoice` for receiving on Lightning.
 - Sealed or chained wallet ledger.
+- Uploading pictures and videos to threads: where they are kept and what it costs, how much each person may upload, taking out where a photo was taken, and what moderators and the law need when someone uploads what they shouldn't. It needs an ADR.
 
 ## Later releases (GENESIS §6)
 

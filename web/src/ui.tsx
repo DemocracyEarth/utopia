@@ -3,8 +3,8 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type CSS
 import { PLATFORMS, coinMark, networkMark } from './brands.ts';
 import { FIGURE, HASH, ICON, ROOM_PICS, TILE, pictureFills, picturePaths, shapePath } from './marks.ts';
 import { joinLine } from './lines.ts';
+import { parse, type Block, type Inline } from './markdown.ts';
 import { onward } from './lists.ts';
-import { asTag, HASHTAG } from './tags.ts';
 import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, Who } from './types.ts';
 
 // ---------- The app's actions, provided by the client (no-ops while rendering on the server) ----------
@@ -367,33 +367,48 @@ export function Section({ title, children, id, more }: { title: ReactNode; child
   );
 }
 
-const LINKS = new RegExp(`(https?:\\/\\/[^\\s<>()]+[^\\s<>().,;:!?'"])|@([a-z0-9_]{2,20}(?:\\/[a-z0-9_-]{2,24})?)|${HASHTAG}|\\bj\\/([0-9a-z]{10})\\b`, 'gu');
+const UGC = { rel: 'nofollow ugc noopener noreferrer', target: '_blank' };
+const words = (of: Inline[]): ReactNode => of.map((x, i) => {
+  switch (x.t) {
+    case 'text': return x.s;
+    case 'code': return <code key={i}>{x.s}</code>;
+    // Its words may say one site and lead to another, so where it leads is always said. Pictures aren't loaded: whoever
+    // hosts one would learn who reads the page, and could change it later.
+    case 'link': return <span key={i}><a href={x.href} title={x.href} {...UGC}>{x.picture && 'Picture: '}{x.of.length ? words(x.of) : 'open it'}</a> <span className="md-site">({x.site})</span></span>;
+    case 'url': return <a key={i} href={x.href} {...UGC}>{x.href}</a>;
+    case 'name': return <a key={i} href={'/@' + x.s}>@{x.s}</a>;
+    case 'room': return <a key={i} href={'/r/' + x.room}>#{x.s}</a>;
+    case 'job': return <a key={i} href={'/j/' + x.id}>j/{x.id}</a>;
+    case 'em': return <em key={i}>{words(x.of)}</em>;
+    case 'strong': return <strong key={i}>{words(x.of)}</strong>;
+    case 'del': return <del key={i}>{words(x.of)}</del>;
+  }
+});
+const written = (of: Block[]): ReactNode => of.map((b, i) => {
+  switch (b.t) {
+    case 'p': return <p key={i}>{words(b.of)}</p>;
+    case 'h': return b.level < 3 ? <h3 key={i}>{words(b.of)}</h3> : <h4 key={i}>{words(b.of)}</h4>; // the page's own titles stay above
+    case 'pre': return <div key={i} className="md-pre">{b.label && <span className="small">{b.label}</span>}<pre tabIndex={0}><code>{b.s}</code></pre></div>;
+    case 'hr': return <hr key={i} />;
+    case 'quote': return <blockquote key={i}>{written(b.of)}</blockquote>;
+    case 'list': {
+      const items = b.items.map((x, k) => <li key={k} value={x.n}>{written(x.of)}</li>);
+      return b.items[0]!.n === undefined ? <ul key={i}>{items}</ul> : <ol key={i}>{items}</ol>;
+    }
+    case 'table': return (
+      <div key={i} className="md-table" tabIndex={0}>
+        <table>
+          <thead><tr>{b.head.map((c, k) => <th key={k} scope="col">{words(c)}</th>)}</tr></thead>
+          <tbody>{b.rows.map((r, k) => <tr key={k}>{r.map((c, j) => <td key={j}>{words(c)}</td>)}</tr>)}</tbody>
+        </table>
+      </div>
+    );
+  }
+});
 
-/** Plain text with links: URLs, @names, #rooms and j/<job> become links. Nothing else is interpreted. */
+/** What someone wrote, with its Markdown; URLs, @names, #rooms and j/<job> become links. It is never read as HTML. */
 export function Text({ text, className }: { text: string; className?: string }) {
-  const paras = text.split(/\n{2,}/);
-  return (
-    <div className={className}>
-      {paras.map((p, i) => {
-        const out: ReactNode[] = [];
-        let last = 0;
-        for (const m of p.matchAll(LINKS)) {
-          const at = m.index ?? 0, room = m[4] && asTag(m[4]);
-          if (m[4] && !room) continue;
-          if (m[3] !== undefined) {
-            out.push(p.slice(last, at) + m[3]);
-          } else out.push(p.slice(last, at));
-          if (m[1]) out.push(<a key={at} href={m[1]} rel="nofollow ugc noopener noreferrer" target="_blank">{m[1]}</a>);
-          else if (m[2]) out.push(<a key={at} href={'/@' + m[2]}>@{m[2]}</a>);
-          else if (room) out.push(<a key={at} href={'/r/' + room}>#{m[4]}</a>);
-          else if (m[5]) out.push(<a key={at} href={'/j/' + m[5]}>j/{m[5]}</a>);
-          last = at + m[0].length;
-        }
-        out.push(p.slice(last));
-        return <p key={i}>{out}</p>;
-      })}
-    </div>
-  );
+  return <div className={'md' + (className ? ' ' + className : '')}>{written(parse(text))}</div>;
 }
 
 // ---------- Votes: one per person ----------
