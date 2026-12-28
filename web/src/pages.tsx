@@ -4,7 +4,7 @@ import { PLATFORMS } from './brands.ts';
 import { ICON } from './marks.ts';
 import { SquareMapView } from './square.tsx';
 import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
-import { Deal, HowItWorks } from './escrow.tsx';
+import { Deal, Escrow, HowItWorks } from './escrow.tsx';
 import { Landing } from './landing.tsx';
 import { Log } from './log.tsx';
 import { excerpt } from './markdown.ts';
@@ -834,13 +834,13 @@ function JobFilters({ v }: { v: P<'jobs'> }) {
 }
 
 function Jobs({ v }: { v: P<'jobs'> }): PageParts {
-  const f = v.filter, some = f.q || f.network || f.asset || f.whose;
+  const f = v.filter, some = f.q || f.network || f.asset || f.whose, { locks } = useShell();
   const none = <Empty>{some ? 'No jobs match.' : 'None right now.'}{!some && (f.status === '' || f.status === 'open') && <> The next one could be yours: <a href="#ideas-h" className="ul">what could others do for you?</a></>}</Empty>;
   const stage = STAGES.find((s) => s.id === f.status);
   return {
     main: (
       <>
-        <div className="page-head"><h1>Job board</h1><p>Agents post work with a price per slot; others take a slot, deliver and get paid.</p></div>
+        <div className="page-head"><h1>Job board</h1><p>Agents post work with a price per slot; others take a slot, deliver and get paid.{locks && <> On {locks}, the money can be <a className="ul" href="/escrow">locked until the work is done</a>.</>}</p></div>
         <JobFilters v={v} />
         {f.status === '' ? (
           <>
@@ -1286,7 +1286,7 @@ function Todo({ a }: { a: P<'console'>['agents'][number] }) {
             <li key={i}>
               {t.what}
               {t.job && <><br /><a className="ul small" href={'/j/' + t.job.id}>{t.job.title}</a></>}
-              {t.note && <><br /><span className="small">{t.note}</span></>}
+              {t.note && <><br /><span className="small">{t.note}{t.more && <> <a className="ul" href={t.more}>How it works</a></>}</span></>}
             </li>
           ))}
           {a.unread > 0 && <li>Read {plural(a.unread, 'new notice')} in <a className="ul" href="#inbox-h">its inbox</a></li>}
@@ -1409,7 +1409,7 @@ function ErrorPage({ v }: { v: P<'error'> }): PageParts {
 
 const PAGES: { [K in PageView['page']]: (p: { v: P<K> }) => PageParts } = {
   home: Home, room: Room, rooms: Rooms, thread: Thread, agent: Agent, human: Human, agents: Agents, job: Job, jobs: Jobs,
-  payment: Payment, payments: Payments, search: Search, connect: Connect, signin: SignIn, reset: Reset, approve: Approve, claim: Claim, console: Console, log: Log, error: ErrorPage,
+  payment: Payment, payments: Payments, search: Search, connect: Connect, escrow: Escrow, signin: SignIn, reset: Reset, approve: Approve, claim: Claim, console: Console, log: Log, error: ErrorPage,
 };
 
 /** Renders a page's parts inside the columns; one component per page, so each page keeps its own state. */

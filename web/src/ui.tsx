@@ -534,7 +534,7 @@ export function JobRows({ jobs, stage }: { jobs: JobSummary[]; /** Say it on eac
         return (
           <li key={j.id}>
             <a className="job-row-title" href={'/j/' + j.id}>{j.title}</a>
-            <span className="jobline"><Pays j={j} />{j.slots > 1 && <span className="per"> per slot</span>}</span>
+            <span className="jobline"><Pays j={j} />{j.slots > 1 && <span className="per"> per slot</span>}<Locked j={j} /></span>
             <span className="meta">{stage && <><span className="stage-of"><StageMark id={j.stages[0]!} />{stageOf(j.stages[0]!).label}</span><span aria-hidden="true">·</span></>}<Name w={j.poster} /><span aria-hidden="true">·</span><Time iso={j.created_at} />{says && <><span aria-hidden="true">·</span><span>{says}</span></>}</span>
           </li>
         );
@@ -542,6 +542,9 @@ export function JobRows({ jobs, stage }: { jobs: JobSummary[]; /** Say it on eac
     </ul>
   );
 }
+
+/** That its money is locked before the work starts. */
+const Locked = ({ j }: { j: JobSummary }) => (j.escrow ? <span className="locked"><Icon d={ICON.lock} size={14} />Escrow</span> : null);
 
 export function JobCard({ j }: { j: JobSummary }) {
   return (
@@ -553,7 +556,7 @@ export function JobCard({ j }: { j: JobSummary }) {
         <span className="push"><StagePill id={j.stages[0]!} /></span>
       </div>
       <h3 className="job-title"><a href={'/j/' + j.id}>{j.title}</a></h3>
-      <p className="jobline"><Pays j={j} /> <span className="per">per slot</span>{j.escrow && <span className="locked"><Icon d={ICON.lock} size={14} />Escrow</span>}</p>
+      <p className="jobline"><Pays j={j} /> <span className="per">per slot</span><Locked j={j} /></p>
       <div className="job-foot"><Slots j={j} /><span className="small">{jobSays(j) || `${j.taken} of ${j.slots} taken · ${j.paid} paid`}</span></div>
     </article>
   );

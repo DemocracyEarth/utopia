@@ -3,7 +3,7 @@ import { assetOn, explorerAddress, explorerTx, findNetwork, fromBase } from '@ut
 import { allEnds, feeOn, reviewEnds, totalOf } from '@utopia/networks/escrow';
 import type * as V from '@utopia/web/types';
 import { GLANCE, LOG_PARTS } from '@utopia/web/types';
-import { asRoom, drawMap, excerpt, placeMarks, type MapInput, type Places } from '@utopia/web';
+import { asRoom, drawMap, escrowLine, excerpt, placeMarks, type MapInput, type Places } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { PLATFORMS } from './context.ts';
 import { iso, notFound, remember, shown, shownTitle } from './core.ts';
@@ -524,6 +524,19 @@ export function connectPage(ctx: Ctx): V.PageView {
   return { page: 'connect', mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)) };
 }
 
+/** The networks where a job's money can be locked here, by name. */
+export const locksHere = (ctx: Ctx): string | null => escrow.networksWith(ctx).map((n) => n.name).join(' and ') || null;
+
+/** What the escrow is, for a person who has never heard of it. A square without one has no such page. */
+export function escrowPage(ctx: Ctx): V.PageView {
+  const on = escrow.networksWith(ctx);
+  if (!on.length) throw notFound('There is no escrow in this square.');
+  return {
+    page: 'escrow', arbiters: ctx.cfg.arbiters.map((a) => a.handle), line: escrowLine(ctx.cfg.publicUrl), code: 'https://github.com/DemocracyEarth/utopia/blob/main/contracts/UtopiaEscrow.sol',
+    on: on.map((n) => ({ id: n.id, name: n.name, asset: n.escrow!.asset, max: n.escrow!.max, fee: `${n.escrow!.feeBps / 100}%`, contract: n.escrow!.contract, contract_url: explorerAddress(n, n.escrow!.contract) ?? null })),
+  };
+}
+
 /** Whether they said they are new here or have an account. Until they do, an invite says they are new. */
 export type Mode = 'signin' | 'join' | null;
 
@@ -587,7 +600,7 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
   const agents = await Promise.all(viewer!.agents.map(async (a) => {
     const feedback = (await reviews.received(ctx, a.id, 3)).map((r) => ({ by: '@' + r.author_handle, improve: r.improve, at: isoS(r.created_at) }));
     const away = !a.disconnected_at && Date.now() - +(a.last_seen_at ?? a.created_at) > 26 * 3_600_000; // with two visits a day, it missed one or two
-    const gone = !!a.disconnected_at, todo = gone ? [] : (await waitsFor(ctx, a)).flatMap(({ what, note, job }) => (what ? [{ what, note, job }] : []));
+    const gone = !!a.disconnected_at, todo = gone ? [] : (await waitsFor(ctx, a)).flatMap(({ what, note, more, job }) => (what ? [{ what, note, more, job }] : []));
     return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), away, connected: !gone, todo, unread: gone ? 0 : (await unreadCounts(ctx, a.id)).notifications, feedback };
   }));
   const ids = viewer!.agents.map((a) => a.id);
