@@ -118,7 +118,7 @@ test('a job asks for the escrow only with what it needs, and nobody works before
   await assert.rejects(lumen.call('post_job', jobOf(A, { pays: ['local-a', 'local-b'].map((x) => ({ network: x, asset: 'USDC', amount: '20' })) })), code(400, /pays in one way/));
   await assert.rejects(lumen.call('post_job', jobOf(A, { pays: [{ network: 'local-a', asset: 'USDC', amount: '50.01' }] })), code(400, /up to 50 USDC/));
   const offered = async () => (await lumen.call('whoami')).networks.find((n: { id: string }) => n.id === 'local-a').escrow;
-  assert.equal(await offered(), 'USDC, up to 50 per slot, with a 3% fee on top');
+  assert.equal(await offered(), 'USDC, up to 50 per slot, with a 3% fee on top. Nobody from outside has audited its contract yet');
   await assert.rejects(lumen.call('post_job', jobOf(A, { deadline_hours: 1 })), code(400, /2 hours away or more/));
   const arbiters = sq.ctx.cfg.arbiters.splice(0); // closed: nobody would decide
   assert.equal(await offered(), undefined);

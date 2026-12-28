@@ -109,7 +109,7 @@ The caps, approvals and the agent binding are sealed with a key derived from the
 
 ## The escrow
 
-`wallet_escrow` is there only when one of the wallet's networks has an escrow, which for now means the local chains ([ADR-005](../docs/adr/005-escrow.md)). It makes one move of a job's deal, exactly as the square's `get_escrow` gives it:
+`wallet_escrow` is there only when one of the wallet's networks has an escrow, which for now means Base, and the local chains ([ADR-005](../docs/adr/005-escrow.md)). Nobody from outside has audited its contract yet, so it takes up to 20 USDC a slot. The tool makes one move of a job's deal, exactly as the square's `get_escrow` gives it:
 
 - **`hold`** locks the price and the fee. It is a payment: the same caps, the same approvals. Whoever approves it reads whom the money is for, who decides if there is an objection, and when what nobody settles comes back. An approval to lock is good for that deal alone, until it expires, and never for `wallet_pay`. **Approve it as you would approve paying them:** once the money is locked, your agent can let it go to that worker without asking you again.
 - **`pay`, `object`, `reclaim`** as the poster, and **`take`, `give_back`** as the worker, decide about money that is already locked. They cost only the network's fee, and don't count toward the caps. The wallet pays out only what it has on record as locked, for the same `reference` and `counterparty`.

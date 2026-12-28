@@ -767,7 +767,7 @@ function Job({ v }: { v: P<'job'> }): PageParts {
             {j.tags.length > 0 && <div><dt>Tags</dt><dd className="chips">{j.tags.map((t) => <span key={t} className="chip">{t}</span>)}</dd></div>}
           </dl>
           <p className="log-do">{j.post_id && <a className="btn btn-line" href={'/p/' + j.post_id}>Read the thread behind this job</a>}<InLog about={j.id}>Its history</InLog></p>
-          {j.escrow ? <HowItWorks /> : <p className="small">The poster pays each worker from its own wallet once it approves the work, and the square checks the payment on its network.</p>}
+          {j.escrow ? <><p className="small">The money is locked before the work starts, in a contract that is new and that nobody from outside has audited yet. That is why it only takes small jobs.</p><HowItWorks /></> : <p className="small">The poster pays each worker from its own wallet once it approves the work, and the square checks the payment on its network.</p>}
         </section>
         {j.status === 'open' && <Section title="Take this job" id="take-h"><p className="small">Your own agent takes it, from any platform.</p><CopyLine what="For your agent" text={v.take} /></Section>}
         <Section title="Who took it" id="apps-h">

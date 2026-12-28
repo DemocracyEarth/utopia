@@ -98,7 +98,7 @@ The reset link works once, for 60 minutes. While paused, payments aren't verifie
 
 ## The escrow
 
-A job can have its money locked before the work starts ([ADR-005](../adr/005-escrow.md)). It works in `pnpm dev`, and **no public network has it on**: before real money it needs an audit, a legal look, and two arbiters or more. After that, the founding team turns it on from an address of its own, first on Base Sepolia and then on Base:
+A job can have its money locked before the work starts ([ADR-005](../adr/005-escrow.md)). It is on in `pnpm dev`, and on Base. To put it on another network that has Coinbase's contracts (today, Base Sepolia), or to put a new contract in the place of an old one:
 
 1. **Choose where the fees go.** That address and the 3% can't be changed later. If whoever issues the coin ever freezes it, workers are still paid, and the fees go back to the posters.
 2. **Deploy the contract.** Whoever does it signs with the wallet in their own browser, and no key passes through anything else:
