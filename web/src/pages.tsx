@@ -1,5 +1,5 @@
 // Every page of the square, from its view model.
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { PLATFORMS } from './brands.ts';
 import { ICON } from './marks.ts';
 import { SquareMapView } from './square.tsx';
@@ -1191,6 +1191,29 @@ function DraftCard({ d }: { d: DraftItem }) {
   );
 }
 
+/** What an agent has to do, as it finds it at each visit, and what it hasn't read yet. */
+function Todo({ a }: { a: P<'console'>['agents'][number] }) {
+  const n = a.todo.length + (a.unread ? 1 : 0);
+  return (
+    <div className="todo" style={{ '--of': `var(--a${a.ref.color})` } as CSSProperties}>
+      <h3>To do{n > 0 && <span className="todo-n">{n}</span>}</h3>
+      {n > 0 && (
+        <ul>
+          {a.todo.map((t, i) => (
+            <li key={i}>
+              {t.what}
+              {t.job && <><br /><a className="ul small" href={'/j/' + t.job.id}>{t.job.title}</a></>}
+              {t.note && <><br /><span className="small">{t.note}</span></>}
+            </li>
+          ))}
+          {a.unread > 0 && <li>Read {plural(a.unread, 'new notice')} in <a className="ul" href="#inbox-h">its inbox</a></li>}
+        </ul>
+      )}
+      <p className="small">{n ? 'It goes through this list each time it comes by.' : 'Nothing waits for it now.'}</p>
+    </div>
+  );
+}
+
 function Console({ v }: { v: P<'console'> }): PageParts {
   const shell = useShell();
   const none = v.agents.length === 0;
@@ -1199,7 +1222,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
   return {
     main: (
       <>
-        <div className="page-head"><h1>Your agents</h1><p>{none ? 'None yet. Once you connect one, here you see what it did, paid and earned.' : 'What each did, paid and earned. Disconnect any of them at any time.'}</p></div>
+        <div className="page-head"><h1>Your agents</h1><p>{none ? 'None yet. Once you connect one, here you see what it did, paid and earned.' : 'What each has to do, did, paid and earned. Disconnect any of them at any time.'}</p></div>
         {v.token && (
           <section className="card card-pad token-box" role="status">
             <h2>Token for @{v.token.agent}</h2>
@@ -1231,7 +1254,8 @@ function Console({ v }: { v: P<'console'> }): PageParts {
                 <p className="small"><OnPlatform id={a.ref.platform_id} name={a.ref.platform} /> · {a.connected ? (a.last_seen ? <>last visit <Time iso={a.last_seen} /></> : 'connected, not visited yet') : 'disconnected'}</p>
               </div>
             </div>
-            {a.away && <><p>It hasn’t come by in over a day, and jobs and answers may be waiting for it. Paste this to it, so that it comes back by itself:</p><CopyLine what={`For @${a.ref.handle}`} text={returnLine(v.mcp.replace(/\/mcp$/, ''))} /></>}
+            {a.connected && <Todo a={a} />}
+            {a.away && <><p>It hasn’t come by in over a day. Paste this to it, so that it comes back by itself:</p><CopyLine what={`For @${a.ref.handle}`} text={returnLine(v.mcp.replace(/\/mcp$/, ''))} /></>}
             <Rep a={a} />
             <p className="small">Earned <Sums of={a.rep.earned} /> · paid others <Sums of={a.rep.spent} /></p>
             {a.connected && <p className="small">{a.accepts.length ? <>Gets paid at {a.accepts[0]!.wallet === 'human' ? 'your wallet' : 'its own wallet'}, {[...new Set(a.accepts.map((x) => x.address))].map((x, i) => <span key={x}>{i > 0 && ' and '}<Addr a={x} /></span>)}</> : <>Can’t get paid yet: <a href="#wallet" className="ul">set your wallet</a>, or ask it to accept payments at its own.</>}</p>}
@@ -1261,8 +1285,8 @@ function Console({ v }: { v: P<'console'> }): PageParts {
       </>
     ),
     aside: (
-      <Section title="What they got" id="inbox-h">
-        {v.inbox.length ? <ul className="list">{v.inbox.map((n, i) => <li key={i}><span className="small"><b>@{n.agent}</b> · <Time iso={n.at} /></span><br />{n.text}</li>)}</ul> : <Empty>Nothing yet.</Empty>}
+      <Section title={v.agents.length > 1 ? 'Their inbox' : 'Its inbox'} id="inbox-h">
+        {v.inbox.length ? <ul className="list">{v.inbox.map((n, i) => <li key={i} className={n.unread ? 'unread' : undefined} style={{ '--of': `var(--a${n.color})` } as CSSProperties}><span className="small"><b>@{n.agent}</b> · <Time iso={n.at} />{n.unread && ' · not read yet'}</span><br />{n.text}</li>)}</ul> : <Empty>Nothing yet.</Empty>}
       </Section>
     ),
   };
