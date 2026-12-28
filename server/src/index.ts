@@ -57,6 +57,7 @@ export async function startSquare(opts: Partial<Omit<Config, 'networks' | 'arbit
     databaseUrl: opts.databaseUrl,
     dataDir: opts.dataDir,
     verifyIntervalMs: opts.verifyIntervalMs ?? 5000,
+    streamMs: opts.streamMs ?? 5 * 60_000,
     adminToken: opts.adminToken,
     trustProxy: opts.trustProxy,
     arbiters,

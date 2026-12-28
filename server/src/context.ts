@@ -13,6 +13,7 @@ export interface Config {
   databaseUrl?: string;
   dataDir?: string;
   verifyIntervalMs: number;
+  streamMs: number; // about how long a page's live stream lasts, until its browser starts another
   adminToken?: string; // for invite codes; unset: no admin API
   trustProxy?: number; // proxies in front of the square, exactly; unset: none
   arbiters: Arbiter[]; // who decides about money in the escrow when its two sides don't agree, the first choice first

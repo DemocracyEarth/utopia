@@ -52,10 +52,13 @@ async function arbiterFor(ctx: Ctx, sides: { human: string; address?: string }[]
   return null;
 }
 
+/** The networks where a job's money can be locked, if there is somebody to decide. */
+export const networksWith = (ctx: Ctx): NetworkDef[] => (ctx.cfg.arbiters.length ? ctx.cfg.networks.filter((n) => n.escrow) : []);
+
 /** The networks where a job of this person's agents, or one they take, can go through the escrow: somebody has to be able to
  *  decide between them and the other side, whoever that is. */
 export const openTo = async (ctx: Ctx, human: string): Promise<NetworkDef[]> => {
-  const nets = ctx.cfg.networks.filter((n) => n.escrow);
+  const nets = networksWith(ctx);
   return nets.length && (await arbiterFor(ctx, [{ human }])) ? nets : [];
 };
 

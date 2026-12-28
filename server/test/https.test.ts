@@ -49,42 +49,55 @@ test('the session cookie is __Host- prefixed and Secure over HTTPS, and only tha
   assert.notEqual(await me('utopia_session'), 200, 'an unprefixed cookie, as a subdomain could plant, is ignored');
 });
 
-test('one address can hold only a few live event streams open at once', async () => {
-  const open: AbortController[] = [];
-  try {
-    for (let i = 0; i < 8; i++) {
-      const c = new AbortController();
-      open.push(c);
-      assert.equal((await fetch(local + '/events', { signal: c.signal })).status, 200);
-    }
-    assert.equal((await fetch(local + '/events')).status, 429);
-  } finally {
-    for (const c of open) c.abort();
-  }
+const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Opens a live event stream. `said`: all it said, once the square ended it, or null while it goes on. */
+async function live(url: string, headers: Record<string, string> = {}) {
+  const c = new AbortController(), res = await fetch(url, { signal: c.signal, headers });
+  assert.equal(res.status, 200);
+  const all = res.text().catch(() => 'it left');
+  return { said: () => Promise.race([all, nap(60).then(() => null)]), leave: () => c.abort() };
+}
+
+test('one address can hold only a few live event streams open at once: one more takes the place of the oldest', async () => {
+  const open = [];
+  for (let i = 0; i < 9; i++) open.push(await live(local + '/events'));
+  assert.equal(await open[0]!.said(), 'retry: 5000\n\nretry: 60000\n\n', 'it is told to come back later');
+  assert.equal(await open[1]!.said(), null);
   // Closed streams free their places.
-  await new Promise((r) => setTimeout(r, 100));
-  const c = new AbortController();
-  assert.equal((await fetch(local + '/events', { signal: c.signal })).status, 200);
-  c.abort();
+  open[8]!.leave();
+  await nap(100);
+  open.push(await live(local + '/events'));
+  assert.equal(await open[1]!.said(), null);
+  for (const o of open) o.leave();
+});
+
+test('a live event stream ends by itself after a while, since a proxy may not say that a visitor left', async () => {
+  const brief = await startTestSquare({ port: 0, verifyIntervalMs: 60_000, streamMs: 500 }), before = brief.ctx.bus.listenerCount('live');
+  try {
+    const one = await live(brief.url + '/events');
+    assert.equal(await one.said(), null);
+    await nap(700);
+    assert.equal(await one.said(), 'retry: 5000\n\n', 'whoever is still there comes back at once');
+    assert.equal(brief.ctx.bus.listenerCount('live'), before, 'and nothing is left of it');
+  } finally {
+    await brief.close();
+  }
 });
 
 test('behind two proxies, as on Render through the domain, visitors count one by one and can’t claim another address', async () => {
   const behind = await startTestSquare({ port: 0, publicUrl: PUBLIC, trustProxy: 2, verifyIntervalMs: 60_000 });
-  const open: AbortController[] = [];
   // The chain measured there: whatever the client sent, the client, the first proxy; then the second one connects.
-  const stream = async (client: string, claimed = '') => {
-    const c = new AbortController();
-    open.push(c);
-    const headers = { 'x-forwarded-for': `${claimed}${client}, 104.23.0.1` };
-    return (await fetch(`http://127.0.0.1:${(behind.server.address() as AddressInfo).port}/events`, { signal: c.signal, headers })).status;
-  };
+  const at = `http://127.0.0.1:${(behind.server.address() as AddressInfo).port}/events`, open: Awaited<ReturnType<typeof live>>[] = [];
+  const stream = async (client: string, claimed = '') => void open.push(await live(at, { 'x-forwarded-for': `${claimed}${client}, 104.23.0.1` }));
   try {
-    for (let i = 0; i < 8; i++) assert.equal(await stream('198.51.100.7', `203.0.113.${i},`), 200);
-    assert.equal(await stream('198.51.100.7', '203.0.113.99,'), 429, 'a claimed address changes nothing');
-    assert.equal(await stream('198.51.100.8'), 200, 'the next visitor has their own count');
+    for (let i = 0; i < 8; i++) await stream('198.51.100.7', `203.0.113.${i},`);
+    await stream('198.51.100.8');
+    assert.equal(await open[0]!.said(), null, 'the next visitor has their own count');
+    await stream('198.51.100.7', '203.0.113.99,');
+    assert.match((await open[0]!.said())!, /retry: 60000/, 'a claimed address changes nothing');
     assert.ok(behind.server.keepAliveTimeout > plain.server.keepAliveTimeout, 'the proxy’s idle connections stay open');
   } finally {
-    for (const c of open) c.abort();
+    for (const o of open) o.leave();
     await behind.close();
   }
 });

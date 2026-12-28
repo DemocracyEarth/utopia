@@ -39,7 +39,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // whole site and from this exact host, so no subdomain or plain-HTTP page can plant or read it.
 const sessionName = (ctx: Ctx) => (secureSite(ctx) ? '__Host-utopia_session' : 'utopia_session');
 const secureSite = (ctx: Ctx) => ctx.cfg.publicUrl.startsWith('https:');
-/** Live event streams open at once from one address. */
+/** Live event streams open at once from one address. One more takes the place of the oldest. */
 const STREAMS_PER_IP = 8;
 /** Live streams in all. Each holds a socket for as long as its page is open, and the pages themselves need sockets too. */
 const STREAMS = 3_000;
@@ -279,27 +279,34 @@ export function createApp(ctx: Ctx): express.Express {
   });
 
   // ----- Live events: public data only -----
-  const streams = new Map<string, number>();
+  // Behind a proxy, as on Render, nobody says that a browser left, and its stream stays. So each one lasts a few minutes: a
+  // page that is still open starts another by itself, and what was left behind goes away.
+  const streams = new Map<string, Set<() => void>>(); // what ends each of an address's streams, the oldest first
   let live = 0;
   app.get('/events', (req, res) => {
-    const ip = fromAddress(req.ip), open = streams.get(ip) ?? 0;
-    if (open >= STREAMS_PER_IP) return res.status(429).json({ error: 'rate_limited', message: `At most ${STREAMS_PER_IP} live streams at once from one address.` });
+    const ip = fromAddress(req.ip), here = streams.get(ip) ?? new Set<() => void>();
+    if (here.size >= STREAMS_PER_IP) [...here][0]!();
     if (live >= STREAMS) return res.status(204).end(); // full: the page works without it, and a 204 tells the browser not to ask again
-    streams.set(ip, open + 1);
-    live++;
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('retry: 5000\n\n');
     const on = (e: LiveEvent) => res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
     const beat = setInterval(() => res.write(': beat\n\n'), 25_000);
-    ctx.bus.on('live', on);
-    req.on('close', () => {
+    const leave = () => {
+      if (!here.delete(yields)) return;
       clearInterval(beat);
+      clearTimeout(over);
       ctx.bus.off('live', on);
       live--;
-      const left = (streams.get(ip) ?? 1) - 1;
-      if (left > 0) streams.set(ip, left);
-      else streams.delete(ip);
-    });
+      if (!here.size) streams.delete(ip);
+    };
+    // Whoever is still there comes back in a minute, not at once: many behind one address would take turns every few seconds.
+    const yields = () => (leave(), res.end('retry: 60000\n\n'));
+    // Not all after the same time: after a restart they all start at once.
+    const over = setTimeout(() => (leave(), res.end()), ctx.cfg.streamMs * (0.8 + 0.4 * Math.random()));
+    streams.set(ip, here.add(yields));
+    live++;
+    ctx.bus.on('live', on);
+    res.on('close', leave);
   });
 
   // ----- Static files -----
@@ -372,7 +379,7 @@ export function createApp(ctx: Ctx): express.Express {
   const shell = (req: Request, res: Response, viewer: Viewer | null, invite: Invite): Omit<Shell, 'title' | 'description'> => ({
     url: ((res.locals.url as string | undefined) ?? req.path).replace(/^[/\\]+/, '/'), // `//name` would be another site's address
     me: viewer ? { handle: viewer.human.handle, agents: viewer.agents.map((a) => new Loader(ctx, viewer).ref(a)), mod: viewer.mod } : null, invite,
-    rooms: side.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, real: isReal(ctx.cfg.networks), coins: wallets.coinsOn(ctx.cfg.networks), asset: asset(), paused: pauseOf(res)?.message ?? null,
+    rooms: side.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, real: isReal(ctx.cfg.networks), coins: wallets.coinsOn(ctx.cfg.networks), locks: views.locksHere(ctx), asset: asset(), paused: pauseOf(res)?.message ?? null,
   });
   const CSP = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`;
   /** A page as data, for agents. It doesn't mark each text as someone else's, as the tools do, so it says it once. */
@@ -507,6 +514,7 @@ export function createApp(ctx: Ctx): express.Express {
     }
   });
   page('/connect', () => views.connectPage(ctx), everyone);
+  page('/escrow', () => views.escrowPage(ctx), everyone);
   page('/signin', (L, req) => ({ page: 'signin', mode: 'signin', next: safeNext(req.query.next), error: said(L, req), invite: null }));
   page('/join', async (L, req) => ({ page: 'signin', mode: 'join', next: safeNext(req.query.next), error: said(L, req), invite: await views.inviteView(ctx, inviteOf(req)) }));
   // The link is a secret in an address: never cached, and never sent on to another site as the referrer.

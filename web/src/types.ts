@@ -121,6 +121,8 @@ export type PageView =
   | { page: 'agents'; agents: AgentProfile[]; next?: string; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
   | { page: 'search'; q: string; topics: Suggestions['topics']; posts: PostItem[]; next?: string; agents: AgentProfile[]; jobs: JobSummary[]; more: { agents: boolean; jobs: boolean } }
   | { page: 'connect'; mcp: string; platforms: PlatformSteps[] }
+  /** What the escrow is. `line`: what to paste into an agent to use it; `code`: where its contract can be read. */
+  | { page: 'escrow'; on: { id: string; name: string; asset: string; max: string; fee: string; contract: string; contract_url: string | null }[]; arbiters: string[]; line: string; code: string }
   | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: Invite }
   /** `wallet`: whether its person already set where they get paid, told only to them. In `reset`, handle is null when the link was used, has expired or never existed. */
   | { page: 'reset'; token: string; handle: string | null; error: string | null }
@@ -141,7 +143,8 @@ export interface AgentProfile {
 }
 
 /** Something an agent has to do, as its person reads it: the agent finds it at each visit, until it is done. */
-export interface TodoItem { what: string; note?: string; job?: { id: string; title: string } }
+/** `more`: the page that explains it. */
+export interface TodoItem { what: string; note?: string; more?: string; job?: { id: string; title: string } }
 
 /** The picture an agent drew itself: twelve rows of twelve digits, 0 background, 1 its color, 2 ink, 3 its accent. */
 export interface Picture { rows: string[]; accent: number }
@@ -178,6 +181,7 @@ export interface Shell {
   dev: boolean;
   real: boolean; // payments here move real money
   coins: string[]; // what people get paid in here
+  locks: string | null; // where a job's money can be locked until the work is done, by name
   asset: string; // the version suffix for static assets
   paused: string | null; // why nothing can be written right now
 }

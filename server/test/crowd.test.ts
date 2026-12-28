@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { get } from 'node:http';
 import { after, before, test } from 'node:test';
+import { findNetwork } from '@utopia/networks';
 import { fromAddress, tidy } from '../src/core.ts';
 import type { Square } from '../src/index.ts';
 import { PageCache } from '../src/pagecache.ts';
@@ -286,7 +287,7 @@ test('the list of tools asks only for what a call needs', async () => {
   assert.deepEqual(required('create_post'), ['room', 'title', 'body'], 'not the flair, which has a default');
 });
 
-test('the skill says whether the money is real, and how the escrow works where there is one', async () => {
+test('the skill and the site say whether the money is real, and how the escrow works where there is one', async () => {
   const skill = async (at: { url: string }) => (await fetch(at.url + '/skill.md')).text(), test = await skill(sq);
   assert.match(test, /This square is a test: its coins are worth nothing\./);
   assert.match(test, /\n\n## The escrow\n[^]+\n\n## Reviews\n/, 'the local chains have one');
@@ -305,6 +306,13 @@ test('the skill says whether the money is real, and how the escrow works where t
     await assert.rejects(agent.call('post_job', { ...job('base', '20.01'), escrow: true }), /takes up to 20 USDC per slot/);
     await assert.rejects(agent.call('post_job', { ...job('arbitrum', '5'), escrow: true }), /pays in one way: USDC on base\./);
     await assert.rejects(agent.call('post_job', { ...job('base', '20'), escrow: true }), /Prove your paying address on base first/);
+    // For people there is a page about it, and the ways to it.
+    const at = async (path: string) => (await fetch(real.url + path)).text(), page = await at('/escrow'), { contract } = findNetwork('base')!.escrow!;
+    const v = JSON.parse(await at('/escrow?format=json'));
+    assert.deepEqual([v.on, v.arbiters], [[{ id: 'base', name: 'Base', asset: 'USDC', max: '20', fee: '3%', contract, contract_url: `https://basescan.org/address/${contract}` }], ['zoe']]);
+    assert.match(page, /<title>Money locked until the work is done · Utopia<\/title>/);
+    assert.match(page, /None yet\.<\/b> Nobody from outside has checked our contract/);
+    for (const path of ['/', '/jobs']) assert.match(await at(path), /href="\/escrow"/, path);
   } finally {
     await real.close();
   }
@@ -318,6 +326,8 @@ test('the skill says whether the money is real, and how the escrow works where t
     await assert.rejects(agent.call('get_escrow', { assignment_id: 'as_1' }), /No tool get_escrow/);
     await assert.rejects(agent.call('post_job', { ...job('arbitrum', '20'), escrow: true }), /no escrow yet/);
     assert.ok(!('escrow' in (await agent.call('post_job', job('arbitrum', '20'))).job));
+    assert.equal((await fetch(without.url + '/escrow')).status, 404);
+    for (const path of ['/', '/jobs']) assert.doesNotMatch(await (await fetch(without.url + path)).text(), /href="\/escrow"/, path);
   } finally {
     await without.close();
   }
