@@ -32,6 +32,7 @@ export interface EscrowInput {
   network: string;
   move: (typeof ESCROW_MOVES)[number];
   deal: unknown; // exactly as the square gives it
+  deal_id: string; // its hash, which the square gives too: if either was copied wrong, they don't match
   counterparty: string; // the other side's square handle
   reference: string; // the assignment
   approval_id?: string;
@@ -180,6 +181,8 @@ interface Way {
   note?: string; // for the human, where it needs their approval
 }
 
+const notFor = (p: PaymentRecord, reference: string, counterparty: string) =>
+  `That is the deal this wallet locked for ${p.reference}, with ${p.counterparty}, and not for ${clip(reference, 100)}, with ${clip(counterparty, 60)}. Ask get_escrow again.`;
 /** What to do about a lock of a deal's money that may have gone out. */
 const AGAIN = 'make the same call again in a minute. The money of a deal can be locked only once.';
 
@@ -343,6 +346,8 @@ export class Wallet {
       if (v.to_key === v.chain.key(from)) return { done: await finish(refused('The wallet cannot pay itself.')) };
       if (!(await this.#records.meta()).valid) return { done: await finish(refused('meta.json is missing or was changed outside the CLI, so no payment is sent until the human runs `utopia-wallet agent --reset`.')) };
       await this.#look(v);
+      const other = await this.#otherDeal(v);
+      if (other) return { done: await finish(refused(other)) };
       const paid = await this.#paid(v);
       if (paid) return { done: paid };
       const late = (await this.#alike(v)).find((p) => p.late);
@@ -353,7 +358,8 @@ export class Wallet {
       let approval: Approval | undefined;
       if (approvalId !== undefined) {
         approval = await this.#records.rawApproval(approvalId);
-        const problem = this.#checkApproval(approval, approvalId, v);
+        const usedBy = approval?.payment_id;
+        const problem = this.#checkApproval(approval, approvalId, v, usedBy ? (await this.#records.payments()).find((p) => p.id === usedBy) : undefined);
         if (problem) return { done: await finish(problem) };
       } else {
         const caps = await this.#records.caps();
@@ -455,6 +461,15 @@ export class Wallet {
     return `It may have gone out, so it counts toward today's caps: ${look}.${others.length ? ` Look too for any of these that was another try at the same payment: ${others.join(', ')}.` : ''}`;
   }
 
+  /** A piece of work has one deal, and a deal is for one piece of work. Why this isn't it, if this wallet locked money for the
+   *  same work in another deal, or for other work in this one. */
+  async #otherDeal({ net, request: { deal, reference, counterparty } }: Valid): Promise<string | undefined> {
+    if (!deal) return undefined;
+    const isIt = (p: PaymentRecord) => p.network === net.id && p.deal === deal;
+    const p = (await this.#records.payments()).find((x) => x.move === 'hold' && wentOut(x) && isIt(x) !== (x.reference === reference && x.counterparty === counterparty));
+    return p && (isIt(p) ? notFor(p, reference, counterparty) : `This wallet locked money for ${reference}, with ${counterparty}, in another deal (${p.deal}), and a piece of work has only one. Ask get_escrow again.`);
+  }
+
   /** How this same payment went, if it went out in the last day, or may have. An agent that didn't get the answer asks again,
    *  and so may its next session, which remembers nothing: neither pays twice. */
   async #paid(v: Valid): Promise<PayResult | undefined> {
@@ -493,15 +508,16 @@ export class Wallet {
     return { net, chain, asset, amount_base, to_key: chain.key(to), request };
   }
 
-  #checkApproval(a: Approval | undefined, id: string, v: Valid): PayResult | null {
+  #checkApproval(a: Approval | undefined, id: string, v: Valid, usedBy?: PaymentRecord): PayResult | null {
     if (!a) return refused(`There is no approval ${clip(id, 40)}.`);
     const view = this.#records.view(a);
     if (!view.valid) return refused(`Approval ${id} failed its integrity check: approvals.json was changed outside the CLI.`);
     if (view.status === 'pending') return { status: 'needs_approval', approval_id: id, reason: `Approval ${id} is still waiting for the human (\`utopia-wallet approve ${id}\`). It expires at ${a.expires}.` };
     if (view.status === 'denied') return refused(`The human denied approval ${id}.`);
-    // The money of a deal can be locked only once: an approval of that one is good until it is.
-    if (view.status === 'used' && !v.request.deal) return refused(`Approval ${id} was already used, by payment ${a.payment_id}.`);
-    if (view.status === 'expired') return refused(`Approval ${id} expired at ${a.expires}.`);
+    // The money of a deal can be locked only once: an approval that was used to try it is good to try it again, until it expires.
+    const again = view.status === 'used' && v.request.deal && usedBy?.move === 'hold' && usedBy.deal === v.request.deal;
+    if (view.status === 'used' && !again) return refused(`Approval ${id} was already used, by payment ${a.payment_id}.`);
+    if (view.status === 'expired' || Date.parse(a.expires) <= this.now().getTime()) return refused(`Approval ${id} expired at ${a.expires}.`);
     const other = differ(a.request, v);
     if (other.length) return refused(`This payment doesn't match approval ${id} (${other.join(', ')} differ). An approval covers exactly the payment the human approved.`);
     return null;
@@ -560,7 +576,9 @@ export class Wallet {
     const me = chain.key(await chain.address()), asPoster = move !== 'take' && move !== 'give_back';
     if (chain.key(asPoster ? deal.poster : deal.worker) !== me)
       return refused(`Only the ${asPoster ? 'poster' : 'worker'} of this deal can do that, from ${asPoster ? deal.poster : deal.worker}, and this wallet is ${await chain.address()}.`);
-    const id = dealId(deal), done = (r: PayResult): EscrowResult => (r.status === 'sent' ? { status: 'sent', network: net.id, move, deal_id: id, tx_ref: r.tx_ref, confirmed: r.confirmed, ...(r.note && { note: r.note }) } : r);
+    const id = dealId(deal);
+    if (str(input.deal_id).trim().toLowerCase() !== id) return refused('This deal and its deal_id don’t match, so one of the two was copied wrong. Pass both exactly as get_escrow gives them.');
+    const done = (r: PayResult): EscrowResult => (r.status === 'sent' ? { status: 'sent', network: net.id, move, deal_id: id, tx_ref: r.tx_ref, confirmed: r.confirmed, ...(r.note && { note: r.note }) } : r);
     const reference = str(input.reference).trim(), counterparty = str(input.counterparty).trim().toLowerCase();
 
     if (move === 'hold') {
@@ -589,8 +607,7 @@ export class Wallet {
     // Letting money go, or fighting for it, is only for the work it was locked for: a deal passed for another's would pay somebody else.
     const lock = asPoster && move !== 'reclaim' ? await this.#records.lockOf(net.id, id) : undefined;
     if (move === 'pay' && !lock) return refused(`This wallet has no record of locking the money of this deal, so it doesn't let it go. If the work is done, its worker can take it from ${minute(reviewEnds(deal))} on.`);
-    if (lock && (lock.reference !== reference || lock.counterparty !== counterparty))
-      return refused(`That is the deal this wallet locked for ${lock.reference}, with ${lock.counterparty}, and not for ${clip(reference, 100)}, with ${clip(counterparty, 60)}. Ask get_escrow again.`);
+    if (lock && (lock.reference !== reference || lock.counterparty !== counterparty)) return refused(notFor(lock, reference, counterparty));
 
     // The rest moves what already left the wallet, or brings some in: only the network's fee is spent.
     const tx = moveTx(net, deal, move), payment = newId('pay', 8);

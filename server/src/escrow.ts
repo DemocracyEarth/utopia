@@ -2,7 +2,6 @@
 // square never holds it or moves it. A contract does (contracts/UtopiaEscrow.sol), as the two sides and the arbiter tell it
 // from their own wallets. Here the square writes each deal, reads on its network how it stands, tells each side what it can
 // do and until when, and keeps the record. What it says of a deal is what two providers of that network both say.
-import { isDeepStrictEqual } from 'node:util';
 import { assetOn, displayAmount, explorerTx, findNetwork, fromBase, toBase, AmountError, type EscrowDef, type NetworkDef } from '@utopia/networks';
 import { allEnds, dealId, ESCROW_ABI, feeOn, holdToSign, infoOf, maxPrice, moveTx, paymentHash, reviewEnds, STATUS, totalOf, VAULT, VAULT_ABI, type Deal, type Move } from '@utopia/networks/escrow';
 import { erc20Abi, getAddress, getTypesForEIP712Domain, isAddress, parseEventLogs, serializeTypedData, type Hex } from 'viem';
@@ -14,7 +13,7 @@ import { assignment, job, refreshStatus, type AssignmentRow, type JobRow, type P
 import { acceptsOf, agentById, agentsOf, humanByHandle, paysFrom, type AgentRow, type HumanRow } from './people.ts';
 import { pauseState } from './pause.ts';
 import { checkPayment } from './payments.ts';
-import { askBoth } from './verify.ts';
+import { agreed, askAround, warn } from './verify.ts';
 
 export interface Arbiter { handle: string; address: string }
 export type DealState = 'waiting' | 'held' | 'objected' | 'closed' | 'expired';
@@ -163,38 +162,53 @@ interface Stands { state: DealState; paid: bigint; changed: bigint }
 /** Networks drop a block now and then, so a change counts once it has these many on top. */
 const DEEP = 10n;
 
-/** How these deals, all in one contract, stand on their network: null for one its two providers don't say the same of yet. */
+/** What time it is on a network: the middle of what its providers say and, on a real one, of what this computer does. One that
+ *  is stuck or lies can neither stop it nor push it. */
+export function timeOn(n: NetworkDef, said: { time: number }[]): number {
+  const times = [...said.map((x) => x.time), ...(n.local ? [] : [Date.now() / 1000])].sort((a, b) => a - b);
+  return times[(times.length - 1) >> 1]!;
+}
+
+/** How these deals, all in one contract, stand on their network: null for one that no two of its providers say the same of yet. */
 async function read(n: NetworkDef, deals: DealRow[]): Promise<{ now: number; stands: (Stands | null)[] } | null> {
   const address = n.escrow!.contract as Hex, ids = deals.map((d) => d.id as Hex);
-  const said = await askBoth(n, async (c) => {
+  const said = await askAround(n, async (c) => {
     const [block, states] = await Promise.all([c.getBlock(), c.readContract({ address, abi: ESCROW_ABI, functionName: 'states', args: [ids] })]);
-    return { time: Number(block.timestamp), number: block.number, states };
-  });
-  if (!said) return null;
-  const now = Math.min(...said.map((x) => x.time)), deep = (block: bigint) => n.local || said.every((x) => x.number >= block + DEEP);
+    return { time: Number(block.timestamp), states: states.map((s) => ({ ...s, deep: !!n.local || block.number >= s.changed + DEEP })) };
+  }, (xs) => Math.max(...xs.map((x) => x.time)) - timeOn(n, xs) < 120 && deals.every((_, i) => agreed(n, xs.map((x) => x.states[i]))));
+  const stands = deals.map((_, i) => agreed(n, said.map((x) => x.states[i]!)));
+  if (!agreed(n, said.map(() => true))) return null; // there aren't two that answer
+  const now = timeOn(n, said);
   clocks.set(n.id, now - Date.now() / 1000);
   return {
     now,
-    stands: deals.map((d, i) => {
-      const { status, paid, changed } = said[0]!.states[i]!;
-      if (!deep(changed) || said.some(({ states }) => states[i]!.status !== status || states[i]!.changed !== changed || states[i]!.paid !== paid)) return null;
-      return { state: status ? (STATUS[status] as DealState) : now > d.deal.start + 600 ? 'expired' : 'waiting', paid, changed };
-    }),
+    stands: stands.map((s, i) => (s?.deep ? { state: s.status ? (STATUS[s.status] as DealState) : now > deals[i]!.deal.start + 600 ? 'expired' : 'waiting', paid: s.paid, changed: s.changed } : null)),
   };
 }
+
+/** Since when each of these deals waits for its last change to be deep enough, and for two providers to say the same of it. That
+ *  takes a moment. If it takes longer, one of them is stuck or lies, and whoever runs the square should know. */
+const waits = new Map<string, number>();
 
 /** Reads these deals and carries what changed into the square. */
 async function look(ctx: Ctx, n: NetworkDef, deals: DealRow[]): Promise<void> {
   const seen = await read(n, deals);
+  if (!seen) return; // next time
   for (const [i, d] of deals.entries()) {
-    const s = seen?.stands[i];
-    if (!s) continue; // next time
+    const s = seen.stands[i];
+    let told = !!s;
     try {
-      if (RANK[s.state] > RANK[d.state]) await change(ctx, n, d, s.state, s);
-      else if (seen.now >= allEnds(d.deal) && d.state !== 'waiting' && (await reclaimed(n, d))) await change(ctx, n, d, 'closed', null);
-      else if (RANK[s.state] === RANK[d.state]) await remind(ctx, d, seen.now);
+      if (s && RANK[s.state] > RANK[d.state]) told = await change(ctx, n, d, s.state, s);
+      else if (s && seen.now >= allEnds(d.deal) && d.state !== 'waiting' && (await reclaimed(n, d))) await change(ctx, n, d, 'closed', null);
+      else if (s && RANK[s.state] === RANK[d.state]) await remind(ctx, d, seen.now);
     } catch (e) {
       console.error(`escrow ${d.assignment_id}:`, e); // the rest go on, and this one is looked at again next time
+    }
+    if (told) waits.delete(d.id);
+    else {
+      const since = waits.get(d.id) ?? Date.now();
+      waits.set(d.id, since);
+      if (Date.now() - since >= (n.local ? 0 : 600_000)) warn(n, `its RPCs don't say the same of the deal of ${d.assignment_id}, so one of them is stuck or lies, and another would settle it (UTOPIA_RPC_${n.id.toUpperCase().replace(/-/g, '_')})`);
     }
   }
 }
@@ -202,31 +216,35 @@ async function look(ctx: Ctx, n: NetworkDef, deals: DealRow[]): Promise<void> {
 /** Whether the poster took the money back straight from Coinbase's contract, which ours doesn't hear of. */
 async function reclaimed(n: NetworkDef, d: DealRow): Promise<boolean> {
   const hash = paymentHash(n, infoOf(n, d.deal));
-  const said = await askBoth(n, async (c) => c.readContract({ address: VAULT, abi: VAULT_ABI, functionName: 'paymentState', args: [hash], blockNumber: (await c.getBlockNumber({ cacheTime: 0 })) - (n.local ? 0n : DEEP) }));
-  return !!said && said.every(([locked, left]) => locked && left === 0n);
+  const said = await askAround(n, async (c) => {
+    const [locked, left] = await c.readContract({ address: VAULT, abi: VAULT_ABI, functionName: 'paymentState', args: [hash], blockNumber: (await c.getBlockNumber({ cacheTime: 0 })) - (n.local ? 0n : DEEP) });
+    return locked && left === 0n;
+  });
+  return agreed(n, said) === true;
 }
 
 /** The transaction that took a deal where it is, who sent it, and the transfer to the worker in it, if there is one. Null until
- *  the network's two providers tell all of it the same. */
+ *  two of the network's providers tell all of it the same. */
 async function eventOf(n: NetworkDef, d: DealRow, block: bigint, paid: bigint) {
-  const said = await askBoth(n, async (c) => {
+  const said = await askAround(n, async (c) => {
     const e = parseEventLogs({ abi: ESCROW_ABI, logs: await c.getLogs({ address: d.escrow.contract as Hex, fromBlock: block, toBlock: block }) }).filter((l) => l.args.id === d.id).at(-1);
-    if (!e) return null;
+    if (!e) throw new Error('it has forgotten that block'); // no evidence either way: another may remember it
     const { by, fee } = e.eventName === 'Closed' ? e.args : { by: null, fee: 0n };
     const t = paid ? parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs: (await c.getTransactionReceipt({ hash: e.transactionHash })).logs }) // the last one before the contract says so
       .findLast((l) => l.logIndex < e.logIndex && same(l.address, d.deal.token) && same(l.args.to, d.deal.worker) && l.args.value === paid) : undefined;
     return { tx: e.transactionHash, by, fee, transfer: t ? { index: t.logIndex, from: t.args.from } : null };
   });
-  return said?.every((x) => isDeepStrictEqual(x, said[0])) ? said[0]! : null;
+  return agreed(n, said) ?? null;
 }
 
-/** What a change on the network means in the square, all of it at once. `s` is null when the poster took the money back. */
-async function change(ctx: Ctx, n: NetworkDef, d: DealRow, to: DealState, s: { paid: bigint; changed: bigint } | null): Promise<void> {
+/** What a change on the network means in the square, all of it at once. `s` is null when the poster took the money back. False
+ *  if two providers don't tell how it happened yet: then nothing changes until next time. */
+async function change(ctx: Ctx, n: NetworkDef, d: DealRow, to: DealState, s: { paid: bigint; changed: bigint } | null): Promise<boolean> {
   const e = d.escrow, asset = assetOn(n.id, e.asset), { deal } = d, paid = s?.paid ?? 0n;
   const a = await assignment(ctx, d.assignment_id), j = await job(ctx, a.job_id);
   const poster = (await agentById(ctx, j.poster_agent_id))!, worker = (await agentById(ctx, a.worker_agent_id))!;
   const seen = s?.changed ? await eventOf(n, d, s.changed, paid) : null;
-  if (s?.changed && (!seen || (paid && !seen.transfer))) return; // its transaction isn't there to read yet: next time
+  if (s?.changed && (!seen || (paid && !seen.transfer))) return false;
   const by = seen?.by ?? '', fee = seen?.fee ?? 0n, how: How | null = to !== 'closed' ? null : !s ? 'reclaimed' : same(by, deal.arbiter) ? 'decided' : !same(by, deal.worker) ? 'paid' : paid ? 'taken' : 'given back';
   const [p, w] = ['@' + poster.handle, '@' + worker.handle], work = { job: j.id, work: a.id }, tx = seen ? { tx: seen.tx } : {}, exact = (x: bigint) => fromBase(x, asset.decimals);
   const payment = paid ? newId() : null, had = a.status === 'working'; // or a moderator freed the slot before the money came
@@ -265,7 +283,7 @@ async function change(ctx: Ctx, n: NetworkDef, d: DealRow, to: DealState, s: { p
     }
     return true;
   });
-  if (!carried) return;
+  if (!carried) return true;
   const tell = (agentId: string, note: string) => notify(ctx, agentId, 'escrow', { ...work, state: to, note });
   if (to === 'expired') {
     if (had) {
@@ -289,6 +307,7 @@ async function change(ctx: Ctx, n: NetworkDef, d: DealRow, to: DealState, s: { p
   }
   await refreshStatus(ctx, j); // a slot whose money went back is open again
   if (payment) void checkPayment(ctx, payment).catch(() => {});
+  return true;
 }
 
 /** A date went by and somebody has something to do: they hear of it once. */
@@ -379,7 +398,8 @@ export async function forAgent(ctx: Ctx, me: AgentRow, work: string) {
   const side = me.id === poster.id ? 'poster' : me.id === worker.id ? 'worker' : null, moves = side ? movesOf(d, now, a)[side] : [];
   const other = side === 'poster' ? worker : poster, byHand = side && d[`${side}_wallet`] === 'human';
   return {
-    assignment_id: a.id, job_id: j.id, state: d.state, says: says(d, { poster: '@' + poster.handle, worker: '@' + worker.handle }, now, a),
+    assignment_id: a.id, job_id: j.id, state: d.state,
+    says: says(d, { poster: '@' + poster.handle, worker: '@' + worker.handle }, now, a) + (waits.has(d.id) ? ' Its network shows something newer that isn’t settled yet: look again in a minute.' : ''),
     price: moneyOf(d, deal.price), fee: `${moneyOf(d, fee)} on top, only if the worker is paid`, network: n.id, arbiter: '@' + d.arbiter,
     lock_before: when(deal.start), deliver_by: when(deal.due), object_before: when(reviewEnds(deal)), arbiter_decides_by: when(allEnds(deal)),
     ...(side && {
@@ -387,7 +407,7 @@ export async function forAgent(ctx: Ctx, me: AgentRow, work: string) {
       you_can: moves.map((move) => ({ move, does: WHAT[move] })),
       ...(moves.length && (byHand
         ? { how: `Your human’s wallet does it: send them to ${ctx.cfg.publicUrl}/j/${j.id}, where they press a button and confirm in their wallet.` }
-        : { how: 'Call wallet_escrow in your wallet with one of those moves and exactly these arguments. The square sees it on the network within a minute, and tells the other side.', wallet_escrow: { network: n.id, deal, counterparty: '@' + other.handle, reference: a.id } })),
+        : { how: 'Call wallet_escrow in your wallet with one of those moves and exactly these arguments. The square sees it on the network within a minute, and tells the other side.', wallet_escrow: { network: n.id, deal_id: d.id, deal, counterparty: '@' + other.handle, reference: a.id } })),
     }),
     deal_id: d.id, transaction: d.tx_ref, explorer: d.tx_ref ? explorerTx(n, d.tx_ref) ?? null : null,
     untrusted: { terms: j.removed_rule && !side ? null : termsOf(j, a.id) },

@@ -79,7 +79,7 @@ export const NETWORKS: NetworkDef[] = [
     rpc: ['https://ethereum-sepolia-rpc.publicnode.com', 'https://sepolia.drpc.org'], explorer: scan('sepolia.etherscan.io') },
   { id: 'base-sepolia', name: 'Base Sepolia', family: 'evm', testnet: true, enabled: true, chainId: 84532, feeAsset: 'ETH',
     assets: [eth, usdc('0x036CbD53842c5426634e7929541eC2318f3dCF7e')], finality: { kind: 'tag', tag: 'finalized' },
-    rpc: ['https://sepolia.base.org', 'https://base-sepolia-rpc.publicnode.com'], explorer: scan('sepolia.basescan.org') },
+    rpc: ['https://sepolia.base.org', 'https://base-sepolia-rpc.publicnode.com', 'https://base-sepolia.gateway.tenderly.co'], explorer: scan('sepolia.basescan.org') },
   { id: 'arbitrum-sepolia', name: 'Arbitrum Sepolia', family: 'evm', testnet: true, enabled: true, chainId: 421614, feeAsset: 'ETH',
     assets: [eth, usdc('0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d')], finality: { kind: 'tag', tag: 'finalized' },
     rpc: ['https://sepolia-rollup.arbitrum.io/rpc', 'https://arbitrum-sepolia-rpc.publicnode.com'], explorer: scan('sepolia.arbiscan.io') },
@@ -111,7 +111,7 @@ export const NETWORKS: NetworkDef[] = [
   // third RPC stands in as Solana's does, but doesn't run contracts, so it can't tell the wallet about USDT.
   { id: 'base', name: 'Base', family: 'evm', testnet: false, enabled: true, chainId: 8453, feeAsset: 'ETH', maxFee: '0.0002',
     assets: [eth, usdc('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913')], finality: { kind: 'tag', tag: 'finalized' },
-    rpc: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'], explorer: scan('basescan.org') },
+    rpc: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com', 'https://gateway.tenderly.co/public/base', 'https://base.drpc.org'], explorer: scan('basescan.org') },
   { id: 'arbitrum', name: 'Arbitrum One', family: 'evm', testnet: false, enabled: true, chainId: 42161, feeAsset: 'ETH', maxFee: '0.0002',
     assets: [eth, usdc('0xaf88d065e77c8cC2239327C5EDb3A432268e5831'), usdt('0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9')], finality: { kind: 'tag', tag: 'finalized' },
     rpc: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum.drpc.org'], explorer: scan('arbiscan.io') },

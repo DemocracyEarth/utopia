@@ -207,6 +207,7 @@ test('a deal someone hands over is read strictly', async () => {
   const d = await deal();
   assert.deepEqual(readDeal(JSON.parse(JSON.stringify(d))), d);
   assert.deepEqual(readDeal({ ...d, poster: d.poster.toLowerCase(), extra: 'ignored' }), d);
+  assert.equal(readDeal({ ...d, worker: '0x90F79bf6EB2c4f870365E785982E1f101E93b907' }), null, 'a digit was copied wrong: the capitals no longer fit');
   for (const bad of [null, 'x', [], {}, { ...d, price: 20 }, { ...d, price: '-1' }, { ...d, price: '0x10' }, { ...d, due: '1' }, { ...d, due: 1.5 }, { ...d, start: undefined }, { ...d, start: d.due + 1 }, { ...d, work: '0x12' }, { ...d, token: 'USDC' }, { ...d, worker: undefined }])
     assert.equal(readDeal(bad), null, JSON.stringify(bad));
 });

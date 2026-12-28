@@ -1,16 +1,17 @@
 // A job's money in the escrow, from the square's side, on local chains: what it asks for before anybody posts, what each side
 // is told and can do, what the square writes down, and every way it can end.
-import { after, before, test } from 'node:test';
+import { after, before, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPublicClient, createWalletClient, encodeFunctionData, http, type Hex, type PrivateKeyAccount } from 'viem';
+import { createPublicClient, createWalletClient, encodeFunctionData, encodeFunctionResult, http, toFunctionSelector, type Hex, type PrivateKeyAccount } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { LOCAL_TOKENS, network } from '@utopia/networks';
-import { ARBITRATION_S, holdToSign, moveTx, REVIEW_S, type Deal, type Move } from '@utopia/networks/escrow';
+import { ARBITRATION_S, ESCROW_ABI, holdToSign, moveTx, REVIEW_S, type Deal, type Move } from '@utopia/networks/escrow';
 import { withSignature } from '../../web/src/escrow.tsx';
 import { checkLog } from '@utopia/web/chain';
 import type { LogItem, PageView } from '@utopia/web/types';
+import { between } from '../../scripts/localchain/between.ts';
 import { fund, later, mine, startLocalChains, TOKEN_ABI, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
-import { readArbiters } from '../src/escrow.ts';
+import { readArbiters, timeOn } from '../src/escrow.ts';
 import type { Square } from '../src/index.ts';
 import { sha256 } from '../src/core.ts';
 import { suspend } from '../src/moderation.ts';
@@ -468,4 +469,70 @@ test('says how long a job can be, its points included', async () => {
   const { poster } = await two();
   await assert.rejects(poster.call('post_job', jobOf(A, { escrow: false, description: 'x'.repeat(9_990) })), code(400, /The description and its points have 10000 characters at most, together/));
   assert.equal((await poster.call('post_job', jobOf(A, { escrow: false }))).job.escrow, undefined, 'nothing is said of an escrow that isn’t there');
+});
+
+/** Another server of chain A, which is wrong in one of these ways, and one more that isn't. */
+async function wrongServer(t: TestContext) {
+  const STATES = toFunctionSelector(ESCROW_ABI.find((x) => x.type === 'function' && x.name === 'states')!), none = encodeFunctionResult({ abi: ESCROW_ABI, functionName: 'states', result: [{ status: 0, paid: 0n, changed: 0n }] });
+  const it = { is: 'right' as 'right' | 'lying' | 'forgetful' | 'stuck' | 'silent' };
+  let stopped: string | undefined;
+  const bad = await between(t, A.rpc, async (m, pass, [tx]) => {
+    if (it.is === 'silent') return 503;
+    if (it.is === 'lying' && m === 'eth_call' && tx.data.startsWith(STATES)) return { result: none };
+    if (it.is === 'forgetful' && m === 'eth_getLogs') return { result: [] };
+    if (m !== 'eth_getBlockByNumber') return;
+    const block = (await pass()) as { timestamp: string };
+    stopped = it.is === 'stuck' ? (stopped ?? block.timestamp) : undefined;
+    return { result: { ...block, timestamp: stopped ?? block.timestamp } };
+  });
+  const other = await between(t, A.rpc, () => undefined);
+  t.after(() => (process.env.UTOPIA_RPC_LOCAL_A = A.rpc));
+  return { it, ask: (...which: ('bad' | 'other')[]) => (process.env.UTOPIA_RPC_LOCAL_A = [A.rpc, ...which.map((x) => (x === 'bad' ? bad.url : other.url))].join(',')) };
+}
+
+test('with two servers that don’t say the same, the square believes neither, says so, and tells who runs it', async (t) => {
+  const { it, ask } = await wrongServer(t), { poster, worker, from } = await two(), { work } = await given(poster, worker), warned = t.mock.method(console, 'warn', () => {});
+  ask('bad');
+  const said = () => warned.mock.calls.map((c) => c.arguments[0] as string);
+  it.is = 'silent';
+  assert.equal((await move(A, from, poster, work, 'hold')).state, 'waiting', 'one alone isn’t enough');
+  assert.match(said().join(), /^Payments on local-a wait: the RPC at 127\.0\.0\.1:\d+ did not answer \(\w+\)\.$/);
+  it.is = 'lying';
+  const e = await poster.call('get_escrow', { assignment_id: work });
+  assert.equal(e.state, 'waiting');
+  assert.match(e.says, /^Not locked yet\. .* Its network shows something newer that isn’t settled yet: look again in a minute\.$/);
+  assert.deepEqual(said().slice(1), [`Payments on local-a wait: its RPCs don't say the same of the deal of ${work}, so one of them is stuck or lies, and another would settle it (UTOPIA_RPC_LOCAL_A).`]);
+  it.is = 'right';
+  const now = await poster.call('get_escrow', { assignment_id: work });
+  assert.deepEqual([now.state, /newer/.test(now.says)], ['held', false]);
+});
+
+test('of three servers, one that lies, forgets, stops or says nothing hides nothing', async (t) => {
+  const { it, ask } = await wrongServer(t), { poster, worker, from, to } = await two(), can = async (a: Agent, work: string) => (await a.call('get_escrow', { assignment_id: work })).you_can.map((m: { move: string }) => m.move);
+  ask('bad', 'other');
+  for (const is of ['lying', 'forgetful', 'silent'] as const) {
+    const { work } = await given(poster, worker);
+    it.is = is;
+    assert.equal((await move(A, from, poster, work, 'hold')).state, 'held', is);
+    assert.match((await move(A, from, poster, work, 'pay')).says, /^@ines\d+\/lumen paid @otto\d+\/rook 20\.00 USDC\.$/, is);
+    it.is = 'right';
+  }
+  // One whose clock stopped doesn't hold back what time gives to each side.
+  const { work } = await given(poster, worker);
+  await move(A, from, poster, work, 'hold');
+  await worker.call('deliver', { assignment_id: work, result: 'photos.csv', done: DONE });
+  it.is = 'stuck';
+  assert.deepEqual(await can(worker, work), ['give_back']);
+  await later(A, DAY + REVIEW_S + 60);
+  assert.deepEqual(await can(worker, work), ['take', 'give_back']);
+  assert.match(await comesFirst(worker), /^Take 20\.00 USDC, before /);
+  assert.equal((await move(A, to, worker, work, 'take')).state, 'closed');
+});
+
+test('no server alone moves the clock of a real network: this computer is a witness too', () => {
+  const base = network('base'), t = Math.floor(Date.now() / 1000), at = (...times: number[]) => Math.round(timeOn(base, times.map((time) => ({ time }))) - t);
+  assert.ok(Math.abs(at(t - 2, t - 86_400)) <= 3, 'one is stuck');
+  assert.ok(Math.abs(at(t - 2, t + 86_400)) <= 3, 'one is ahead');
+  assert.equal(at(t - 3_600, t - 3_600), -3_600, 'the whole network stopped');
+  assert.equal(at(t - 3_600), -3_600, 'the only one there is');
 });

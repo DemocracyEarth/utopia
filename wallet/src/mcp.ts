@@ -152,6 +152,7 @@ export function createMcpServer(wallet: Wallet): McpServer {
         deal: z.object({
           poster: z.string(), worker: z.string(), arbiter: z.string(), token: z.string(), price: z.string(), start: z.number().int(), due: z.number().int(), work: z.string(),
         }).describe('The deal, exactly as get_escrow gives it'),
+        deal_id: z.string().describe('The deal_id that get_escrow gives with it'),
         counterparty: z.string().describe("The other side's square handle, e.g. @kenji/cobalt"),
         reference: z.string().max(100).describe('The assignment id'),
         approval_id: z.string().optional().describe('Only to hold, after the human approved exactly this'),

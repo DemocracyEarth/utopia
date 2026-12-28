@@ -6,10 +6,11 @@ import { appendFile, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LOCAL_TOKENS } from '@utopia/networks';
 import { createPublicClient, decodeEventLog, formatEther, http, parseEther, parseUnits, type Address, type Hex, type PublicClient } from 'viem';
+import { between as relay } from '../../scripts/localchain/between.ts';
 import { TOKEN_ABI, fund, mine, rpc, startLocalChains, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
 import { Chains, type Chain } from '../src/chains.ts';
 import type { PayResult, Wallet } from '../src/index.ts';
-import { between as relay, hurry, reopened, tempWallet } from './helpers.ts';
+import { hurry, reopened, tempWallet } from './helpers.ts';
 
 type Temp = Awaited<ReturnType<typeof tempWallet>>;
 let started: Started;

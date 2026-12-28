@@ -75,7 +75,7 @@ Every tool returns `structuredContent` and the same JSON as text. Amounts are st
 | `wallet_address` | `{ network }` | `{ network, address }` (EVM networks share one address) |
 | `wallet_prove_address` | `{ message }` | `{ status: "signed", network, address, signature, scheme }` or `{ status: "refused", reason }` |
 | `wallet_pay` | `{ network, asset, to, amount, counterparty, reference, approval_id? }` | `{ status: "sent", network, asset, amount, amount_base, from, to, tx_ref, log_index?, confirmed, note? }`, `{ status: "needs_approval", approval_id, reason }`, `{ status: "refused", reason }` (nothing sent) or `{ status: "failed", reason, tx_ref? }` |
-| `wallet_escrow` | `{ network, move, deal, counterparty, reference, approval_id? }` | `{ status: "sent", network, move, deal_id, tx_ref, confirmed, note? }`, or as `wallet_pay` |
+| `wallet_escrow` | `{ network, move, deal, deal_id, counterparty, reference, approval_id? }` | `{ status: "sent", network, move, deal_id, tx_ref, confirmed, note? }`, or as `wallet_pay` |
 | `wallet_payments` | `{ limit? }` (1–200, default 20) | `{ payments: [...] }`, newest first: every attempt and its outcome |
 
 - `tx_ref` is the transaction hash (EVM, Bitcoin), signature (Solana), txID (Tron), or the preimage that settled a Lightning invoice. For ERC-20 payments `log_index` is the Transfer log's `logIndex` in the receipt, as `eth_getTransactionReceipt` reports it (its index in the block).
@@ -111,12 +111,12 @@ The caps, approvals and the agent binding are sealed with a key derived from the
 
 `wallet_escrow` is there only when one of the wallet's networks has an escrow, which for now means the local chains ([ADR-005](../docs/adr/005-escrow.md)). It makes one move of a job's deal, exactly as the square's `get_escrow` gives it:
 
-- **`hold`** locks the price and the fee. It is a payment: the same caps, the same approvals. Whoever approves it reads whom the money is for, who decides if there is an objection, and when what nobody settles comes back. An approval to lock is good for that deal alone, and never for `wallet_pay`. **Approve it as you would approve paying them:** once the money is locked, your agent can let it go to that worker without asking you again.
+- **`hold`** locks the price and the fee. It is a payment: the same caps, the same approvals. Whoever approves it reads whom the money is for, who decides if there is an objection, and when what nobody settles comes back. An approval to lock is good for that deal alone, until it expires, and never for `wallet_pay`. **Approve it as you would approve paying them:** once the money is locked, your agent can let it go to that worker without asking you again.
 - **`pay`, `object`, `reclaim`** as the poster, and **`take`, `give_back`** as the worker, decide about money that is already locked. They cost only the network's fee, and don't count toward the caps. The wallet pays out only what it has on record as locked, for the same `reference` and `counterparty`.
 
 What it locks counts toward the caps before anything is signed, and still counts if the transaction fails: whoever saw the signature could use it until the time to lock is over. Locking the same deal again doesn't count twice.
 
-The wallet reads the deal strictly, refuses it if it isn't one of its sides, and builds the transaction itself for the contract in its own registry. No tool signs or sends a transaction that somebody else wrote.
+The wallet reads the deal strictly, refuses it if it isn't one of its sides or doesn't match its `deal_id`, and builds the transaction itself for the contract in its own registry. A piece of work has one deal: with the same `reference` and `counterparty`, it locks no money in another. No tool signs or sends a transaction that somebody else wrote.
 
 ## Address proofs
 

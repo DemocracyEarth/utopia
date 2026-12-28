@@ -18,7 +18,7 @@ import { TronWeb, utils } from 'tronweb';
 import { createPublicClient, createWalletClient, decodeAbiParameters, erc20Abi, getAddress, http, parseAbi, parseAbiItem, parseEventLogs, type Address, type Hex, type PublicClient } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { NETWORKS, displayAmount, fromBase, toBase, type AssetDef, type NetworkDef } from '@utopia/networks';
-import { COLLECTOR, HOLD_GAS, moveTx, totalOf, VAULT, type Deal } from '@utopia/networks/escrow';
+import { COLLECTOR, dealId, HOLD_GAS, moveTx, totalOf, VAULT, type Deal } from '@utopia/networks/escrow';
 import escrow from '../contracts/UtopiaEscrow.json' with { type: 'json' };
 import { usual } from '../server/src/chains/solana.ts';
 import { verifyTransfer, type Claim } from '../server/src/verify.ts';
@@ -95,16 +95,16 @@ async function readReal(n: NetworkDef): Promise<void> {
   }
   await check(n, 'payments strangers made', async () => {
     const found = await strangers(n, cs);
-    for (const { claim } of found)
+    for (const rpc of [n.rpc.slice(0, 2), ...n.rpc.slice(2).map((url) => [url])]) for (const { claim } of found)
       for (let tries = 1; ; tries++) {
         // A public RPC is many servers, and one may be some blocks behind the one that answered before. The square looks again, too.
-        const late = await verdict(n, claim, 'final').then(() => null, (e: Error) => e);
+        const late = await verdict({ ...n, rpc }, claim, 'final').then(() => null, (e: Error) => e);
         if (!late) break;
         if (tries === 4) throw late;
         await new Promise((f) => setTimeout(f, 5_000));
       }
     expect(found.length === n.assets.length, `found only ${found.map((f) => f.what).join(', ')}`);
-    return `${found.map((f) => f.what).join(', ')} read as final by both RPCs`;
+    return `${found.map((f) => f.what).join(', ')} read as final by ${n.rpc.length === 2 ? 'both' : `all ${n.rpc.length}`} RPCs`;
   });
 }
 
@@ -145,7 +145,10 @@ async function payOnCopy(n: NetworkDef, port: number): Promise<void> {
         return fees(n, a, live, await gasUsed(url, r.tx_ref));
       });
     }
-    if (n.escrow || n.id === 'base' || n.id === 'base-sepolia') await check(n, 'on a copy, the money of a job goes through the escrow', () => escrowOnCopy(n, copy, live, payer, payee));
+    if (n.escrow || n.id === 'base' || n.id === 'base-sepolia') {
+      await check(n, 'what changes in a deal can be read', () => listsLogs(n));
+      await check(n, 'on a copy, the money of a job goes through the escrow', () => escrowOnCopy(n, copy, live, payer, payee));
+    }
   } catch (e) {
     bad(n, `its copy: ${(e as Error).message}`);
   } finally {
@@ -153,6 +156,20 @@ async function payOnCopy(n: NetworkDef, port: number): Promise<void> {
     p.kill('SIGTERM');
     await rm(home, { recursive: true, force: true });
   }
+}
+
+/** The square reads how a deal changed in what happened in one block, when two servers say the same of it; a third settles it if
+ *  they don't. Not every public server lists that: Base's own doesn't. */
+async function listsLogs(n: NetworkDef): Promise<string> {
+  const address = getAddress(n.assets.find((a) => a.asset === 'USDC')!.contract!);
+  const lists = async (url: string) => {
+    const c = createPublicClient({ transport: http(url, { timeout: 15_000 }) }), block = (await c.getBlockNumber()) - 10n;
+    await c.getLogs({ address, fromBlock: block, toBlock: block });
+    return new URL(url).host;
+  };
+  const hosts = (await Promise.all(n.rpc.map((url) => lists(url).catch(() => '')))).filter(Boolean);
+  expect(hosts.length >= 3, `an escrow needs three servers that list what happened in a block, and of these only ${hosts.join(' and ') || 'none'} does`);
+  return `${hosts.join(', ')} list what happened in a block`;
 }
 
 /** Our escrow over Coinbase's contracts and the real coin: locked and paid, locked and split by the arbiter, locked and given
@@ -187,7 +204,7 @@ async function escrowOnCopy(n: NetworkDef, copy: NetworkDef, live: PublicClient,
       expect(got === want, `${got} moved, not ${want}`);
     };
     const move = async (who: Paying, deal: Deal, m: 'hold' | 'pay' | 'object' | 'give_back'): Promise<string> => {
-      const r = await who.escrow({ network: n.id, move: m, deal, counterparty: '@kenji/cobalt', reference: 'check:networks' });
+      const r = await who.escrow({ network: n.id, move: m, deal, deal_id: dealId(deal), counterparty: '@kenji/cobalt', reference: `check:networks ${works}` });
       if (r.status !== 'sent') throw new Error(`${m}: ${r.reason}`);
       return r.tx_ref;
     };

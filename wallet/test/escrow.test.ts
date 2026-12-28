@@ -4,11 +4,14 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LOCAL_TOKENS, network } from '@utopia/networks';
-import { dealId, ESCROW_ABI, type Deal } from '@utopia/networks/escrow';
+import { dealId, ESCROW_ABI, readDeal, type Deal } from '@utopia/networks/escrow';
 import { createPublicClient, http, parseEther, parseUnits, toFunctionSelector, type Address } from 'viem';
+import { between } from '../../scripts/localchain/between.ts';
 import { TOKEN_ABI, fund, startLocalChains, type LocalChain, type Started } from '../../scripts/localchain/index.ts';
 import type { EscrowInput, EscrowResult, Wallet } from '../src/index.ts';
-import { between, hurry, reopened, tempWallet } from './helpers.ts';
+import { Records } from '../src/records.ts';
+import { recordKey } from '../src/keystore.ts';
+import { hurry, PAYEE, reopened, tempWallet } from './helpers.ts';
 
 type Temp = Awaited<ReturnType<typeof tempWallet>>;
 const ARBITER = '0x90F79bf6EB2c4f870365E785982E1f101E93b906', DAY = 86_400;
@@ -20,8 +23,13 @@ const deal = (price: string, d: Partial<Deal> = {}): Deal => {
   const now = Math.floor(Date.now() / 1000);
   return { poster: a, worker: b, arbiter: ARBITER, token: LOCAL_TOKENS.USDC, price: parseUnits(price, 6).toString(), start: now + DAY / 2, due: now + DAY, work: `0x${(++works).toString(16).padStart(64, '0')}`, ...d };
 };
+/** What get_escrow gives with a deal: its hash, and the work it is for. */
+const given = (d: unknown) => {
+  const x = readDeal(d);
+  return { network: 'local-a', deal: d, deal_id: x ? dealId(x) : '', reference: x ? `as_${BigInt(x.work)}` : 'as_1' };
+};
 const act = (w: Temp, move: EscrowInput['move'], d: unknown, over: Partial<EscrowInput> = {}) =>
-  w.w.escrow({ network: 'local-a', move, deal: d, counterparty: w === poster ? '@kenji/cobalt' : '@ines/lumen', reference: 'as_1', ...over });
+  w.w.escrow({ move, ...given(d), counterparty: w === poster ? '@kenji/cobalt' : '@ines/lumen', ...over });
 const sent = (r: EscrowResult) => {
   assert.equal(r.status, 'sent', JSON.stringify(r));
   return r as Extract<EscrowResult, { status: 'sent' }>;
@@ -93,7 +101,7 @@ test('over a cap, the human approves that very deal and no other', async () => {
 
 test('what the human approved to lock is never paid straight to anyone, nor the other way round', async () => {
   await poster.w.setCaps('USDC', { per_payment: '5', per_day: '20', per_counterparty: '10' });
-  const d = deal('6'), before = await usdc(a), direct = { network: 'local-a', asset: 'USDC', to: b, amount: '6.18', counterparty: '@kenji/cobalt', reference: 'as_1' };
+  const d = deal('6'), before = await usdc(a), direct = { network: 'local-a', asset: 'USDC', to: b, amount: '6.18', counterparty: '@kenji/cobalt', reference: given(d).reference };
   const ask = async (r: { status: string; approval_id?: string }) => {
     assert.equal(r.status, 'needs_approval', JSON.stringify(r));
     await poster.w.approve(r.approval_id!);
@@ -123,6 +131,17 @@ test('lets the money go only for the work it was locked for', async () => {
   sent(await act(worker, 'give_back', other));
 });
 
+test('a piece of work has one deal, and a deal is for one piece of work', async () => {
+  const d = deal('1'), before = await usdc(a), other = { reference: 'as_theirs', counterparty: '@mallory/rogue' };
+  sent(await act(poster, 'hold', d));
+  // The same work in a deal that isn't quite that one, and the same deal for other work: neither locks anything more.
+  for (const twice of [{ ...d, start: d.start + 60 }, { ...d, work: deal('1').work }]) refused(await act(poster, 'hold', twice, { reference: given(d).reference }), new RegExp(`with @kenji/cobalt, in another deal \\(${dealId(d)}\\), and a piece of work has only one`));
+  refused(await act(poster, 'hold', d, other), /locked for as_\d+, with @kenji\/cobalt, and not for as_theirs, with @mallory\/rogue/);
+  refused(await act(poster, 'pay', d, other), /locked for as_\d+, with @kenji\/cobalt/);
+  assert.equal((before - (await usdc(a))).toFixed(2), '1.03');
+  sent(await act(poster, 'pay', d));
+});
+
 test('refuses what is not its own, not a deal, or not what the escrow is for, and sends nothing', async () => {
   const d = deal('1'), before = await usdc(a), sends = (await poster.w.payments(200)).filter((p) => p.status === 'sent').length;
   const now = Math.floor(Date.now() / 1000);
@@ -136,6 +155,11 @@ test('refuses what is not its own, not a deal, or not what the escrow is for, an
     [/arbiter of this deal is one of its sides/, act(poster, 'hold', deal('1', { arbiter: a.toLowerCase() }))],
     [/not a deal/, act(poster, 'hold', { ...d, price: '1.5' })],
     [/not a deal/, act(poster, 'hold', '0xdeadbeef')],
+    // Copied wrong: a digit of an address, whose capitals no longer fit; another address; a date; and with no hash to tell.
+    [/not a deal/, act(poster, 'hold', { ...d, worker: '0x90F79bf6EB2c4f870365E785982E1f101E93b907' })],
+    [/copied wrong/, act(poster, 'hold', { ...d, worker: PAYEE }, { deal_id: dealId(d) })],
+    [/copied wrong/, act(poster, 'hold', { ...d, due: d.due + 60 }, { deal_id: dealId(d) })],
+    [/copied wrong/, act(poster, 'hold', d, { deal_id: undefined })],
     [/A move is one of/, act(poster, 'decide' as never, d)],
     [/no escrow on Base Sepolia/, act(poster, 'hold', d, { network: 'base-sepolia' })],
     [/not enabled/, act(worker, 'hold', d, { network: 'base-sepolia' })],
@@ -159,13 +183,13 @@ test('the poster objects, and can’t take the money back while the arbiter has 
 
 /** Another poster, with money, that asks these servers. */
 async function rich(t: TestContext, servers: string[], now?: () => Date) {
-  const { w, home, close } = await tempWallet({ rpc: { 'local-a': servers }, now });
+  const { w, home, mnemonic, close } = await tempWallet({ rpc: { 'local-a': servers }, now });
   t.after(close);
   const from = (await w.address('local-a')) as Address;
   await fund(chain, from, { eth: parseEther('1'), USDC: parseUnits('100', 6) });
-  return { w, home, from, deal: (price: string) => deal(price, { poster: from }) };
+  return { w, home, mnemonic, from, deal: (price: string) => deal(price, { poster: from }) };
 }
-const on = (w: Wallet, move: EscrowInput['move'], d: Deal, over: Partial<EscrowInput> = {}) => w.escrow({ network: 'local-a', move, deal: d, counterparty: '@kenji/cobalt', reference: 'as_1', ...over });
+const on = (w: Wallet, move: EscrowInput['move'], d: Deal, over: Partial<EscrowInput> = {}) => w.escrow({ move, ...given(d), counterparty: '@kenji/cobalt', ...over });
 const today = async (w: Wallet) => (await w.status()).spent_today.USDC ?? '0';
 const failed = (r: EscrowResult, why: RegExp) => {
   assert.ok(r.status === 'failed' && why.test(r.reason), JSON.stringify(r));
@@ -201,17 +225,39 @@ test('counts what it locks before anybody sees it signed, so no network can make
   assert.deepEqual([await today(me.w), await usdc(me.from)], ['9.27', 100 - 9.27]);
 });
 
+/** A deal its human was asked for, and approved. */
+async function approved(w: Wallet, d: Deal): Promise<string> {
+  const asks = await on(w, 'hold', d);
+  assert.equal(asks.status, 'needs_approval', JSON.stringify(asks));
+  return (await w.approve(asks.status === 'needs_approval' ? asks.approval_id : '')).id;
+}
+
 test('a lock that failed can be asked for again with the same approval, and no other can', async (t) => {
   hurry(t);
   let down = true;
-  const s = await between(t, chain.rpc, (m) => (m === 'eth_sendRawTransaction' && down ? 503 : undefined)), me = await rich(t, [s.url]), d = me.deal('20');
-  const asks = await on(me.w, 'hold', d), approval_id = asks.status === 'needs_approval' ? asks.approval_id : '';
-  await me.w.approve(approval_id);
+  const s = await between(t, chain.rpc, (m) => (m === 'eth_sendRawTransaction' && down ? 503 : undefined)), me = await rich(t, [s.url]), d = me.deal('20'), approval_id = await approved(me.w, d);
   assert.ok(failed(await on(me.w, 'hold', d, { approval_id }), AGAIN));
-  refused(await on(me.w, 'hold', me.deal('20'), { approval_id }), /doesn't match approval .*deal differ/);
+  refused(await on(me.w, 'hold', me.deal('20'), { approval_id }), /already used, by payment/);
   down = false;
   assert.equal(sent(await on(me.w, 'hold', d, { approval_id })).note, undefined);
   assert.deepEqual([await usdc(me.from), await today(me.w)], [79.4, '20.6']);
+});
+
+test('an approval to lock is good for that lock alone, and only until it expires', async (t) => {
+  hurry(t);
+  let now = Date.now(), down = true;
+  const s = await between(t, chain.rpc, (m) => (m === 'eth_sendRawTransaction' && down ? 503 : undefined)), me = await rich(t, [s.url], () => new Date(now)), at = Math.floor(now / 1000);
+  const far = (): Deal => ({ ...me.deal('20'), start: at + 25 * DAY, due: at + 50 * DAY }), d = far(), approval_id = await approved(me.w, d);
+  assert.ok(failed(await on(me.w, 'hold', d, { approval_id }), AGAIN));
+  down = false;
+  now += DAY * 1000;
+  refused(await on(me.w, 'hold', d, { approval_id }), /^Approval \w+ expired at /);
+  // A session of this wallet from before the escrow doesn't know what a deal is, and paid straight with the approval of one.
+  const e = far(), spent = await approved(me.w, e), records = new Records(me.home, recordKey(me.mnemonic), () => new Date(now)), a = (await records.rawApproval(spent))!;
+  await records.logPayment({ id: 'pay_straight', at: a.created, network: 'local-a', asset: 'USDC', to: b, amount: '20.6', amount_base: '20600000', counterparty: '@kenji/cobalt', reference: given(e).reference, status: 'sent', approval_id: spent });
+  await records.putApproval({ ...a, status: 'used', payment_id: 'pay_straight' });
+  refused(await on(me.w, 'hold', e, { approval_id: spent }), /^Approval \w+ was already used, by payment pay_straight\.$/);
+  assert.equal(await usdc(me.from), 100, 'nothing moved');
 });
 
 test('what the process that died was locking can be asked for again, is locked once and is let go as its own', async (t) => {

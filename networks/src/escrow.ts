@@ -1,7 +1,7 @@
 // The money of a job, held while its work gets done: what the square, the wallet and the tests share about the contract in
 // contracts/UtopiaEscrow.sol and Coinbase's escrow under it. A deal is all there is to agree on. Every signature and every
 // call is made here from it and the registry's addresses: nobody has to trust calldata that came from somewhere else.
-import { encodeAbiParameters, encodeFunctionData, getAddress, keccak256, parseAbi, type Hex } from 'viem';
+import { encodeAbiParameters, encodeFunctionData, getAddress, isAddress, keccak256, parseAbi, type Hex } from 'viem';
 import { assetOn, toBase, type EscrowDef, type NetworkDef } from './index.ts';
 
 /** Coinbase's contracts, at the same addresses on Base and Base Sepolia. https://github.com/base/commerce-payments */
@@ -45,12 +45,12 @@ export const VAULT_ABI = parseAbi([
 /** The states the contract keeps, by number. */
 export const STATUS = ['none', 'held', 'objected', 'closed'] as const;
 
-const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
-/** A deal someone hands over, read strictly: the exact fields, each of its kind, and in its usual spelling. Null if it isn't one. */
+/** A deal someone hands over, read strictly: the exact fields, each of its kind, and in its usual spelling. Null if it isn't one,
+ *  or if an address in it was copied wrong: the capitals of an address say so. */
 export function readDeal(d: unknown): Deal | null {
   const x = d as Deal | null;
   if (!x || typeof x !== 'object') return null;
-  if (![x.poster, x.worker, x.arbiter, x.token].every((a) => typeof a === 'string' && ADDRESS.test(a))) return null;
+  if (![x.poster, x.worker, x.arbiter, x.token].every((a) => typeof a === 'string' && isAddress(a))) return null;
   if (typeof x.price !== 'string' || !/^[1-9]\d{0,35}$/.test(x.price)) return null;
   if (![x.start, x.due].every((t) => Number.isSafeInteger(t) && t > 0) || x.start > x.due) return null;
   if (typeof x.work !== 'string' || !/^0x[0-9a-f]{64}$/.test(x.work)) return null;
