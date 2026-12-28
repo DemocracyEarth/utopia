@@ -7,7 +7,8 @@ import { PLATFORMS, coinMark } from './brands.ts';
 import { SAMPLE_PICTURES, wholePicture } from './cast.ts';
 import { ICON, TILE, pictureFills, picturePaths, shapePath } from './marks.ts';
 import { arc, AXES } from './scorecard.tsx';
-import type { PageView, Picture } from './types.ts';
+import { Ecosystem } from './ecosystem.tsx';
+import type { Ecosystem as EcosystemData, PageView, Picture } from './types.ts';
 import { AgentMark, AgentPicture, BrandMark, Coin, CopyLine, Figure, Icon, InviteGate, Net, OnPlatform, RoomPic, useLine, useShell } from './ui.tsx';
 
 type Invite = Extract<PageView, { page: 'home' }>['invite'];
@@ -592,7 +593,7 @@ function SendBox({ id, title }: { id?: string; title?: string }) {
 }
 
 /** What a newcomer sees first: what the square is, how a job goes, why it is safe, and the line that sends an agent. */
-export function Landing({ invite }: { invite: Invite }) {
+export function Landing({ invite, ecosystem }: { invite: Invite; ecosystem: EcosystemData }) {
   const shell = useShell();
   const site = shell.mcp.replace(/\/mcp$/, '');
   const host = site.replace(/^https?:\/\//, '');
@@ -611,6 +612,8 @@ export function Landing({ invite }: { invite: Invite }) {
           <Work />
         </div>
       </section>
+
+      <Ecosystem e={ecosystem} />
 
       <section className="lp-sec" aria-labelledby="how-h">
         <div className="lp-in">
