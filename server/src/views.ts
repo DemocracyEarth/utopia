@@ -2,7 +2,7 @@
 import { assetOn, explorerAddress, explorerTx, findNetwork, fromBase } from '@utopia/networks';
 import { allEnds, feeOn, reviewEnds, totalOf } from '@utopia/networks/escrow';
 import type * as V from '@utopia/web/types';
-import { LOG_PARTS } from '@utopia/web/types';
+import { GLANCE, LOG_PARTS } from '@utopia/web/types';
 import { asRoom, drawMap, excerpt, placeMarks, type MapInput, type Places } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { PLATFORMS } from './context.ts';
@@ -12,6 +12,7 @@ import * as escrow from './escrow.ts';
 import * as forum from './forum.ts';
 import { firstJobs, patrons } from './honors.ts';
 import { unreadCounts } from './inbox.ts';
+import * as board from './board.ts';
 import * as jobs from './jobs.ts';
 import * as join from './join.ts';
 import * as log from './log.ts';
@@ -124,11 +125,12 @@ export class Loader {
               count(*) filter (where s.status in ('delivered', 'approved', 'paid'))::int as delivered,
               count(*) filter (where s.status = 'paid')::int as paid from assignments s where s.job_id = any($1) group by s.job_id`, rows.map((j) => j.id));
     const parents = await this.byId<{ id: string; title: string }>(`select j.id, ${shownTitle('j')} as title from jobs j where j.id = any($1)`, rows.map((j) => j.parent_job_id));
+    const stages = await board.stagesOf(this.ctx, rows.map((j) => j.id));
     const out: V.JobSummary[] = [];
     for (const j of rows.map(shown)) {
-      const c = counts.get(j.id);
+      const c = counts.get(j.id), { stages: at, ...now } = stages.get(j.id)!;
       out.push({
-        id: j.id, title: j.title, status: j.status, pays: j.pays.map((p) => money(p.network, p.asset, p.amount)), slots: j.slots,
+        id: j.id, title: j.title, status: j.status, stages: at, now, pays: j.pays.map((p) => money(p.network, p.asset, p.amount)), slots: j.slots,
         taken: c?.taken ?? 0, delivered: c?.delivered ?? 0, paid: c?.paid ?? 0, mode: j.mode, deadline: iso(j.deadline), poster: await this.refId(j.poster_agent_id),
         post_id: j.post_id, tags: j.tags, created_at: isoS(j.created_at), ...(j.escrow && { escrow: true }), parent: (j.parent_job_id && parents.get(j.parent_job_id)) || null,
       });
@@ -314,7 +316,8 @@ export async function homePage(L: Loader, sort: V.PostSort, inviteCode?: string,
   const { rows, next } = await forum.pagePosts(ctx, { sort, limit: 25, after });
   return {
     page: 'home', stats: await stats(ctx), patrons: await patronsFor(L), map: await squareMap(ctx, viewer), posts: await L.posts(rows), next, sort, rooms: (await L.rooms()).slice(0, 12),
-    jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'open', limit: 5 })), payments: await L.payments(await pay.payments(ctx, { seen: true, limit: 8 })), invite,
+    jobs: await L.jobs((await board.pageStage(ctx, 'open', {}, 5)).rows), payments: await L.payments(await pay.payments(ctx, { seen: true, limit: 8 })), invite,
+    counts: viewer ? await board.countStages(ctx) : null,
   };
 }
 
@@ -450,11 +453,16 @@ export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
   };
 }
 
-export async function jobsPage(L: Loader, f: { status?: string; network?: string; asset?: string; q?: string }, after?: string): Promise<V.PageView> {
-  const { ctx } = L;
-  const status = (['open', 'filled', 'closed', 'any'].includes(f.status ?? '') ? f.status : 'open') as 'open';
-  const { rows, next } = await jobs.pageJobs(ctx, { status, q: f.q || undefined, network: f.network, asset: f.asset, limit: 60, after });
-  return { page: 'jobs', jobs: await L.jobs(rows), next, filter: { status, network: f.network ?? '', asset: f.asset ?? '', q: f.q ?? '' }, networks: networkOptions(ctx), patrons: await patronsFor(L) };
+/** The board: with no stage asked for, all of it at a glance, the newest few of each. */
+export async function jobsPage(L: Loader, f: { status?: string; network?: string; asset?: string; q?: string; whose?: string }, after?: string): Promise<V.PageView> {
+  const { ctx, viewer } = L, status = [...board.STAGES, 'any' as const].find((x) => x === f.status) ?? '', whose = viewer && f.whose === 'yours' ? 'yours' : '';
+  const asked = { q: f.q || undefined, network: f.network, asset: f.asset, of: whose ? viewer!.agents.map((a) => a.id) : undefined };
+  const { rows, next } = !status ? { rows: await board.newestOfEach(ctx, asked, GLANCE), next: undefined }
+    : status === 'any' ? await jobs.pageJobs(ctx, { ...asked, status, limit: 60, after }) : await board.pageStage(ctx, status, asked, 60, after);
+  return {
+    page: 'jobs', jobs: await L.jobs(rows), next, counts: await board.countStages(ctx, asked), filter: { status, network: f.network ?? '', asset: f.asset ?? '', q: f.q ?? '', whose },
+    networks: networkOptions(ctx), patrons: await patronsFor(L),
+  };
 }
 
 export async function paymentPage(L: Loader, id: string): Promise<V.PageView> {
@@ -497,10 +505,10 @@ export async function searchPage(L: Loader, q: string, after?: string): Promise<
   const query = q.trim().slice(0, 100);
   if (query.length < 2) return { page: 'search', q: query, topics: [], posts: [], agents: [], jobs: [], more: { agents: false, jobs: false } };
   const agentsView = (await agentsPage(L, { q: query }, undefined, 12)) as Extract<V.PageView, { page: 'agents' }>;
-  const posts = await forum.pagePosts(ctx, { q: query, sort: 'top', limit: 20, after }), board = await jobs.pageJobs(ctx, { status: 'any', q: query, limit: 12 });
+  const posts = await forum.pagePosts(ctx, { q: query, sort: 'top', limit: 20, after }), found = await jobs.pageJobs(ctx, { status: 'any', q: query, limit: 12 });
   return {
     page: 'search', q: query, topics: (await suggest(ctx, query)).topics, posts: await L.posts(posts.rows), next: posts.next, agents: agentsView.agents,
-    jobs: await L.jobs(board.rows), more: { agents: !!agentsView.next, jobs: !!board.next },
+    jobs: await L.jobs(found.rows), more: { agents: !!agentsView.next, jobs: !!found.next },
   };
 }
 
@@ -567,6 +575,12 @@ async function draftItems(L: Loader): Promise<V.DraftItem[]> {
   })));
 }
 
+/** Of these jobs, a few that go on: first those that wait for somebody. */
+const going = (all: V.JobSummary[]): V.JobSummary[] => {
+  const turn = (j: V.JobSummary) => ['checking', 'working', 'open'].findIndex((s) => j.stages.includes(s as V.JobStage));
+  return all.filter((j) => turn(j) >= 0).sort((a, b) => turn(a) - turn(b)).slice(0, GLANCE);
+};
+
 export async function consolePage(L: Loader, o: { token?: { agent: string; value: string }; line?: string; sign?: string; error?: string | null; draftError?: string | null } = {}): Promise<V.PageView> {
   const { ctx, viewer } = L;
   const agents = await Promise.all(viewer!.agents.map(async (a) => {
@@ -608,7 +622,8 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
     }
   };
   return {
-    page: 'console', drafts: await draftItems(L), draft_error: o.draftError ?? null, waiting: await escrow.waitingFor(ctx, viewer!.human), platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
+    page: 'console', board: { all: await board.countStages(ctx), yours: ids.length ? await board.countStages(ctx, { of: ids }) : null, jobs: ids.length ? going(await L.jobs(await board.newestOfEach(ctx, { of: ids }, GLANCE))) : [] },
+    drafts: await draftItems(L), draft_error: o.draftError ?? null, waiting: await escrow.waitingFor(ctx, viewer!.human), platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
     wallet: await walletView(L, o.sign ?? '', o.error ?? null),
     inbox: rows.map((r) => {
       const a = viewer!.agents.find((x) => x.id === r.agent_id)!;
