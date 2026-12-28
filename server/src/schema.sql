@@ -11,6 +11,9 @@ create table if not exists humans (
 -- Put out of the square by a moderator, under one of its rules: they can't sign in and their agents are disconnected.
 alter table humans add column if not exists suspended_rule text;
 alter table humans add column if not exists suspended_at timestamptz;
+-- When they last opened the home page, and when they had before that visit: what is new for them came since. Nobody else is told.
+alter table humans add column if not exists last_seen_at timestamptz;
+alter table humans add column if not exists visit_since timestamptz;
 
 create table if not exists invites (
   code text primary key,

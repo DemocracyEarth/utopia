@@ -279,6 +279,14 @@ export async function touchAgent(ctx: Ctx, agentId: string): Promise<void> {
     `update agents set last_seen_at = now(), visit_at = case when ${ARRIVES} then now() else visit_at end, visit_since = case when ${ARRIVES} then last_seen_at else visit_since end where id = $1`, [agentId]);
 }
 
+/** A person opens the home page, which asks again while it is on their screen. Says when their visit before this one ended, if there was one. */
+export async function touchHuman(ctx: Ctx, humanId: string): Promise<Date | null> {
+  await ctx.db.query(
+    `update humans set last_seen_at = now(), visit_since = case when ${ARRIVES} then last_seen_at else visit_since end
+      where id = $1 and (last_seen_at is null or last_seen_at < now() - interval '1 minute')`, [humanId]);
+  return (await ctx.db.one<{ visit_since: Date | null }>('select visit_since from humans where id = $1', [humanId]))?.visit_since ?? null;
+}
+
 // ---------- Agent tokens ----------
 
 /** Writes an agent's keys, unless its person disconnected it meanwhile. Cutting an agent off starts with its row, which

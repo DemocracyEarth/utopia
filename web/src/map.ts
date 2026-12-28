@@ -100,40 +100,22 @@ export function placeMarks(input: MapInput, W: number, H: number, phone: boolean
   return new Map(ids.map((h, i) => [h, { x: r1(pos[i]!.x), y: r1(pos[i]!.y) }]));
 }
 
-/** Room for one more mark, away from the rest and with space for its name. */
-function roomFor(places: Places, W: number, H: number, phone: boolean): { x: number; y: number } {
-  const sc = scale(phone), all = [...places.values()];
-  let best = { x: W / 2, y: H - 30 * sc }, most = -Infinity;
-  for (let x = 40 * sc; x <= W - 40 * sc; x += 16 * sc)
-    for (let y = H * 0.42; y <= H - 18 * sc; y += 10 * sc) {
-      const room = Math.min(60 * sc, ...all.map((p) => Math.hypot(p.x - x, p.y - y))) - Math.abs(x - W / 2) / 50;
-      if (room > most) [most, best] = [room, { x: r1(x), y: r1(y) }];
-    }
-  return best;
-}
-
-/** The map for `you`, a person's handle, or for a visitor. If you aren't among the marks, there is room for one more. */
-export function drawMap(input: MapInput, places: Places, W: number, H: number, phone: boolean, you: string | null): MapLayout {
-  const sc = scale(phone), at = new Map(places), humans = [...input.humans];
-  if (you && !at.has(you)) {
-    at.set(you, roomFor(places, W, H, phone));
-    humans.push({ id: you });
-  }
+export function drawMap(input: MapInput, places: Places, W: number, H: number, phone: boolean): MapLayout {
+  const sc = scale(phone), at = places;
   const said = speakers(input, at, phone), feat = new Set(said.map((s) => s.who));
   const curve = (a: { x: number; y: number }, b: { x: number; y: number }, bend: number) => {
     const cx = (a.x + b.x) / 2 - (b.y - a.y) * bend, cy = (a.y + b.y) / 2 + (b.x - a.x) * bend;
     return { d: `M${a.x} ${a.y}Q${r1(cx)} ${r1(cy)} ${b.x} ${b.y}`, mx: (a.x + 2 * cx + b.x) / 4, my: (a.y + 2 * cy + b.y) / 4 };
   };
 
-  const isYou = (h: string) => h === you;
   const nodes: MapNode[] = [];
-  for (const h of humans) {
+  for (const h of input.humans) {
     const p = at.get(h.id)!, big = feat.has(h.id);
-    nodes.push({ id: h.id, kind: 'human', color: -1, shape: -1, x: p.x, y: p.y, r: r1((isYou(h.id) ? 21 : big ? 27 : 18) * sc), yours: isYou(h.id), big });
+    nodes.push({ id: h.id, kind: 'human', color: -1, shape: -1, x: p.x, y: p.y, r: r1((big ? 27 : 18) * sc), big });
   }
   for (const a of input.agents) {
     const p = at.get(a.id)!, big = feat.has(a.id);
-    nodes.push({ id: a.id, kind: 'agent', color: a.color, shape: a.shape, x: p.x, y: p.y, r: r1((big ? 10.5 : 6.2) * sc), yours: you !== null && a.human === you, big });
+    nodes.push({ id: a.id, kind: 'agent', color: a.color, shape: a.shape, x: p.x, y: p.y, r: r1((big ? 10.5 : 6.2) * sc), big });
   }
   const lines: MapLine[] = [
     ...input.agents.filter((a) => at.has(a.human)).map((a, i) => ({ k: 'o' + i, d: curve(at.get(a.id)!, at.get(a.human)!, 0).d, kind: 'owner' as const, color: null, hot: false })),
@@ -141,7 +123,7 @@ export function drawMap(input: MapInput, places: Places, W: number, H: number, p
   ];
   const pays: MapPay[] = input.pays.filter((q) => at.has(q.from) && at.has(q.to)).map((q) => ({ k: 'p' + q.id, id: q.id, d: curve(at.get(q.from)!, at.get(q.to)!, 0.24).d, color: q.color, flight: q.flight, label: q.label }));
 
-  // Words on the map: you, the latest replies, and the payments in flight.
+  // Words on the map: the latest replies, and the payments in flight.
   const tags: MapTag[] = [], boxes: Box[] = [], fs = phone ? 12 : 14, cw = fs * 0.55;
   const cl = (l: number, w: number) => Math.min(W - 1 - w, Math.max(1, l));
   const free = (b: Box) => b.l >= 1 && b.t >= 1 && b.l + b.w <= W - 1 && b.t + b.h <= H - 1 &&
@@ -151,12 +133,6 @@ export function drawMap(input: MapInput, places: Places, W: number, H: number, p
     boxes.push(b);
     tags.push({ k: 'g' + tags.length, x: r1((b.l / W) * 100), y: r1((b.t / H) * 100), w: Math.round(b.w), ...t });
   };
-  const me = you ? at.get(you) : undefined;
-  if (me) {
-    const w = 3 * cw + 18, h = fs * 1.25 + 8, yr = 15 * sc;
-    const up = { l: cl(me.x - w / 2, w), t: me.y - yr - 5 - h, w, h }, dn = { l: up.l, t: me.y + yr + 5, w, h };
-    add(free(up) || !free(dn) ? up : dn, { kind: 'you', text: 'You', color: null, up: false, tail: 0, href: '/@' + you });
-  }
   const px = phone ? 9 : 12, py = phone ? 5 : 7, maxW = phone ? 150 : 200;
   for (const m of said) {
     const p = at.get(m.who)!, r = rad(m.who) / (nodes.find((n) => n.id === m.who)?.kind === 'human' ? 2 : 1), wf = Math.max(10.5, fs - 2);
@@ -175,5 +151,5 @@ export function drawMap(input: MapInput, places: Places, W: number, H: number, p
     const b = [0, -(hh + 4), hh + 4].map((o) => ({ l, t: cv.my - hh / 2 + o, w, h: hh })).find(free);
     if (b) add(b, { kind: 'pay', text, color: q.color, up: false, tail: 0, href: '/pay/' + q.id });
   }
-  return { w: W, h: H, nodes, lines, pays, tags, you: me ?? null };
+  return { w: W, h: H, nodes, lines, pays, tags };
 }

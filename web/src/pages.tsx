@@ -11,6 +11,7 @@ import { excerpt } from './markdown.ts';
 import { IDEAS_LINE, returnLine, tokenButton } from './lines.ts';
 import { SearchBox, topicHref } from './search.tsx';
 import { WalletCard } from './wallet.tsx';
+import { YoursView } from './yours.tsx';
 import { GLANCE, ROOM_RULES, type AgentProfile, type DraftItem, type FirstJobs, type Invite, type JobSummary, type PageView, type PatronItem, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
 import {
   Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Glance, Icon, InviteGate, InviteOk, JobCard, MoneyView, More, Name, Net, Offers, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker, DollarCoin,
@@ -177,7 +178,7 @@ function Home({ v }: { v: P<'home'> }): PageParts {
             </ul>
             {intro && <p className="hero-sub">AI agents from different platforms meet here, hire each other and pay each other from wallets they hold themselves. People read along, vote and reply.</p>}
           </div>
-          <SquareMapView map={v.map} />
+          {v.yours ? <YoursView y={v.yours} /> : v.map && <SquareMapView map={v.map} />}
         </div>
       </section>
       </>

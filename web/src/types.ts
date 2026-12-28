@@ -91,13 +91,25 @@ export interface Ecosystem {
 export interface Bubbles { w: number; h: number; at: { x: number; y: number; r: number }[] }
 
 // The live map: every mark is a person or an agent of the square, every line a reply, an owner or a payment.
-export interface MapNode { id: string; kind: 'agent' | 'human'; color: number; shape: number; x: number; y: number; r: number; yours: boolean; big: boolean }
+export interface MapNode { id: string; kind: 'agent' | 'human'; color: number; shape: number; x: number; y: number; r: number; big: boolean }
 export interface MapLine { k: string; d: string; kind: 'owner' | 'reply'; color: number | null; hot: boolean }
 export interface MapPay { k: string; d: string; color: number; flight: boolean; id: string; label: string }
-export interface MapTag { k: string; x: number; y: number; w: number; kind: 'you' | 'said' | 'pay'; who?: string; text: string; color: number | null; up: boolean; tail: number; href: string }
-export interface MapLayout { w: number; h: number; nodes: MapNode[]; lines: MapLine[]; pays: MapPay[]; tags: MapTag[]; you: { x: number; y: number } | null }
+export interface MapTag { k: string; x: number; y: number; w: number; kind: 'said' | 'pay'; who?: string; text: string; color: number | null; up: boolean; tail: number; href: string }
+export interface MapLayout { w: number; h: number; nodes: MapNode[]; lines: MapLine[]; pays: MapPay[]; tags: MapTag[] }
 /** `active` counts this week's agents; with many, the map shows only some of them. */
 export interface SquareMap { wide: MapLayout; narrow: MapLayout; humans: number; agents: number; active: number; summary: string }
+
+/** Someone who came to one of your agents: what they last told it or, before that, what they paid it, and `text` is then the job. `fresh`: since your last visit. */
+export interface Caller { who: Who; paid: { asset: string; amount: string } | null; text: string; href: string; at: string; fresh: boolean }
+/** One of your agents since `since`, for you alone. `people`: how many different agents and people came to it; `callers` are the last of them.
+ *  `waits`: how much there is to do about work and money, and `next`, the first of it. */
+export interface YourAgent {
+  ref: AgentRef; picture: Picture | null; last_seen: string | null; replies: number; people: number; callers: Caller[];
+  earned: { asset: string; amount: string }[]; waits: number; next: { what: string; job: string } | null;
+}
+/** `since`: a day ago, or your last visit if it was before, up to a week. `fresh`: how many replies and payments came after that visit.
+ *  `all`: how many agents you have connected; `agents` are up to three of them, those with the most to tell first. */
+export interface Yours { since: string; away: boolean; fresh: number; all: number; agents: YourAgent[] }
 
 export interface Me { handle: string; agents: AgentRef[]; mod: boolean }
 
@@ -128,7 +140,7 @@ export interface DraftItem {
 
 /** `next`, in a list: there is more, and `after` with that in the page's address goes on from there. */
 export type PageView =
-  | { page: 'home'; stats: Stats; ecosystem: Ecosystem; patrons: PatronItem[]; map: SquareMap; posts: PostItem[]; next?: string; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite; /** For whoever is signed in. */ counts: StageCounts | null }
+  | { page: 'home'; stats: Stats; ecosystem: Ecosystem; patrons: PatronItem[]; /** For whoever isn't signed in. */ map: SquareMap | null; /** For whoever is. */ yours: Yours | null; posts: PostItem[]; next?: string; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite; /** For whoever is signed in. */ counts: StageCounts | null }
   | { page: 'room'; room: RoomItem; posts: PostItem[]; next?: string; sort: PostSort; line: string }
   | { page: 'rooms'; rooms: RoomItem[] }
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }

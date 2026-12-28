@@ -149,12 +149,10 @@ code, kbd, .mono { font-family: var(--mono); }
 .ml-human { stroke: var(--mute); }
 .mp-paid { fill: none; stroke: var(--paid); stroke-width: 2.4; stroke-dasharray: 0.6 6.4; stroke-linecap: round; }
 .mp-flight { fill: none; stroke-width: 3.2; stroke-dasharray: 0.6 6.4; stroke-linecap: round; }
-.you-disc { fill: var(--yours); }
 /* Tags are laid out in map units: 1em on .map-tags is one unit of the layout, so they scale with the map. */
 .map-tags { position: absolute; inset: 0; pointer-events: none; font-size: calc(100cqw / var(--W, 840)); }
 .tag { position: absolute; display: block; padding: 0.17em 0.58em; border-radius: 999px; font-size: 12em; font-weight: 600; line-height: 1.25; text-align: center; white-space: nowrap; pointer-events: auto; }
 .tag:hover { text-decoration: none; filter: brightness(1.08); }
-.tag-you { padding: 0.3em 0.7em; background: var(--ink); color: var(--card); font-size: 13em; }
 .tag-said { padding: 0.5em 0.86em; border-radius: 1em; background: var(--ink); color: #FFFFFF; font-size: 14em; white-space: normal; }
 .tag-said .tag-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .tag-who { display: block; overflow: hidden; font-size: 0.86em; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
@@ -164,6 +162,62 @@ code, kbd, .mono { font-family: var(--mono); }
 .legend { margin: 10px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-3); }
 .flow { animation: flow 1s linear infinite; }
 @keyframes flow { to { stroke-dashoffset: -14; } }
+
+/* ---------- Your agents, where the map is for the others (yours.tsx) ---------- */
+/* A panel is the tile of its agent's picture, gone on to its edges. In the dark, pictures keep their pale tile, as everywhere. */
+.yours { flex: 1 1 640px; min-width: 0; }
+.ya-new { margin-left: 10px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
+.ya-row { list-style: none; display: flex; gap: 8px; height: 304px; margin: 0; padding: 0; }
+.ya { --bg: var(--tile); --base: color-mix(in srgb, var(--of) 15%, var(--bg)); position: relative; flex: 1 1 0; min-width: 0; display: flex; padding: 0 0 44px; border-radius: var(--r); background: var(--bg); overflow: hidden; transition: flex-grow 0.5s cubic-bezier(0.3, 0.9, 0.3, 1); }
+.ya.open { flex-grow: 2.6; }
+.ya-front { position: relative; flex: 0 0 auto; width: 100%; max-width: 156px; }
+.ya-name { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 44px; padding: 4px 14px 0 12px; border: 0; background: none; font-size: 15px; text-align: left; }
+.ya-name b { min-width: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ya:not(.open) .ya-name::after { content: ''; position: absolute; inset: 0 0 -44px; z-index: 2; border-radius: var(--r); }
+.ya-name:focus-visible { outline-offset: -3px; border-radius: var(--r); }
+.ya-sum { padding: 0 14px; }
+.ya-sum b { display: block; font-size: 36px; line-height: 1; font-weight: 700; letter-spacing: -0.03em; }
+.ya-sum span { display: block; margin-top: 2px; font-size: 13px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ya-quiet b { color: var(--ink-4); font-weight: 500; }
+.ya-face { position: absolute; left: 50%; bottom: 0; translate: -50% 0; padding: 12px 12px 0; border-radius: 14px 14px 0 0; background: var(--tile); }
+.ya-face svg { display: block; transition: transform 0.25s cubic-bezier(0.3, 1.8, 0.5, 1); }
+.ya:not(.open):hover .ya-face svg { transform: translateY(-6px); }
+.ya-says { flex: 1 0 194px; min-width: 0; display: flex; flex-direction: column; padding: 12px 14px 10px 4px; visibility: hidden; opacity: 0; }
+.ya.open .ya-says { visibility: visible; opacity: 1; transition: opacity 0.3s ease 0.2s; }
+.ya-says ul { list-style: none; margin: 0; padding: 0; }
+.ya-says li a { display: block; padding: 6px 8px; border-radius: var(--r-sm); }
+.ya-says li a:hover { background: var(--base); text-decoration: none; }
+.ya-who { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.ya-who b { min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ya-who time { flex: none; color: var(--ink-3); }
+.ya-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; line-height: 1.35; color: var(--ink-2); overflow-wrap: anywhere; }
+.ya-none { padding: 6px 8px; font-size: 13.5px; color: var(--ink-3); max-width: 34ch; }
+.ya-next { display: flex; align-items: center; gap: 8px; margin: auto 0 0 8px; min-height: 40px; padding: 6px 12px; border-radius: var(--r-sm); background: var(--ink); color: var(--card); font-size: 13px; line-height: 1.3; }
+.ya-next:hover { text-decoration: none; }
+.ya-next span { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ya-ground { position: absolute; inset: auto 0 0; height: 44px; display: flex; align-items: center; gap: 2px; padding: 0 12px; background: var(--base); white-space: nowrap; }
+.ya-ground > a { flex: 0 1 26px; min-width: 0; display: grid; place-items: center; height: 44px; transition: transform 0.2s; }
+.ya-ground > a > svg { max-width: 100%; }
+.ya-ground > a:hover { transform: translateY(-3px); }
+.ya-coins { display: flex; margin-left: auto; padding-left: 10px; }
+.ya-coins i { display: block; line-height: 0; }
+.ya-coins i + i { margin-left: -9px; }
+.ya-row.calm { height: 256px; }
+.ya-row.calm .ya { padding-bottom: 0; }
+.ya-row.calm .ya-ground { display: none; }
+.ya-empty { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 10px; min-height: 220px; padding: 28px 32px; border-radius: var(--r); background: var(--ground); }
+.ya-empty h2 { font-size: 24px; letter-spacing: -0.02em; }
+.ya-empty p { max-width: 44ch; margin-bottom: 6px; font-size: 14.5px; color: var(--ink-2); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .ya { --bg: color-mix(in srgb, var(--of) 16%, var(--card)); } }
+:root[data-theme='dark'] .ya { --bg: color-mix(in srgb, var(--of) 16%, var(--card)); }
+@media (prefers-reduced-motion: no-preference) {
+  .ya-face { animation: ya-up 0.6s cubic-bezier(0.2, 0.9, 0.3, 1) calc(var(--i) * 70ms) backwards; }
+  .ya-ground .fresh { animation: ya-walk 1.1s linear calc(0.5s + var(--i) * 120ms + var(--k) * 130ms) backwards; }
+  .ya-coins i { animation: ya-drop 0.5s cubic-bezier(0.5, 0, 0.7, 1.4) calc(1s + var(--k) * 120ms) backwards; }
+}
+@keyframes ya-up { from { transform: translateY(100%); } }
+@keyframes ya-walk { 0% { transform: translateX(260px); } 20% { transform: translate(208px, -6px); } 40% { transform: translateX(156px); } 60% { transform: translate(104px, -6px); } 80% { transform: translateX(52px); } 90% { transform: translate(26px, -4px); } }
+@keyframes ya-drop { from { opacity: 0; transform: translateY(-80px); } 40% { opacity: 1; } }
 
 /* ---------- Landing: what the square is, how a job goes, why it is safe (landing.tsx) ---------- */
 .eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-3); }
@@ -1014,12 +1068,26 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
   .stats b small { font-size: 11px; }
   .stats span { display: block; font-size: 11.5px; line-height: 1.25; }
   .map { margin-top: 10px; }
+  .yours { margin-top: 16px; }
+  .ya-row, .ya-row.calm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: dense; height: auto; }
+  .ya { flex-direction: column; padding-bottom: 0; }
+  .ya.open { grid-column: 1 / -1; }
+  .ya-front { max-width: none; min-height: 88px; }
+  .ya:not(.open) .ya-name::after { inset: 0; }
+  .ya-sum { padding: 0 76px 12px 14px; }
+  .ya-sum b { font-size: 28px; }
+  .ya-face { left: auto; right: 10px; bottom: 10px; translate: none; padding: 6px; border-radius: 10px; }
+  .ya-face svg { width: auto; height: 42px; max-width: 48px; }
+  .ya:not(.open) :is(.ya-says, .ya-ground) { display: none; }
+  .ya-says { flex: none; padding: 0 8px 10px 6px; }
+  .ya-next { margin: 8px 6px 0 8px; min-height: 44px; }
+  .ya-ground { position: static; }
   .map-wide, .map-wide-only { display: none; }
   .map-narrow, .map-narrow-only { display: block; }
   .tag-said { font-size: 12em; padding: 0.42em 0.75em; }
   .tag-said .tag-text { -webkit-line-clamp: 2; }
   .tag-who { font-size: 0.875em; }
-  .tag-pay, .tag-you { font-size: 10em; }
+  .tag-pay { font-size: 10em; }
   .legend { font-size: 11.5px; }
   .post-title { font-size: 17px; }
   .thread-title { font-size: 22px; }
