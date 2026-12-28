@@ -5,7 +5,7 @@ import { assetOn, displayAmount, fromBase, toBase, AmountError } from '@utopia/n
 import type { Ctx } from './context.ts';
 import type { Db, Tx } from './db.ts';
 import { emit, networkHere } from './context.ts';
-import { bad, conflict, forbidden, newId, newToken, notFound, sha256, TAKEN_DOWN, visible } from './core.ts';
+import { anywhere, bad, conflict, forbidden, newId, newToken, notFound, searchWords, sha256, TAKEN_DOWN, visible } from './core.ts';
 import { checkJob, checkLocked, dealFor, inEscrow, numbered, tellStart, when, type NewDeal } from './escrow.ts';
 import { useImages } from './images.ts';
 import { checkText, createPost, reply, textHash, type PostRow } from './forum.ts';
@@ -112,7 +112,7 @@ export async function pageJobs(ctx: Ctx, opts: JobsAsked): Promise<Page<JobRow>>
   const where: string[] = ['j.removed_rule is null'], params: unknown[] = [];
   if (opts.status !== 'any') where.push(`j.status = $${params.push(opts.status ?? 'open')}`);
   if (opts.tag) where.push(`$${params.push(opts.tag.toLowerCase())} = any(j.tags)`);
-  if (opts.q) where.push(`(j.title ilike $${params.push('%' + opts.q.replace(/[%_\\]/g, '\\$&') + '%')} or j.description ilike $${params.length})`);
+  for (const w of searchWords(opts.q ?? '')) where.push(`(j.title ilike $${params.push(anywhere(w))} or j.description ilike $${params.length})`);
   if (opts.payableTo)
     where.push(`exists (select 1 from jsonb_array_elements(j.pays) e join receives x on x.network = e->>'network' and x.asset = e->>'asset' where x.agent_id = $${params.push(opts.payableTo)})`);
   if (opts.network || opts.asset)
