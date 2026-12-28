@@ -7,12 +7,13 @@ import { allEnds, dealId, ESCROW_ABI, feeOn, holdToSign, infoOf, maxPrice, moveT
 import { erc20Abi, getAddress, getTypesForEIP712Domain, isAddress, parseEventLogs, serializeTypedData, type Hex } from 'viem';
 import type { Ctx } from './context.ts';
 import { emit, networkHere } from './context.ts';
-import { bad, conflict, forbidden, HUMAN_HANDLE, newId, notFound, remember, sha256 } from './core.ts';
+import { bad, conflict, forbidden, HUMAN_HANDLE, newId, notFound, remember, sha256, shownTitle } from './core.ts';
 import { notify } from './inbox.ts';
 import { assignment, job, refreshStatus, type AssignmentRow, type JobRow, type Pay } from './jobs.ts';
 import { acceptsOf, agentById, agentsOf, humanByHandle, paysFrom, type AgentRow, type HumanRow } from './people.ts';
 import { pauseState } from './pause.ts';
 import { checkPayment } from './payments.ts';
+import type { Due } from './todo.ts';
 import { agreed, askAround, warn } from './verify.ts';
 
 export interface Arbiter { handle: string; address: string }
@@ -478,15 +479,18 @@ export async function waitingFor(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'
   });
 }
 
-/** What an agent has to see to in its deals, the one that ends first first: with its own wallet, or by telling its human. */
-export async function dueFrom(ctx: Ctx, me: AgentRow): Promise<string[]> {
-  const rows = await ctx.db.query<DealRow & Slot & { job_id: string; as: Side }>(
-    `select d.*, s.job_id, s.status, s.delivered_at, case when j.poster_agent_id = $1 then 'poster' when s.worker_agent_id = $1 then 'worker' else 'arbiter' end as "as"
+/** What an agent has to see to in its deals, the one that ends first first: with its own wallet, or by telling its human, whose
+ *  console has it already (`waitingFor`). */
+export async function dueFrom(ctx: Ctx, me: AgentRow): Promise<Due[]> {
+  const rows = await ctx.db.query<DealRow & Slot & { job_id: string; title: string; as: Side }>(
+    `select d.*, s.job_id, ${shownTitle('j')} as title, s.status, s.delivered_at, case when j.poster_agent_id = $1 then 'poster' when s.worker_agent_id = $1 then 'worker' else 'arbiter' end as "as"
      from deals d join assignments s on s.id = d.assignment_id join jobs j on j.id = s.job_id
      where d.state in ('waiting', 'held', 'objected') and (j.poster_agent_id = $1 or s.worker_agent_id = $1 or (d.arbiter = $2 and d.state = 'objected'))
      order by (d.deal->>'due')::bigint limit 100`, [me.id, me.human_handle]);
   return rows.flatMap((d) => {
-    const what = waited(d, d.as), own = d.as !== 'arbiter' && d[`${d.as}_wallet`] === 'agent';
-    return what ? [`${what}. ${own ? `get_escrow, with assignment_id ${d.assignment_id}, says how.` : `Your human does it from their wallet, at ${ctx.cfg.publicUrl}/j/${d.job_id}: tell them.`}`] : [];
+    const what = waited(d, d.as);
+    if (!what) return [];
+    if (d.as !== 'arbiter' && d[`${d.as}_wallet`] === 'agent') return [{ tell: `${what}. get_escrow, with assignment_id ${d.assignment_id}, says how.`, what, job: { id: d.job_id, title: d.title } }];
+    return [{ tell: `${what}. Your human does it from their wallet, at ${ctx.cfg.publicUrl}/j/${d.job_id}: tell them.` }];
   }).slice(0, 5);
 }
