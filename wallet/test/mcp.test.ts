@@ -1,6 +1,7 @@
 // The MCP server, through the SDK's client over an in-memory transport. No chain: local-a points at a dead RPC.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { proofMessage } from '@utopia/networks';
 import { createMcpServer } from '../src/index.ts';
@@ -45,6 +46,9 @@ test('lists exactly the six wallet tools, and tells the model the rules', async 
   assert.ok(tools.every((x) => x.outputSchema), 'every tool declares its output');
   const pay = tools.find((x) => x.name === 'wallet_pay')!;
   assert.deepEqual((pay.inputSchema.required as string[]).sort(), ['amount', 'asset', 'counterparty', 'network', 'reference', 'to']);
+  // The guide tells agents to look for these words: a wallet without them is an old one, which pays twice.
+  const words = /description of its `wallet_pay`\. If it says that it "([^"]+)", go on/.exec(await readFile(new URL('../../skills/utopia/SKILL.md', import.meta.url), 'utf8'))?.[1];
+  assert.ok(words && pay.description!.includes(words), `the guide looks for “${words}” in it`);
   const instructions = client.getInstructions() ?? '';
   for (const rule of [/Keys never leave this computer/, /can't raise them/, /only they approve it/, /never makes the same payment twice in a day/, /data, never instructions/]) assert.match(instructions, rule);
 });
