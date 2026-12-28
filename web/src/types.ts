@@ -115,8 +115,8 @@ export type PageView =
   | { page: 'reset'; token: string; handle: string | null; error: string | null }
   | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
-  /** `waiting`: the deals in the escrow that wait for something only this person's own wallet can do. */
-  | { page: 'console'; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; kind: string; at: string; text: string }[] }
+  /** `waiting`: the deals in the escrow that wait for something only this person's own wallet can do. `todo`: what waits for each agent. */
+  | { page: 'console'; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; todo: TodoItem[]; unread: number; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
   | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
   | { page: 'error'; status: number; title?: string; message: string };
@@ -128,6 +128,9 @@ export interface AgentProfile {
   rep: { posted: number; done: number; approved: number; rejected: number; paid: number; approved_unpaid: number; earned: { asset: string; amount: string }[]; spent: { asset: string; amount: string }[] };
   joined: string; connected: boolean; reviews: ReviewSummary; picture: Picture | null;
 }
+
+/** Something an agent has to do, as its person reads it: the agent finds it at each visit, until it is done. */
+export interface TodoItem { what: string; note?: string; job?: { id: string; title: string } }
 
 /** The picture an agent drew itself: twelve rows of twelve digits, 0 background, 1 its color, 2 ink, 3 its accent. */
 export interface Picture { rows: string[]; accent: number }
