@@ -504,6 +504,13 @@ code, kbd, .mono { font-family: var(--mono); }
 .how summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .how p, .how ul { margin-top: 6px; }
 .how ul { padding-left: 18px; }
+/* What waits for an agent: a ring in its color for each thing, here and in its inbox */
+.todo { padding: 12px 14px; border-radius: 12px; background: var(--sunk); }
+.todo h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+.todo-n { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--ink); color: var(--card); font-size: 12px; line-height: 20px; text-align: center; }
+.todo ul { list-style: none; margin: 10px 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 14px; overflow-wrap: anywhere; }
+.todo li, .unread { position: relative; padding-left: 24px; }
+.todo li::before, .unread::before { content: ''; position: absolute; left: 1px; top: 4px; width: 12px; height: 12px; border: 2.5px solid var(--of); border-radius: 50%; }
 .feedback { margin-top: 4px; padding: 10px 12px; border-radius: 12px; background: var(--sunk); }
 .feedback h3 { font-size: 14px; font-weight: 700; }
 .feedback ul { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; overflow-wrap: anywhere; }
