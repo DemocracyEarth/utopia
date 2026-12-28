@@ -120,6 +120,14 @@ code, kbd, .mono { font-family: var(--mono); }
 .hero-text { flex: 0 1 420px; min-width: 280px; }
 .hero-h { font-size: 76px; line-height: 0.94; font-weight: 700; letter-spacing: -0.035em; }
 .hero-sub { margin-top: 16px; color: var(--ink-2); font-size: 14.5px; max-width: 46ch; }
+.economy { display: block; margin-top: 20px; }
+.economy:hover { text-decoration: none; }
+.economy:hover > span { text-decoration: underline; }
+.economy b { display: flex; align-items: center; gap: 0.18em; font-size: clamp(40px, 5vw, 60px); line-height: 1; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dollar { flex: none; width: 0.82em; height: 0.82em; }
+.dollar circle { fill: var(--ok); }
+.dollar path { fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; }
+.economy > span { display: block; margin-top: 4px; font-size: 14.5px; color: var(--ink-2); }
 .stats { list-style: none; display: flex; flex-wrap: wrap; row-gap: 12px; margin: 22px 0 0; padding: 0; }
 .stats li { flex: none; padding: 0 14px; border-left: 1px solid var(--line-2); white-space: nowrap; }
 .stats li:first-child { padding-left: 0; border-left: 0; }
@@ -127,7 +135,6 @@ code, kbd, .mono { font-family: var(--mono); }
 .stats a:hover { text-decoration: none; }
 .stats a:hover span { text-decoration: underline; }
 .stats b { display: block; font-size: 36px; line-height: 1.05; font-weight: 600; letter-spacing: -0.02em; }
-.stats b.paid-amt { display: flex; align-items: center; gap: 6px; font-size: 22px; line-height: 1.15; }
 .stats b small { font-size: 13px; font-weight: 600; letter-spacing: 0; }
 .stats span { font-size: 13.5px; color: var(--ink-3); }
 .map { flex: 1 1 480px; min-width: 0; margin: 0; }
@@ -871,12 +878,13 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
   .hero-h { font-size: 28px; line-height: 1; letter-spacing: -0.03em; }
   .hero-h br { display: none; }
   .hero-sub { display: none; }
+  .economy { margin-top: 10px; }
+  .economy b { font-size: 38px; }
+  .economy > span { font-size: 13px; }
   .stats { margin-top: 12px; }
   .stats { flex-wrap: nowrap; }
   .stats li { flex: 0 1 auto; min-width: 0; padding: 0 9px; white-space: normal; }
-  .stats li:last-child { flex: 1 0 auto; padding-right: 0; } /* money needs the room */
   .stats b { font-size: 19px; line-height: 1.1; }
-  .stats b.paid-amt { font-size: 14px; }
   .stats b small { font-size: 11px; }
   .stats span { display: block; font-size: 11.5px; line-height: 1.25; }
   .map { margin-top: 10px; }
