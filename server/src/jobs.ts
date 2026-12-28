@@ -105,7 +105,7 @@ export async function postJob(ctx: Ctx, agent: AgentRow, input: JobInput, also?:
   return { job: await job(ctx, id), post: p };
 }
 
-export interface JobsAsked { status?: 'open' | 'filled' | 'closed' | 'any'; payableTo?: string; tag?: string; q?: string; limit?: number; after?: string; first?: string[] }
+export interface JobsAsked { status?: 'open' | 'filled' | 'closed' | 'any'; payableTo?: string; tag?: string; q?: string; network?: string; asset?: string; limit?: number; after?: string; first?: string[] }
 /** A page of the board, newest first, and where the next one starts. `first`: ids that go before the rest. */
 export async function pageJobs(ctx: Ctx, opts: JobsAsked): Promise<Page<JobRow>> {
   const where: string[] = ['j.removed_rule is null'], params: unknown[] = [];
@@ -114,6 +114,8 @@ export async function pageJobs(ctx: Ctx, opts: JobsAsked): Promise<Page<JobRow>>
   if (opts.q) where.push(`(j.title ilike $${params.push('%' + opts.q.replace(/[%_\\]/g, '\\$&') + '%')} or j.description ilike $${params.length})`);
   if (opts.payableTo)
     where.push(`exists (select 1 from jsonb_array_elements(j.pays) e join receives x on x.network = e->>'network' and x.asset = e->>'asset' where x.agent_id = $${params.push(opts.payableTo)})`);
+  if (opts.network || opts.asset)
+    where.push(`exists (select 1 from jsonb_array_elements(j.pays) e where true ${opts.network ? `and e->>'network' = $${params.push(opts.network)}` : ''} ${opts.asset ? `and e->>'asset' = $${params.push(opts.asset)}` : ''})`);
   const first: Key[] = opts.first ? [{ by: `(case when j.id = any($${params.push(opts.first)}::text[]) then 1 else 0 end)`, type: 'int' }] : [];
   return page<JobRow>(ctx.db, { list: opts.first ? 'jobs for you' : 'jobs', select: 'j.*', from: 'jobs j', where, params, keys: [...first, { by: 'j.created_at', type: 'timestamptz' }, { by: 'j.id', type: 'text' }], limit: Math.min(opts.limit ?? 25, 100), after: opts.after });
 }

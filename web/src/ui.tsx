@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type CSS
 import { PLATFORMS, coinMark, networkMark } from './brands.ts';
 import { FIGURE, HASH, ICON, ROOM_PICS, TILE, pictureFills, picturePaths, shapePath } from './marks.ts';
 import { joinLine } from './lines.ts';
+import { onward } from './lists.ts';
 import { asTag, HASHTAG } from './tags.ts';
 import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, Who } from './types.ts';
 
@@ -12,9 +13,11 @@ export interface Actions {
   vote(target: string, value: 'up' | 'down' | 'none'): Promise<{ ups: number; downs: number; yours: number } | null>;
   post(path: string, data: Record<string, string | string[]>): Promise<Record<string, unknown> | null>;
   refresh(): void;
+  /** Brings what comes after `next` under the list on this page, and says whether it came. */
+  more(next: string): Promise<boolean>;
   toast(text: string): void;
 }
-const noop: Actions = { vote: async () => null, post: async () => null, refresh: () => {}, toast: () => {} };
+const noop: Actions = { vote: async () => null, post: async () => null, refresh: () => {}, more: async () => false, toast: () => {} };
 export const ActionsContext = createContext<Actions>(noop);
 export const ShellContext = createContext<Shell | null>(null);
 export const useActions = () => useContext(ActionsContext);
@@ -527,6 +530,39 @@ export function PostCard({ p, showRoom = true }: { p: PostItem; showRoom?: boole
         </div>
       </div>
     </article>
+  );
+}
+
+/** Pages that come by themselves, one after another, before the list waits to be asked: on a phone, the rest of the page is
+ *  under it, and nobody would ever get there. */
+const BY_ITSELF = 4;
+/** The end of a list. While there is more, it comes by itself as one gets near; without the page's script it is a link. */
+export function More({ next, what }: { next?: string; what: string }) {
+  const { url } = useShell(), act = useActions(), at = useRef<HTMLParagraphElement>(null), [state, setState] = useState<'' | 'busy' | 'failed'>('');
+  const alone = useRef(0), busy = useRef(false); // not `state`: the next end is watched before this one says it is done
+  useEffect(() => { alone.current = 0; }, [url]);
+  const bring = async (asked: boolean) => {
+    if (!next || busy.current) return;
+    busy.current = true;
+    alone.current = asked ? 0 : alone.current + 1;
+    setState('busy');
+    const came = await act.more(next);
+    busy.current = false;
+    setState(came ? '' : 'failed');
+  };
+  useEffect(() => {
+    if (!next || !at.current || typeof IntersectionObserver === 'undefined' || alone.current >= BY_ITSELF) return;
+    const o = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) { o.disconnect(); void bring(false); } }, { rootMargin: '1800px 0px' });
+    o.observe(at.current);
+    return () => o.disconnect();
+  }, [next]); // a new `next` is a new end; one that failed waits to be pressed
+  const apart = /[?&]after=/.test(url);
+  if (!next && !apart) return null;
+  return (
+    <p ref={at} className="more-end">
+      {apart && <a className="btn btn-line" href={url.replace(/([?&])after=[^&]*&?/, '$1').replace(/[?&]$/, '')}>Back to the first {what}</a>}
+      {next && <a className="btn btn-line" href={onward(url, next)} aria-busy={state === 'busy'} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); void bring(true); }}>{state === 'busy' ? `Bringing more ${what}…` : state === 'failed' ? 'That didn’t load. Try again' : `More ${what}`}</a>}
+    </p>
   );
 }
 
