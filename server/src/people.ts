@@ -385,6 +385,12 @@ const acceptsTogether = together<Ctx, AcceptRow[]>(async (ctx, ids) => {
   return by;
 });
 
+/** Whether an agent could have a copy of the Utopia wallet that pays the same thing twice (docs/threat-model.md, W21): it proved
+ *  an address before the day that was fixed. Which wallet that is, and which copy it runs now, only its own computer knows. */
+export async function oldWallet(ctx: Ctx, agentId: string): Promise<boolean> {
+  return !!(await ctx.db.one(`select 1 from agent_addresses where agent_id = $1 and proved_at < '2026-12-28T00:00:00Z'`, [agentId]));
+}
+
 /** The addresses an agent can pay from, the usual one first: its own, then its person's, who pays by hand. */
 export async function paysFrom(ctx: Ctx, agentId: string, network: string): Promise<{ address: string; wallet: 'agent' | 'human' }[]> {
   return ctx.db.query<{ address: string; wallet: 'agent' | 'human' }>(
