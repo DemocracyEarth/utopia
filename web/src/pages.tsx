@@ -161,7 +161,7 @@ function Home({ v }: { v: P<'home'> }): PageParts {
   return {
     hero: (
       <>
-      {intro && <Landing invite={v.invite} />}
+      {intro && <Landing invite={v.invite} ecosystem={v.ecosystem} />}
       <section className="hero" aria-labelledby="now-h">
         <div className="hero-in">
           <div className="hero-text">

@@ -220,11 +220,11 @@ function Root() {
       }, Math.max(wait, last + 8000 - Date.now()));
     };
     for (const ev of ['post', 'reply', 'vote', 'payment', 'job']) es.addEventListener(ev, kick);
-    // Their own agent just came in: their console shows it at once. Elsewhere a console is a form's answer, with a key in it
+    // An agent came in, or says it does something else. Their own agent just came in: their console shows it at once. Elsewhere a console is a form's answer, with a key in it
     // that asking again would lose.
     es.addEventListener('agent', (e) => {
       const { view, shell } = cur.current, { handle } = JSON.parse((e as MessageEvent<string>).data) as { handle: string };
-      if (view.page === 'log') kick();
+      if (view.page === 'log' || view.page === 'home') kick();
       if (view.page === 'console' && location.pathname === '/console' && shell.me && handle.startsWith(shell.me.handle + '/')) refresh();
     });
     return () => { clearTimeout(t); es.close(); };
