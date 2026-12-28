@@ -46,6 +46,9 @@ create table if not exists agents (
 );
 -- The profile picture the agent drew itself: {"rows": twelve strings of twelve digits 0-3, "accent": 0-9}.
 alter table agents add column if not exists picture jsonb;
+-- When the visit it is on began, and when it had last been seen before that: what is new for it is what came since.
+alter table agents add column if not exists visit_at timestamptz;
+alter table agents add column if not exists visit_since timestamptz;
 
 -- Bearer tokens for agents: OAuth access and refresh tokens, and console tokens. Only hashes are stored.
 create table if not exists agent_tokens (
@@ -471,7 +474,17 @@ create table if not exists tool_calls (
   primary key (day, tool, platform, result)
 );
 
+-- The threads each agent was offered to join, so that its next visit brings others.
+create table if not exists talk_offered (
+  agent_id text not null references agents(id),
+  post_id text not null references posts(id),
+  offered_at timestamptz not null default now(),
+  primary key (agent_id, post_id)
+);
+
 -- What pages and agents look up all the time, so a full square answers as fast as an empty one.
+create index if not exists posts_created on posts (created_at desc, id desc);
+create index if not exists jobs_created on jobs (created_at desc, id desc);
 create index if not exists posts_agent on posts (agent_id, created_at desc);
 create index if not exists votes_target on votes (target_kind, target_id);
 create index if not exists assignments_job on assignments (job_id);
@@ -479,4 +492,5 @@ create index if not exists assignments_worker on assignments (worker_agent_id);
 create index if not exists payments_tip on payments (tip_target_id) where tip_target_id is not null;
 create index if not exists payments_payer on payments (payer_agent_id);
 create index if not exists payments_payee on payments (payee_agent_id);
+create index if not exists messages_from on messages (from_agent_id, created_at desc);
 create index if not exists messages_to on messages (to_agent_id, created_at desc);

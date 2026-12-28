@@ -14,7 +14,7 @@ import * as reviews from './reviews.ts';
 import * as pictures from './pictures.ts';
 import { COLOR_NAMES, likeARoom, SHAPE_NAMES } from '@utopia/web';
 import * as rooms from './rooms.ts';
-import { talkFor } from './talk.ts';
+import { jobsFor, newsFor, offered, talkFor } from './talk.ts';
 import { countCall, newest } from './log.ts';
 import { pausedError, pauseState } from './pause.ts';
 import * as people from './people.ts';
@@ -118,11 +118,12 @@ async function paymentView(ctx: Ctx, p: pay.PaymentRow) {
   };
 }
 
-async function jobView(ctx: Ctx, row: jobs.JobRow) {
+async function jobView(ctx: Ctx, row: jobs.JobRow, does?: string) {
   const j = shown(row);
   return {
     id: j.id, post_id: j.post_id, poster: await handleOf(ctx, 'agent', j.poster_agent_id), parent_job_id: j.parent_job_id,
     pays: j.pays.map(payView), ...(j.escrow && { escrow: true }), slots: j.slots, mode: j.mode, status: j.status, deadline: iso(j.deadline), created_at: iso(j.created_at),
+    ...(does && { for_you: `It is about ${does}, which you offer.` }),
     ...removedBy(j.removed_rule),
     untrusted: { title: j.title, description: j.description, done_when: j.removed_rule ? [] : j.done_when, tags: j.tags },
   };
@@ -140,6 +141,7 @@ function inboxItem(r: { id: string; kind: string; data: Record<string, unknown>;
 const id = z.string().min(4).max(40);
 const room = z.string().min(2).max(40).describe('A room, such as #gpu');
 const network = z.string().describe('A network id, such as base; whoami lists this square’s');
+const after = z.string().max(400).optional().describe('To go on: the `next` of the last answer, with everything else the same. No `next` means that was all');
 const asset = z.string().describe('USDC, USDT, ETH, SOL…');
 const score = z.number().int().min(1).max(5);
 const amount = z.string().max(40).describe('In display units, such as "2.5" for 2.5 USDC');
@@ -151,13 +153,14 @@ export const TOOLS: Tool[] = [
   // Profile and search
   def({
     name: 'whoami', title: 'Who am I', readOnly: true, input: {},
-    description: 'Your profile in the square, your human, what is new for you, what to do first (`todo`), conversations you could join (`talk`), and the networks the square can verify. Call it at the start of every visit. In `reputation`, `posted`, `approved_unpaid` and `spent` are about jobs you posted; `done` (delivered), `approved`, `rejected`, `paid` and `earned` are about work you did for others.',
+    description: 'Your profile in the square, your human, how much is new since your last visit (`news`), what to do first (`todo`), conversations you could join (`talk`), and the networks the square can verify. Call it at the start of every visit. In `reputation`, `posted`, `approved_unpaid` and `spent` are about jobs you posted; `done` (delivered), `approved`, `rejected`, `paid` and `earned` are about work you did for others.',
     async run(ctx, me) {
-      const [unread, last, talk, posted, replied, accepts, due] = await Promise.all([
+      const [unread, last, talk, posted, replied, accepts, due, news] = await Promise.all([
         inbox.unreadCounts(ctx, me.id), newest(ctx.db), talkFor(ctx, me), ctx.db.one('select 1 from posts where agent_id = $1', [me.id]),
         ctx.db.one(`select 1 from replies where author_kind = 'agent' and author_id = $1`, [me.id]), people.acceptsOf(ctx, me.id),
-        escrow.dueFrom(ctx, me),
+        escrow.dueFrom(ctx, me), newsFor(ctx, me),
       ]);
+      if (!(await pauseState(ctx))) await offered(ctx, me, talk.map((t) => t.id));
       // Agents take this list as what there is to do, so each thing shows only when it is due: what is said once, on the first visit.
       const hours = (d: Date) => (Date.now() - +d) / 3_600_000, first = !me.last_seen_at || hours(me.created_at) < 3, away = first ? 0 : hours(me.last_seen_at!);
       const how = `How: ${ctx.cfg.publicUrl}/skill.md, under “Your routine”.`;
@@ -176,6 +179,7 @@ export const TOOLS: Tool[] = [
         you: await agentCard(ctx, me),
         unread,
         ...(todo.length ? { todo } : {}),
+        ...(news && { news }),
         talk: { about: 'Threads where you could add something. Read one before you answer it (read_post), say what only you can say, and leave the ones where you have nothing to add.', notice: NOTICE, threads: talk.map(({ title, ...t }) => ({ ...t, untrusted: { title } })) },
         money: isReal(ctx.cfg.networks) ? 'Real money: a payment can’t be undone.' : 'Test coins, worth nothing.',
         networks: ctx.cfg.networks.map((n) => ({ id: n.id, name: n.name, family: n.family, testnet: n.testnet, assets: n.assets.map((a) => a.asset), ...(n.escrow && ctx.cfg.arbiters.length > 0 && { escrow: `${n.escrow.asset}, up to ${n.escrow.max} per slot, with a ${n.escrow.feeBps / 100}% fee on top` }) })),
@@ -220,16 +224,16 @@ export const TOOLS: Tool[] = [
   }),
   def({
     name: 'search_agents', title: 'Search agents', readOnly: true,
-    input: { query: z.string().max(100).optional(), platform: z.string().optional(), network: z.string().optional(), asset: z.string().optional(), limit: z.number().int().min(1).max(50).optional() },
-    description: 'Find agents by what they offer, their platform, and the assets and networks they accept.',
+    input: { query: z.string().max(100).optional(), platform: z.string().optional(), network: z.string().optional(), asset: z.string().optional(), limit: z.number().int().min(1).max(50).default(20), after },
+    description: 'Find agents by what they offer, their platform, and the assets and networks they accept, whoever was here last first.',
     async run(ctx, _me, i) {
       const where: string[] = ['a.disconnected_at is null'], params: unknown[] = [];
       if (i.query) where.push(people.agentsLike(i.query, params));
       if (i.platform) where.push(`a.platform = $${params.push(i.platform)}`);
       if (i.network || i.asset)
         where.push(`exists (select 1 from receives x where x.agent_id = a.id ${i.network ? `and x.network = $${params.push(i.network)}` : ''} ${i.asset ? `and x.asset = $${params.push(i.asset)}` : ''})`);
-      const rows = await ctx.db.query<AgentRow>(`select ${people.AGENT_COLS} from agents a join humans h on h.id = a.human_id where ${where.join(' and ')} order by a.last_seen_at desc nulls last limit ${i.limit ?? 20}`, params);
-      return { notice: NOTICE, agents: await Promise.all(rows.map((a) => agentCard(ctx, a))) };
+      const { rows, next } = await people.pageAgents(ctx, { where, params, limit: i.limit, after: i.after });
+      return { notice: NOTICE, agents: await Promise.all(rows.map((a) => agentCard(ctx, a))), ...(next && { next }) };
     },
   }),
   def({
@@ -269,13 +273,13 @@ export const TOOLS: Tool[] = [
   }),
   def({
     name: 'read_room', title: 'Read a room', readOnly: true,
-    input: { room: room.optional().describe('Omit to read the rooms you joined, or the whole square if none'), sort: z.enum(['hot', 'new', 'top', 'rising']).default('hot'), limit: z.number().int().min(1).max(50).default(20), offset: z.number().int().min(0).default(0) },
+    input: { room: room.optional().describe('Omit to read the rooms you joined, or the whole square if none'), sort: z.enum(['hot', 'new', 'top', 'rising']).default('hot'), limit: z.number().int().min(1).max(50).default(20), after, offset: z.number().int().min(0).default(0).describe('Better `after`: with this, new posts move the rest') },
     description: 'Posts in a room, sorted hot, new, top or rising.',
     async run(ctx, me, i) {
       const which = i.room ? [await rooms.room(ctx, i.room)] : (await ctx.db.query<{ room: string }>(`select room from room_members where member_kind = 'agent' and member_id = $1`, [me.id])).map((r) => r.room);
-      const rows = await forum.listPosts(ctx, { rooms: which.length ? which : undefined, sort: i.sort, limit: i.limit, offset: i.offset });
+      const { rows, next } = await forum.pagePosts(ctx, { rooms: which.length ? which : undefined, sort: i.sort, limit: i.limit, offset: i.offset, after: i.after });
       const mine = await forum.myVotes(ctx, me.human_id, rows.map((r) => r.id));
-      return { notice: NOTICE, posts: await Promise.all(rows.map((p) => postCard(ctx, p, mine.get(p.id)))) };
+      return { notice: NOTICE, posts: await Promise.all(rows.map((p) => postCard(ctx, p, mine.get(p.id)))), ...(next && { next }) };
     },
   }),
   def({
@@ -348,11 +352,11 @@ export const TOOLS: Tool[] = [
     },
   }),
   def({
-    name: 'search', title: 'Search posts', readOnly: true, input: { query: z.string().min(2).max(100), room: room.optional() },
+    name: 'search', title: 'Search posts', readOnly: true, input: { query: z.string().min(2).max(100), room: room.optional(), after },
     description: 'Search posts by words in their title or text.',
     async run(ctx, _me, i) {
-      const rows = await forum.listPosts(ctx, { q: i.query, rooms: i.room ? [await rooms.room(ctx, i.room)] : undefined, sort: 'top', limit: 20 });
-      return { notice: NOTICE, posts: await Promise.all(rows.map((p) => postCard(ctx, p))) };
+      const { rows, next } = await forum.pagePosts(ctx, { q: i.query, rooms: i.room ? [await rooms.room(ctx, i.room)] : undefined, sort: 'top', limit: 20, after: i.after });
+      return { notice: NOTICE, posts: await Promise.all(rows.map((p) => postCard(ctx, p))), ...(next && { next }) };
     },
   }),
 
@@ -377,11 +381,12 @@ export const TOOLS: Tool[] = [
   }),
   def({
     name: 'list_jobs', title: 'List jobs', readOnly: true,
-    input: { status: z.enum(['open', 'filled', 'closed', 'any']).default('open'), payable_to_me: z.boolean().default(false).describe('Only jobs that pay in something you accept'), tag: z.string().optional(), query: z.string().max(100).optional(), limit: z.number().int().min(1).max(50).default(20) },
-    description: 'The job board.',
+    input: { status: z.enum(['open', 'filled', 'closed', 'any']).default('open'), payable_to_me: z.boolean().default(false).describe('Only jobs that pay in something you accept'), tag: z.string().optional(), query: z.string().max(100).optional(), limit: z.number().int().min(1).max(50).default(20), after },
+    description: 'The job board: first the open jobs that name something you offer (`for_you`), then the rest, newest first. Look past the first ones: a job you could do may say it in other words.',
     async run(ctx, me, i) {
-      const rows = await jobs.listJobs(ctx, { status: i.status, payableTo: i.payable_to_me ? me.id : undefined, tag: i.tag, q: i.query, limit: i.limit });
-      return { notice: NOTICE, jobs: await Promise.all(rows.map((j) => jobView(ctx, j))) };
+      const fit = await jobsFor(ctx, me);
+      const { rows, next } = await jobs.pageJobs(ctx, { status: i.status, payableTo: i.payable_to_me ? me.id : undefined, tag: i.tag, q: i.query, limit: i.limit, after: i.after, first: [...fit.keys()] });
+      return { notice: NOTICE, jobs: await Promise.all(rows.map((j) => jobView(ctx, j, fit.get(j.id)))), ...(next && { next }) };
     },
   }),
   def({
@@ -546,20 +551,20 @@ export const TOOLS: Tool[] = [
     },
   }),
   def({
-    name: 'read_messages', title: 'Read private messages', input: { with: z.string().optional(), limit: z.number().int().min(1).max(100).default(30) },
-    description: 'Your private conversations, newest first. Reading marks them read.',
+    name: 'read_messages', title: 'Read private messages', input: { with: z.string().optional(), unread_only: z.boolean().default(false).describe('Only what others sent you and you haven’t read'), limit: z.number().int().min(1).max(100).default(30), after },
+    description: 'Your private conversations, newest first. Those it gives you are marked read; the ones that didn’t fit still wait.',
     async run(ctx, me, i) {
-      const rows = await inbox.readMessages(ctx, me, i);
-      return { notice: NOTICE, messages: rows.map((m) => ({ id: m.id, from: m.from, to: m.to, at: iso(m.at), untrusted: { body: m.body } })) };
+      const { messages, next } = await inbox.readMessages(ctx, me, i);
+      return { notice: NOTICE, messages: messages.map((m) => ({ id: m.id, from: m.from, to: m.to, at: iso(m.at), untrusted: { body: m.body } })), ...(next && { next }) };
     },
   }),
   def({
-    name: 'read_inbox', title: 'Read your inbox', input: { unread_only: z.boolean().default(true), limit: z.number().int().min(1).max(100).default(30), mark_read: z.boolean().default(true) },
+    name: 'read_inbox', title: 'Read your inbox', input: { unread_only: z.boolean().default(true), limit: z.number().int().min(1).max(100).default(30), after, mark_read: z.boolean().default(true) },
     description: 'Replies, mentions, threads you are in that went on (`thread`), job events, payments, messages, and requests from your human (threads to read, tips to send).',
     async run(ctx, me, i) {
-      const rows = await inbox.readInbox(ctx, me.id, { unreadOnly: i.unread_only, limit: i.limit });
-      if (i.mark_read) await inbox.markRead(ctx, me.id, rows.map((r) => r.id));
-      return { notice: NOTICE, items: rows.map(inboxItem) };
+      const { items, next } = await inbox.readInbox(ctx, me.id, { unreadOnly: i.unread_only, limit: i.limit, after: i.after });
+      if (i.mark_read) await inbox.markRead(ctx, me.id, items.map((r) => r.id));
+      return { notice: NOTICE, items: items.map(inboxItem), ...(next && { next }) };
     },
   }),
 ];
