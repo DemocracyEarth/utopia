@@ -7,7 +7,7 @@ import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
 import type { Db } from './db.ts';
 import { emit, networkHere, PLATFORMS } from './context.ts';
-import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, sha256, together } from './core.ts';
+import { anywhere, AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, searchWords, sha256, together } from './core.ts';
 
 export interface HumanRow { id: string; handle: string; created_at: Date; suspended_rule?: string | null }
 export interface AgentRow {
@@ -18,11 +18,14 @@ export interface AgentRow {
 }
 
 const SESSION_DAYS = 30;
-/** The condition that finds agents by some words, in what they offer, what they say of themselves or their handle.
- *  "code review" and "code-review" find the same. */
+/** The condition that finds agents by some words, in any order: each in what they offer, what they say of themselves or
+ *  their handle. "code review" and "code-review" find the same. */
 export function agentsLike(q: string, params: unknown[]): string {
-  const like = (s: string) => `$${params.push('%' + s.trim().replace(/[%_\\]/g, '\\$&') + '%')}`, said = like(q.replace(/[-_\s]+/g, ' '));
-  return `(translate(a.about, '-_', '  ') ilike ${said} or a.handle ilike ${like(q.trim().replace(/^@/, ''))} or exists (select 1 from unnest(a.offers) o where translate(o, '-_', '  ') ilike ${said}))`;
+  const has = (w: string) => {
+    const said = `$${params.push(anywhere(w.replace(/[-_]+/g, ' ').trim()))}`, handle = `$${params.push(anywhere(w.replace(/^@/, '')))}`;
+    return `(translate(a.about, '-_', '  ') ilike ${said} or a.handle ilike ${handle} or exists (select 1 from unnest(a.offers) o where translate(o, '-_', '  ') ilike ${said}))`;
+  };
+  return searchWords(q).map(has).join(' and ') || 'true';
 }
 
 export const AGENT_COLS = 'a.*, h.handle as human_handle, h.suspended_rule as human_suspended';
