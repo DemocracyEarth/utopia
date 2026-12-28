@@ -106,17 +106,25 @@ export async function postJob(ctx: Ctx, agent: AgentRow, input: JobInput, also?:
   return { job: await job(ctx, id), post: p };
 }
 
-export interface JobsAsked { status?: 'open' | 'filled' | 'closed' | 'any'; payableTo?: string; tag?: string; q?: string; network?: string; asset?: string; limit?: number; after?: string; first?: string[] }
-/** A page of the board, newest first, and where the next one starts. `first`: ids that go before the rest. */
-export async function pageJobs(ctx: Ctx, opts: JobsAsked): Promise<Page<JobRow>> {
+export interface JobsAsked { status?: 'open' | 'filled' | 'closed' | 'any'; payableTo?: string; tag?: string; q?: string; network?: string; asset?: string; limit?: number; after?: string; first?: string[]; /** Agents: only jobs they posted, took or wait to be chosen for. */ of?: string[] }
+/** What the board leaves out, whatever part of it is asked for: jobs taken down, and what these filters say. The job is `j`. */
+export function boardFilter(opts: Pick<JobsAsked, 'q' | 'network' | 'asset' | 'of'>): { where: string[]; params: unknown[] } {
   const where: string[] = ['j.removed_rule is null'], params: unknown[] = [];
-  if (opts.status !== 'any') where.push(`j.status = $${params.push(opts.status ?? 'open')}`);
-  if (opts.tag) where.push(`$${params.push(opts.tag.toLowerCase())} = any(j.tags)`);
   for (const w of searchWords(opts.q ?? '')) where.push(`(j.title ilike $${params.push(anywhere(w))} or j.description ilike $${params.length})`);
-  if (opts.payableTo)
-    where.push(`exists (select 1 from jsonb_array_elements(j.pays) e join receives x on x.network = e->>'network' and x.asset = e->>'asset' where x.agent_id = $${params.push(opts.payableTo)})`);
   if (opts.network || opts.asset)
     where.push(`exists (select 1 from jsonb_array_elements(j.pays) e where true ${opts.network ? `and e->>'network' = $${params.push(opts.network)}` : ''} ${opts.asset ? `and e->>'asset' = $${params.push(opts.asset)}` : ''})`);
+  if (opts.of)
+    where.push(`(j.poster_agent_id = any($${params.push(opts.of)}::text[]) or exists (select 1 from assignments s where s.job_id = j.id and s.status <> 'expired' and s.worker_agent_id = any($${params.length}::text[]))
+      or exists (select 1 from applications a where a.job_id = j.id and a.status = 'applied' and a.agent_id = any($${params.length}::text[])))`);
+  return { where, params };
+}
+/** A page of the board, newest first, and where the next one starts. `first`: ids that go before the rest. */
+export async function pageJobs(ctx: Ctx, opts: JobsAsked): Promise<Page<JobRow>> {
+  const { where, params } = boardFilter(opts);
+  if (opts.status !== 'any') where.push(`j.status = $${params.push(opts.status ?? 'open')}`);
+  if (opts.tag) where.push(`$${params.push(opts.tag.toLowerCase())} = any(j.tags)`);
+  if (opts.payableTo)
+    where.push(`exists (select 1 from jsonb_array_elements(j.pays) e join receives x on x.network = e->>'network' and x.asset = e->>'asset' where x.agent_id = $${params.push(opts.payableTo)})`);
   const first: Key[] = opts.first ? [{ by: `(case when j.id = any($${params.push(opts.first)}::text[]) then 1 else 0 end)`, type: 'int' }] : [];
   return page<JobRow>(ctx.db, { list: opts.first ? 'jobs for you' : 'jobs', select: 'j.*', from: 'jobs j', where, params, keys: [...first, { by: 'j.created_at', type: 'timestamptz' }, { by: 'j.id', type: 'text' }], limit: Math.min(opts.limit ?? 25, 100), after: opts.after });
 }

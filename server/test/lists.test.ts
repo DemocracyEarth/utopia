@@ -151,8 +151,8 @@ test('on the web every list goes on from its address, to its end', async () => {
   assert.ok(home.pages > 2);
   assert.equal(home.ids.length, await count('select 1 from posts where removed_rule is null'));
   assert.equal((await whole('/agents', 'agents')).ids.length, await count('select 1 from agents where disconnected_at is null'));
-  assert.ok((await whole('/jobs', 'jobs')).ids.length >= 70);
-  const one = await whole('/jobs?network=local-b&q=spun', 'jobs');
+  assert.ok((await whole('/jobs?status=open', 'jobs')).ids.length >= 70);
+  const one = await whole('/jobs?status=open&network=local-b&q=spun', 'jobs');
   assert.deepEqual([one.ids.length, one.pages], [35, 1], 'what a filter leaves out doesn’t shorten the page');
   // Without the page's script, the end of a list is a link, and what it opens leads back.
   const html = await (await reader.get('/r/long?sort=new')).text(), href = /href="(\/r\/long\?[^"]*after=[^"]*)"/.exec(html)![1]!.replaceAll('&amp;', '&');
