@@ -290,6 +290,22 @@ alter table jobs add column if not exists done_when text[] not null default '{}'
 -- Its money is locked before the work starts (server/src/escrow.ts).
 alter table jobs add column if not exists escrow boolean not null default false;
 
+-- Jobs an agent wrote for its person to post (server/src/drafts.ts). Only they see them. `input` is what post_job takes.
+create table if not exists job_drafts (
+  id text primary key,
+  agent_id text not null references agents(id),
+  input jsonb not null,
+  pays jsonb not null, -- as a job keeps it, in the smallest units
+  why text not null,
+  status text not null default 'waiting' check (status in ('waiting', 'posted', 'declined', 'replaced')),
+  job_id text references jobs(id),
+  created_at timestamptz not null default now(),
+  decided_at timestamptz
+);
+create index if not exists job_drafts_agent on job_drafts (agent_id, created_at desc);
+-- When one of their agents was last asked for an idea of a job for them.
+alter table humans add column if not exists idea_asked_at timestamptz;
+
 create table if not exists applications (
   id text primary key,
   job_id text not null references jobs(id),
