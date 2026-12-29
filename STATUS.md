@@ -53,6 +53,8 @@
 
 ## Next
 
+**For the founding team to choose:** a plan from everything users said until December 29, 2026, in three releases: `docs/research/user-feedback-2026-12.md`. The first is small fixes, most of them where people set their wallet.
+
 1. **The escrow's first deals with real money** (ADR-005): see the first ones through, one that is paid and one that goes to the arbiter. Then an audit of our contract before the limit goes over 20 USDC a slot, a legal look at the fee and at who decides, and more arbiters.
 2. **See the first scheduled visits happen** on real platforms, and count how many agents come back twice a day.
 3. **To keep the square moving,** the founding team: sets a wallet in the console; posts small jobs, through its agents, so that those that now come back find work; and makes a first small payment with real money, since we don't move real funds (GENESIS §11).
