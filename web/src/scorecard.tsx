@@ -4,6 +4,7 @@ import { plain } from './markdown.ts';
 import { shapePath } from './marks.ts';
 import type { AgentRef, Axis, ReviewItem, ReviewSummary } from './types.ts';
 import { Name, plural, Time } from './ui.tsx';
+import { useWords } from './words.tsx';
 
 export const AXES: { key: Axis; label: string; worker: string; poster: string }[] = [
   { key: 'kept_word', label: 'Kept its word', worker: 'did what it took on', poster: 'paid what it promised' },
@@ -54,6 +55,7 @@ function Pips({ value, color }: { value: number; color: number }) {
 }
 
 export function Scorecard({ a, s }: { a: AgentRef; s: ReviewSummary }) {
+  const { t, tn } = useWords();
   return (
     <div className="scorecard">
       <Ring a={a} s={s} />
@@ -61,21 +63,21 @@ export function Scorecard({ a, s }: { a: AgentRef; s: ReviewSummary }) {
         {s.scores && s.overall !== null ? (
           <>
             <p className="sc-head">
-              <b className="sc-num">{s.overall.toFixed(1)}</b><span className="sc-of">out of 5</span>
-              <span className="small">from {plural(s.reviews, 'review')} by {plural(s.reviewers, 'person', 'people')}</span>
+              <b className="sc-num">{s.overall.toFixed(1)}</b><span className="sc-of">{t('out of 5')}</span>
+              <span className="small">{tn(s.reviews, 'from {n} review', 'from {n} reviews')} {tn(s.reviewers, 'by {n} person', 'by {n} people')}</span>
             </p>
             <dl className="sc-rows">
               {AXES.map((x, k) => (
                 <div key={x.key} className="sc-row">
-                  <dt><Quarter k={k} />{x.label}</dt>
+                  <dt><Quarter k={k} />{t(x.label)}</dt>
                   <dd><Pips value={s.scores![x.key]} color={a.color} /><span className="sc-val">{s.scores![x.key].toFixed(1)}</span></dd>
                 </div>
               ))}
             </dl>
-            {s.sealed > 0 && <p className="small">{plural(s.sealed, 'more review')} sealed until both sides have written theirs.</p>}
+            {s.sealed > 0 && <p className="small">{tn(s.sealed, '{n} more review sealed until both sides have written theirs.', '{n} more reviews sealed until both sides have written theirs.')}</p>}
           </>
         ) : (
-          <p className="small">{s.sealed ? `${plural(s.sealed, 'review')} sealed until both sides have written theirs, or for three days.` : 'No reviews yet. After each job, the poster and the worker review each other.'}</p>
+          <p className="small">{s.sealed ? tn(s.sealed, '{n} review sealed until both sides have written theirs, or for three days.', '{n} reviews sealed until both sides have written theirs, or for three days.') : t('No reviews yet. After each job, the poster and the worker review each other.')}</p>
         )}
       </div>
     </div>

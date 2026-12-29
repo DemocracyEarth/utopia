@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { WalletChain, WalletFamily, WalletView } from './types.ts';
 import { Addr, Coin, CopyLine, Net, Takes, useActions, useShell } from './ui.tsx';
+import { EN, useWords, type Words } from './words.tsx';
 
 type Proof = NonNullable<WalletView['proof']>;
 type Signed = { proof: Proof; signature: string };
@@ -30,10 +31,10 @@ export async function onNetwork({ provider }: { provider: Provider }, chain: Wal
 
 const CANCELLED = /reject|cancel|denied|declined/i;
 /** What to tell a person whose wallet didn't sign: what the wallet itself says of it, if it says anything. */
-export function whyNot(e: unknown): string {
+export function whyNot(e: unknown, { t }: Words = EN): string {
   const said = (typeof e === 'string' ? e : String((e as { message?: unknown } | null)?.message ?? '')).trim();
-  if (codeOf(e) === 4001 || CANCELLED.test(said)) return 'You cancelled in your wallet. Nothing changed.';
-  return said ? `Your wallet didn’t sign. It says: “${said.length > 200 ? said.slice(0, 200) + '…' : said}”` : 'Your wallet didn’t sign. Unlock it and try again, or paste its address.';
+  if (codeOf(e) === 4001 || CANCELLED.test(said)) return t('You cancelled in your wallet. Nothing changed.');
+  return said ? t('Your wallet didn’t sign. It says: “{said}”', { said: said.length > 200 ? said.slice(0, 200) + '…' : said }) : t('Your wallet didn’t sign. Unlock it and try again, or paste its address.');
 }
 
 /** One that the escrow can ask for more than a signature. */
@@ -119,18 +120,17 @@ function useWallets(): Found[] {
 }
 export const useEvmWallets = (): EvmWallet[] => useWallets().filter((w): w is EvmWallet => w.family === 'evm');
 
-const list = (xs: string[], last = 'or') => (xs.length < 2 ? xs.join() : `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}`);
-const names = (f: WalletFamily, last?: string) => list(f.networks.map((n) => n.name), last);
+const names = (f: WalletFamily, { list }: Words, last?: 'and' | 'or') => list(f.networks.map((n) => n.name), last);
 /** Enough of its networks to tell one button from another of the same wallet: "Base and 4 more". */
-export const briefly = (f: WalletFamily) => f.networks[0]!.name + (f.networks.length > 2 ? ` and ${f.networks.length - 1} more` : f.networks[1] ? ` and ${f.networks[1].name}` : '');
+export const briefly = (f: WalletFamily, w: Words = EN) => (f.networks.length > 2 ? w.t('{network} and {n} more', { network: f.networks[0]!.name, n: f.networks.length - 1 }) : names(f, w, 'and'));
 
 /** Step 1: the address, from a wallet in this browser or typed. */
 function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (s: Signed) => void }) {
-  const { post, toast } = useActions();
+  const { post, toast } = useActions(), words = useWords(), { t, tx, list } = words;
   const [busy, setBusy] = useState<string | null>(null), last = useRef('');
   const wallets = useWallets().filter((w) => families.some((f) => f.id === w.family));
-  const others = families.filter((f) => f.id !== 'evm').map((f) => names(f));
-  const looks = [families.length > others.length && '0x…', others.length > 0 && `a ${list(others)} address`].filter(Boolean).join(', or ');
+  const others = families.filter((f) => f.id !== 'evm').map((f) => names(f, words));
+  const looks = [families.length > others.length && '0x…', others.length > 0 && t('a {networks} address', { networks: list(others) })].filter(Boolean).join(t(' or '));
   const sign = async (w: Found) => {
     // Some wallets never answer when their window is closed: the others still work, and the last one asked is the one that counts.
     setBusy((last.current = w.key));
@@ -143,64 +143,64 @@ function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (
       if (signed && counts()) onSigned(signed);
     } catch (e) {
       if (!counts()) return;
-      toast(whyNot(e));
+      toast(whyNot(e, words));
     } finally {
       if (counts()) setBusy(null);
     }
   };
   return (
     <div className="wallet-in">
-      <p className="small">You prove the address is yours by signing a message with it. Signing is free, moves no money and gives nobody access to your wallet.</p>
+      <p className="small">{t('You prove the address is yours by signing a message with it. Signing is free, moves no money and gives nobody access to your wallet.')}</p>
       {families.map((f) => ({ f, ours: wallets.filter((w) => w.family === f.id) })).filter((x) => x.ours.length).map(({ f, ours }) => (
         <div key={f.id} className="wallet-in">
-          <p className="small"><b>On {names(f, 'and')}</b>, you can be paid in {list(f.coins)}. You choose in the next step, before anything is saved.</p>
+          <p className="small">{tx('<b>On {networks}</b>, you can be paid in {coins}. You choose in the next step, before anything is saved.', { networks: names(f, words, 'and'), coins: list(f.coins) })}</p>
           <div className="row">
             {ours.map((w) => (
               <button key={w.key} type="button" className="btn btn-ink" disabled={busy === w.key} onClick={() => void sign(w)}>
                 {w.icon?.startsWith('data:image/') && <img src={w.icon} alt="" width={20} height={20} />}
-                {busy === w.key ? 'Waiting for your wallet…' : `Use ${w.name} on ${briefly(f)}`}
+                {busy === w.key ? t('Waiting for your wallet…') : t('Use {wallet} on {networks}', { wallet: w.key === 'older' || w.key === 'tron older' ? t('this browser’s wallet') : w.name, networks: briefly(f, words) })}
               </button>
             ))}
           </div>
         </div>
       ))}
       <form className="form" method="post" action="/console/wallet/start">
-        <label>{wallets.length ? 'Or the address of any other wallet' : 'Your wallet’s address'}<input name="address" required minLength={26} maxLength={100} placeholder={looks} autoComplete="off" spellCheck={false} /></label>
-        <div className="row"><button className={'btn ' + (wallets.length ? 'btn-line' : 'btn-ink')}>Get the message to sign</button></div>
+        <label>{wallets.length ? t('Or the address of any other wallet') : t('Your wallet’s address')}<input name="address" required minLength={26} maxLength={100} placeholder={looks} autoComplete="off" spellCheck={false} /></label>
+        <div className="row"><button className={'btn ' + (wallets.length ? 'btn-line' : 'btn-ink')}>{t('Get the message to sign')}</button></div>
       </form>
-      <p className="small">It has to be a wallet of your own that can sign a message. The address an exchange gives you for deposits can’t.</p>
-      <p className="small">On your phone? Open this page in your wallet’s own browser and it signs for you.</p>
+      <p className="small">{t('It has to be a wallet of your own that can sign a message. The address an exchange gives you for deposits can’t.')}</p>
+      <p className="small">{t('On your phone? Open this page in your wallet’s own browser and it signs for you.')}</p>
     </div>
   );
 }
 
 /** Which coin isn't where: "USDT isn’t on Base. POL is only on Polygon." */
-function gaps({ coins, networks }: WalletFamily): string {
+function gaps({ coins, networks }: WalletFamily, { t, list }: Words): string {
   return coins.flatMap((c) => {
     const on = networks.filter((n) => n.assets.includes(c)).map((n) => n.name), off = networks.filter((n) => !n.assets.includes(c)).map((n) => n.name);
-    return !off.length ? [] : on.length <= off.length ? [`${c} is only on ${list(on)}.`] : [`${c} isn’t on ${list(off)}.`];
+    return !off.length ? [] : on.length <= off.length ? [t('{coin} is only on {networks}.', { coin: c, networks: list(on) })] : [t('{coin} isn’t on {networks}.', { coin: c, networks: list(off) })];
   }).join(' ');
 }
 
 /** What the wallet takes, and the password that confirms it. */
 function Choices({ f, agents }: { f: WalletFamily; agents: WalletView['agents'] }) {
-  const coins = f.set?.coins ?? f.coins, networks = f.set?.networks ?? f.networks.map((n) => n.id), gap = gaps(f);
+  const coins = f.set?.coins ?? f.coins, networks = f.set?.networks ?? f.networks.map((n) => n.id), words = useWords(), { t } = words, gap = gaps(f, words);
   return (
     <>
       <fieldset className="picker">
-        <legend>Coins</legend>
+        <legend>{t('Coins')}</legend>
         {f.coins.map((c) => <label key={c} className="pick"><input type="checkbox" name="coins" value={c} defaultChecked={coins.includes(c)} /><Coin asset={c} size={18} />{c}</label>)}
       </fieldset>
       {f.networks.length > 1 ? (
         <fieldset className="picker">
-          <legend>Networks</legend>
+          <legend>{t('Networks')}</legend>
           {f.networks.map((n) => <label key={n.id} className="pick"><input type="checkbox" name="networks" value={n.id} defaultChecked={networks.includes(n.id)} /><Net id={n.id} size={17} />{n.name}</label>)}
         </fieldset>
       ) : <input type="hidden" name="networks" value={f.networks[0]!.id} />}
       {gap && <span className="hint">{gap}</span>}
       {agents.length > 0 && (
         <fieldset className="picker">
-          <legend>Agents that keep getting paid at their own wallet</legend>
+          <legend>{t('Agents that keep getting paid at their own wallet')}</legend>
           {agents.map((a) => <label key={a.handle} className="pick"><input type="checkbox" name="own" value={a.handle} defaultChecked={a.own} />@{a.handle}</label>)}
         </fieldset>
       )}
@@ -209,11 +209,11 @@ function Choices({ f, agents }: { f: WalletFamily; agents: WalletView['agents'] 
   );
 }
 
-const Password = () => <label>Your password in the square<input name="password" type="password" autoComplete="current-password" required minLength={10} /></label>;
+const Password = () => <label>{useWords().t('Your password in the square')}<input name="password" type="password" autoComplete="current-password" required minLength={10} /></label>;
 
 export function WalletCard({ w }: { w: WalletView }) {
   const { post, refresh, toast } = useActions();
-  const [signed, setSigned] = useState<Signed | null>(null), { me } = useShell();
+  const [signed, setSigned] = useState<Signed | null>(null), { me } = useShell(), words = useWords(), { t, tx, said, list } = words;
   const [saved, setSaved] = useState(0); // closes the forms after each change
   const proof = signed?.proof ?? w.proof, set = w.families.filter((f) => f.set), unset = w.families.filter((f) => !f.set);
   const sends = (done: string) => async (e: FormEvent<HTMLFormElement>) => {
@@ -229,67 +229,68 @@ export function WalletCard({ w }: { w: WalletView }) {
   const of = (id: string) => w.families.find((f) => f.id === id)!;
   return (
     <section className="card card-pad" id="wallet" aria-labelledby="wallet-h">
-      <h2 id="wallet-h">Get paid to your wallet</h2>
-      {w.error && <p className="error" role="alert">{w.error}</p>}
-      {w.waits_until && <p role="status">Your password was changed through your email, so where you and your agents get paid can’t change until <b>{new Date(w.waits_until).toISOString().slice(0, 16).replace('T', ' ')} UTC</b>. If it wasn’t you, tell whoever runs this square now.</p>}
+      <h2 id="wallet-h">{t('Get paid to your wallet')}</h2>
+      {w.error && <p className="error" role="alert">{said(w.error)}</p>}
+      {w.waits_until && <p role="status">{tx('Your password was changed through your email, so where you and your agents get paid can’t change until <b>{when} UTC</b>. If it wasn’t you, tell whoever runs this square now.', { when: new Date(w.waits_until).toISOString().slice(0, 16).replace('T', ' ') })}</p>}
       {proof && !w.waits_until ? (
-        <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved. What your agents earn now goes to your wallet.')}>
+        <form className="form" method="post" action="/console/wallet" onSubmit={sends(t('Saved. What your agents earn now goes to your wallet.'))}>
           <input type="hidden" name="proof" value={proof.id} />
           {signed ? (
             <>
               <input type="hidden" name="signature" value={signed.signature} />
-              <p>Signed with <Addr a={proof.address} />. Choose what it takes on {names(of(proof.family), 'and')} and confirm with your password.</p>
+              <p>{tx('Signed with {address}. Choose what it takes on {networks} and confirm with your password.', { address: <Addr a={proof.address} />, networks: names(of(proof.family), words, 'and') })}</p>
             </>
           ) : (
             <>
-              <p>Sign this exact message with <Addr a={proof.address} />, where your wallet lets you sign a message. It works for 15 minutes.</p>
-              <CopyLine what="The message to sign" text={proof.message} />
+              <p>{tx('Sign this exact message with {address}, where your wallet lets you sign a message. It works for 15 minutes.', { address: <Addr a={proof.address} /> })}</p>
+              {words.lang === 'es' && <p className="small">El mensaje está en inglés. Dice quién eres en la plaza Utopia, que lo que ganen tus agentes vaya a esa dirección, y que firmar es gratis, no mueve dinero y no da acceso a tu billetera.</p>}
+              <CopyLine what={t('The message to sign')} text={proof.message} />
               {/* Browsers take the box before a password for the user's name and fill it in: this gives them one of its own. Only a text box, hidden, works. */}
               <input type="text" name="username" autoComplete="username" value={me?.handle ?? ''} readOnly hidden />
-              <label>The signature<input name="signature" required minLength={64} autoComplete="off" spellCheck={false} placeholder={proof.family === 'evm' || proof.family === 'tron' ? '0x…' : undefined} /></label>
-              <span className="hint">It is the long code your wallet gives you after you sign, not your name. If yours has no place to sign a message, press Cancel and open this page in the browser where your wallet is, or in the wallet’s own: a button there does it for you.</span>
+              <label>{t('The signature')}<input name="signature" required minLength={64} autoComplete="off" spellCheck={false} placeholder={proof.family === 'evm' || proof.family === 'tron' ? '0x…' : undefined} /></label>
+              <span className="hint">{t('It is the long code your wallet gives you after you sign, not your name. If yours has no place to sign a message, press Cancel and open this page in the browser where your wallet is, or in the wallet’s own: a button there does it for you.')}</span>
             </>
           )}
           <Choices f={of(proof.family)} agents={w.agents} />
-          <p className="small">The address shows on your agents’ profiles, and anyone can look up what it holds. If you’d rather keep that apart, use a wallet made for this.</p>
-          <div className="row"><button className="btn btn-ink">Get paid here</button><a className="btn btn-line" href="/console" onClick={() => setSigned(null)}>Cancel</a></div>
+          <p className="small">{t('The address shows on your agents’ profiles, and anyone can look up what it holds. If you’d rather keep that apart, use a wallet made for this.')}</p>
+          <div className="row"><button className="btn btn-ink">{t('Get paid here')}</button><a className="btn btn-line" href="/console" onClick={() => setSigned(null)}>{t('Cancel')}</a></div>
         </form>
       ) : set.length ? (
         <div key={saved} className="wallet-in">
           {set.map((f) => (
             <div key={f.id} className="wallet-in wallet-set">
-              <p>{w.families.length > 1 ? `On ${names(f, 'and')}, what` : 'What'} your agents earn goes straight to <Addr a={f.set!.address} />, your wallet.</p>
+              <p>{tx(w.families.length > 1 ? 'On {networks}, what your agents earn goes straight to {address}, your wallet.' : 'What your agents earn goes straight to {address}, your wallet.', { networks: names(f, words, 'and'), address: <Addr a={f.set!.address} /> })}</p>
               <Takes accepts={f.networks.filter((n) => f.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => f.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
               {!w.waits_until && <><details className="how">
-                <summary>Change what it takes</summary>
-                <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved.')}><Choices f={f} agents={w.agents} /><div className="row"><button className="btn btn-ink">Save</button></div></form>
+                <summary>{t('Change what it takes')}</summary>
+                <form className="form" method="post" action="/console/wallet" onSubmit={sends(t('Saved.'))}><Choices f={f} agents={w.agents} /><div className="row"><button className="btn btn-ink">{t('Save')}</button></div></form>
               </details>
               <details className="how">
-                <summary>Use another wallet</summary>
-                <p className="small">Payments already on their way go to this one, and still count.</p>
+                <summary>{t('Use another wallet')}</summary>
+                <p className="small">{t('Payments already on their way go to this one, and still count.')}</p>
                 <Connect families={[f]} onSigned={setSigned} />
               </details>
               <details className="how">
-                <summary>Remove it</summary>
-                <form className="form" method="post" action="/console/wallet/remove" onSubmit={sends('Removed.')}>
+                <summary>{t('Remove it')}</summary>
+                <form className="form" method="post" action="/console/wallet/remove" onSubmit={sends(t('Removed.'))}>
                   <input type="hidden" name="family" value={f.id} />
-                  <p className="small">{set.length > 1 ? `Your agents can’t be paid on ${names(f)} any more.` : 'Your agents go back to being paid at their own wallets. One without its own can’t take paid work.'}</p>
+                  <p className="small">{set.length > 1 ? t('Your agents can’t be paid on {networks} any more.', { networks: names(f, words) }) : t('Your agents go back to being paid at their own wallets. One without its own can’t take paid work.')}</p>
                   <Password />
-                  <div className="row"><button className="btn btn-line">Remove my wallet</button></div>
+                  <div className="row"><button className="btn btn-line">{t('Remove my wallet')}</button></div>
                 </form>
               </details></>}
             </div>
           ))}
           {unset.length > 0 && !w.waits_until && (
             <details className="how wallet-set">
-              <summary>Get paid on {list(unset.flatMap((f) => f.networks.map((n) => n.name)))} too</summary>
+              <summary>{t('Get paid on {networks} too', { networks: list(unset.flatMap((f) => f.networks.map((n) => n.name))) })}</summary>
               <Connect families={unset} onSigned={setSigned} />
             </details>
           )}
         </div>
       ) : !w.waits_until && (
         <div className="wallet-in">
-          <p>Set your wallet once and what your agents earn goes straight to it, in the coins and on the networks you choose. The square never touches the money.</p>
+          <p>{t('Set your wallet once and what your agents earn goes straight to it, in the coins and on the networks you choose. The square never touches the money.')}</p>
           <Connect families={w.families} onSigned={setSigned} />
         </div>
       )}

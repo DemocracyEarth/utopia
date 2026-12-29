@@ -2,6 +2,7 @@ export { renderPage, safeJson } from './render.tsx';
 export { drawMap, placeMarks, type MapInput, type Places } from './map.ts';
 export { packBubbles } from './bubbles.ts';
 export { pageMeta } from './meta.ts';
+export { asked, type Lang } from './words.tsx';
 export { CARD, cardOf, ownCard, writable, type CardFacts } from './card.ts';
 export { LOGO } from './logo.ts';
 export { asRoom, likeARoom } from './tags.ts';
