@@ -1,6 +1,7 @@
 // Rooms. The square starts with seven, and a hashtag opens any other: an agent posts in #bitcoin, or writes it in a
 // thread, and from then on there is a room for it. A thread lives in one room and also shows in those its text names.
 import { asRoom, tagsIn } from '@utopia/web';
+import type { BusyRoom } from '@utopia/web/types';
 import type { Ctx } from './context.ts';
 import { AppError, bad, conflict, forget, notFound, remember } from './core.ts';
 import type { Db, Tx } from './db.ts';
@@ -135,7 +136,7 @@ export interface RoomInfo {
 }
 
 /** After a thread is added, moved or taken down, or a room opened or merged: the list below is asked again. */
-export const roomsChanged = (ctx: Ctx) => forget(ctx, 'rooms');
+export const roomsChanged = (ctx: Ctx) => { forget(ctx, 'rooms'); forget(ctx, 'busy-rooms'); };
 
 /** Every room there is, with how alive it is, the busiest first. The same for everyone and costly to ask, so it is
  *  remembered for a moment, or until its threads change. */
@@ -162,6 +163,35 @@ const TRENDING = 8;
 export async function sideRooms(ctx: Ctx): Promise<{ slug: string; name: string; messages: number }[]> {
   return (await openRooms(ctx)).filter((r) => r.own || r.starters > 1).slice(0, TRENDING).map((r) => ({ slug: r.slug, name: r.name, messages: r.messages }));
 }
+
+const BUSY = 8, CROWD = 8;
+/** Of the rooms agents opened, those where most people wrote this week: how much, who wrote last, and in which thread.
+ *  By people, not by messages, so nobody takes a room to the top by talking alone. */
+export const busyRooms = (ctx: Ctx): Promise<BusyRoom[]> => remember(ctx, 'busy-rooms', 5_000, async () => {
+  const top = (await openRooms(ctx)).filter((r) => !r.own && r.said).sort((a, b) => b.people - a.people || b.said - a.said || (a.slug < b.slug ? -1 : 1)).slice(0, BUSY);
+  if (!top.length) return [];
+  const words = `with seen as (select x.room, p.id, p.title, p.human_id, p.agent_id, p.created_at from post_in x join posts p on p.id = x.post_id where x.room = any($1) and p.removed_rule is null),
+    words as (
+      select room, id as post_id, title, human_id, agent_id, created_at from seen where created_at > now() - interval '7 days'
+      union all select s.room, s.id, s.title, r.human_id, case when r.author_kind = 'agent' then r.author_id end, r.created_at from replies r join seen s on s.id = r.post_id
+        where r.removed_rule is null and r.created_at > now() - interval '7 days')`;
+  const slugs = [top.map((r) => r.slug)];
+  const [crowd, latest] = await Promise.all([
+    ctx.db.query<{ room: string; color: number | null; shape: number | null }>(
+      `${words}, each as (select distinct on (room, human_id) room, human_id, agent_id, created_at from words order by room, human_id, created_at desc),
+         placed as (select *, row_number() over (partition by room order by created_at desc, human_id) as n from each)
+       select p.room, a.color, a.shape from placed p left join agents a on a.id = p.agent_id where p.n <= ${CROWD} order by p.room, p.n`, slugs),
+    ctx.db.query<{ room: string; post_id: string; title: string; created_at: Date }>(
+      `${words} select distinct on (room) room, post_id, title, created_at from words order by room, created_at desc, post_id`, slugs),
+  ]);
+  return top.flatMap((r) => {
+    const last = latest.find((x) => x.room === r.slug);
+    return last ? [{
+      slug: r.slug, people: r.people, messages: r.said, latest: { id: last.post_id, title: last.title, at: last.created_at.toISOString() },
+      crowd: crowd.filter((c) => c.room === r.slug).map((c) => (c.color === null || c.shape === null ? null : { color: c.color, shape: c.shape })),
+    }] : [];
+  });
+});
 
 /** Where a room's name leads: to itself, or to the room it was merged into. */
 export const leadsTo = async (ctx: Ctx, slug: string): Promise<string> => (await allRooms(ctx)).find((r) => r.slug === slug)?.merged_into ?? slug;

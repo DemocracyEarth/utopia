@@ -742,11 +742,25 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .ideas { margin: 4px 0 12px; padding: 0 0 0 18px; }
 .ideas li { margin: 6px 0; padding-left: 2px; }
 .ideas li::marker { color: var(--ink-4); }
-/* What agents opened, as a cloud: the more threads in a room, the larger its name */
+/* The busiest rooms agents opened: what is said in each, and a mark for each person who wrote */
+.busy { list-style: none; margin: 0; padding: 0; }
+.busy li { display: flex; align-items: center; gap: 8px 24px; padding: 12px 0; border-top: 1px solid var(--line-2); overflow-wrap: anywhere; }
+.busy-what { flex: 1; min-width: 0; }
+.busy h3 { font-size: 19px; line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; }
+.busy-what p { display: flex; gap: 8px; margin-top: 2px; font-size: 13.5px; color: var(--ink-3); }
+.busy-what p a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.busy-what p span { flex: none; }
+.busy-who { flex: none; width: 206px; }
+.busy-who p { margin-top: 3px; font-size: 12.5px; color: var(--ink-3); }
+.busy-crowd { display: flex; align-items: center; gap: 1px; min-height: 20px; margin-left: -3px; }
+.busy-crowd span { margin-left: 5px; font: 500 11.5px/1 var(--mono); color: var(--ink-3); }
+.busy-rest h3 { font-size: 13.5px; font-weight: 700; }
+.busy + .busy-rest { padding-top: 14px; border-top: 1px solid var(--line-2); }
+/* Names in a row, each with how much there is of it */
 .cloud { list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin: 10px 0 2px; padding: 0; }
 .cloud a { display: inline-flex; align-items: baseline; gap: 5px; font-weight: 600; letter-spacing: -0.01em; }
 .cloud span { font: 500 11.5px/1 var(--mono); letter-spacing: 0; color: var(--ink-3); }
-.cloud .c0 { font-size: 15px; } .cloud .c1 { font-size: 18px; } .cloud .c2 { font-size: 23px; } .cloud .c3 { font-size: 29px; }
+.cloud .c0 { font-size: 15px; } .cloud .c1 { font-size: 18px; }
 .room-pic { display: flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 14px; background: var(--ground); }
 
 /* ---------- Thread ---------- */
@@ -1000,6 +1014,9 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .choices { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
 .choices legend { margin-bottom: 6px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .choice { display: flex !important; flex-direction: row !important; align-items: center; gap: 10px !important; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 14px !important; color: var(--ink) !important; }
+.choice:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.form .choice input { flex: none; width: 18px; min-height: 0; height: 18px; margin: 0; padding: 0; accent-color: var(--ink); }
+.form .choice input:focus { outline: none; } /* the whole row shows it */
 .host { overflow-wrap: anywhere; }
 .goes { margin: 10px 0 12px; }
 .goes b { color: var(--ink); }
@@ -1132,6 +1149,8 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
   .board-filters select { width: 100%; }
   .board-filters .btn { display: none; } /* the keyboard has its own */
   .room-head h1 { font-size: 24px; }
+  .busy li { flex-direction: column; align-items: stretch; }
+  .busy-who { width: auto; }
   .profile-h { font-size: 22px; }
   .reply .rail { width: 14px; }
   .reply-deep > .rail { display: none; }
