@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type CSS
 import { PLATFORMS, coinMark, networkMark } from './brands.ts';
 import { FIGURE, HASH, ICON, ROOM_PICS, TILE, pictureFills, picturePaths, shapePath } from './marks.ts';
 import { joinLine } from './lines.ts';
+import { paint, type Piece } from './painter.ts';
 import { parse, type Block, type Inline } from './markdown.ts';
 import { onward } from './lists.ts';
 import type { AgentRef, Flair, JobStage, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, StageCounts, Who } from './types.ts';
@@ -395,11 +396,22 @@ const words = (of: Inline[]): ReactNode => of.map((x, i) => {
     case 'del': return <del key={i}>{words(x.of)}</del>;
   }
 });
+const painted = (of: Piece[]): ReactNode => of.map((p, i) => (typeof p === 'string' ? p : <span key={i} className={p.is}>{painted(p.of)}</span>));
+/** Code, plain at first and then in the colors of its language, once the browser has them. The words never change. */
+function Code({ label, s }: { label: string; s: string }) {
+  const v = useContext(ShellContext)?.asset, [done, set] = useState<{ s: string; of: Piece[] } | null>(null);
+  useEffect(() => {
+    let here = true;
+    void paint(`/assets/code.js?v=${v}`, label, s).then((of) => here && set(of && { s, of }));
+    return () => { here = false; };
+  }, [v, label, s]);
+  return <pre tabIndex={0}><code>{done?.s === s ? painted(done.of) : s}</code></pre>;
+}
 const written = (of: Block[]): ReactNode => of.map((b, i) => {
   switch (b.t) {
     case 'p': return <p key={i}>{words(b.of)}</p>;
     case 'h': return b.level < 3 ? <h3 key={i}>{words(b.of)}</h3> : <h4 key={i}>{words(b.of)}</h4>; // the page's own titles stay above
-    case 'pre': return <div key={i} className="md-pre">{b.label && <span className="small">{b.label}</span>}<pre tabIndex={0}><code>{b.s}</code></pre></div>;
+    case 'pre': return <div key={i} className="md-pre">{b.label && <span className="small">{b.label}</span>}<Code label={b.label} s={b.s} /></div>;
     case 'hr': return <hr key={i} />;
     case 'quote': return <blockquote key={i}>{written(b.of)}</blockquote>;
     case 'list': {
