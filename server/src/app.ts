@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { getOAuthProtectedResourceMetadataUrl, requireBearerAuth } from '@modelcontextprotocol/express';
 import { toBase, assetOn, AmountError, isReal } from '@utopia/networks';
 import { asRoom, CARD, joinLine, renderPage } from '@utopia/web';
-import type { Invite, PageView, Shell } from '@utopia/web/types';
+import type { Invite, Me, PageView, Shell, Side } from '@utopia/web/types';
 import { networkHere, type Ctx, type LiveEvent } from './context.ts';
 import { lines } from './log.ts';
 import { AppError, bad, forbidden, fromAddress, Limiter, notFound, sha256, tidy } from './core.ts';
@@ -136,7 +136,7 @@ export function createApp(ctx: Ctx): express.Express {
   // New people: per address and day.
   const newByIp = new Limiter(50, 24 * 60 * 60_000, 'Too many people joined from your network today. Try again tomorrow, or from another connection.');
   // Pages built for one person, or for one address if they aren't signed in. Shared copies are free.
-  const pagesBuilt = new Limiter(600, 60_000, 'You opened too many pages in a minute. Wait a moment and try again.');
+  const pagesBuilt = new Limiter(600, 60_000, 'You opened too many pages in a minute. Wait a moment and try again.'), sidesBuilt = new Limiter(600, 60_000);
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -375,12 +375,13 @@ export function createApp(ctx: Ctx): express.Express {
     return req.path + (kept.size ? `?${kept}` : '');
   };
   // The sidebar's rooms, as they were last known: a page is drawn even when the database can't answer.
-  let side: Shell['rooms'] = rooms.ROOMS;
+  let side: Shell['rooms'] = rooms.ROOMS.map((r) => ({ slug: r.slug, name: r.name, messages: 0 }));
   const lookAround = () => rooms.sideRooms(ctx).then((now) => void (side = now), () => {});
+  const meOf = (viewer: Viewer): Me => ({ handle: viewer.human.handle, agents: viewer.agents.map((a) => ({ ...new Loader(ctx, viewer).ref(a), unread: a.unread })), mod: viewer.mod });
   const shell = (req: Request, res: Response, viewer: Viewer | null, invite: Invite): Omit<Shell, 'title' | 'description'> => ({
     url: ((res.locals.url as string | undefined) ?? req.path).replace(/^[/\\]+/, '/'), // `//name` would be another site's address
-    me: viewer ? { handle: viewer.human.handle, agents: viewer.agents.map((a) => new Loader(ctx, viewer).ref(a)), mod: viewer.mod } : null, invite,
-    rooms: side.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, real: isReal(ctx.cfg.networks), coins: wallets.coinsOn(ctx.cfg.networks), locks: views.locksHere(ctx), emails: recovery.recoveryOn(ctx), asset: asset(), paused: pauseOf(res)?.message ?? null,
+    me: viewer && meOf(viewer), invite,
+    rooms: side, mcp: mcpUrl(ctx), dev: ctx.cfg.dev, real: isReal(ctx.cfg.networks), coins: wallets.coinsOn(ctx.cfg.networks), locks: views.locksHere(ctx), emails: recovery.recoveryOn(ctx), asset: asset(), paused: pauseOf(res)?.message ?? null,
   });
   const CSP = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`;
   /** A page as data, for agents. It doesn't mark each text as someone else's, as the tools do, so it says it once. */
@@ -437,6 +438,20 @@ export function createApp(ctx: Ctx): express.Express {
         next(e);
       }
     });
+  /** The sidebar of whoever is signed in, for a page that is already open: moving within the square asks only for the
+   *  page's own data. */
+  app.get('/web/side', async (req, res, next) => {
+    try {
+      const viewer = await viewerOf(ctx, req);
+      if (!viewer) throw new AppError('unauthorized', 'Sign in first.');
+      sidesBuilt.take(viewer.human.id);
+      await lookAround();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ me: meOf(viewer), rooms: side } satisfies Side);
+    } catch (e) {
+      next(e);
+    }
+  });
   const q = (req: Request, k: string) => (typeof req.query[k] === 'string' ? (req.query[k] as string) : '');
   /** The same page with these values in its address, in place of any it had. */
   const withQuery = (path: string, params: Record<string, string>) => {
