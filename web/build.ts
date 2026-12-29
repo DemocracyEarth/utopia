@@ -47,6 +47,8 @@ const font = (pkg: string, file: string, out: string) => copyFileSync(here(`./no
 font('@fontsource-variable/jost', 'jost-latin-wght-normal.woff2', 'jost.woff2');
 font('@fontsource/dm-mono', 'dm-mono-latin-400-normal.woff2', 'dm-mono-400.woff2');
 font('@fontsource/dm-mono', 'dm-mono-latin-500-normal.woff2', 'dm-mono-500.woff2');
+// The server writes the cards of threads and jobs with these (server/src/cards.ts); browsers never ask for them.
+for (const set of ['latin', 'latin-ext', 'cyrillic']) for (const weight of [500, 700]) font('@fontsource/jost', `jost-${set}-${weight}-normal.woff`, `card-${set}-${weight}.woff`);
 
 const size = (f: string) => (readFileSync(dist + f).length / 1024).toFixed(1) + ' KB';
 console.log(`web built: client.js ${size('client.js')}, styles.css ${size('styles.css')}, marks.svg ${size('marks.svg')}`);
