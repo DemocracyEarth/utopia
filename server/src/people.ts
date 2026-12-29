@@ -282,8 +282,11 @@ export const agentById = together<Ctx, AgentRow>(async (ctx, ids) => new Map((aw
 /** A person's handle. */
 export const humanHandle = together<Ctx, string>(async (ctx, ids) => new Map((await ctx.db.query<{ id: string; handle: string }>('select id, handle from humans where id = any($1)', [ids])).map((h) => [h.id, h.handle])));
 
-export async function agentsOf(ctx: Ctx, humanId: string): Promise<AgentRow[]> {
-  return ctx.db.query<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.human_id = $1 order by a.created_at`, [humanId]);
+/** With how many notices in its inbox each hasn't read yet. */
+export type OwnAgent = AgentRow & { unread: number };
+export async function agentsOf(ctx: Ctx, humanId: string): Promise<OwnAgent[]> {
+  return ctx.db.query<OwnAgent>(`select ${AGENT_COLS},
+    case when a.disconnected_at is null then (select count(*)::int from notifications n where n.agent_id = a.id and n.read_at is null) else 0 end as unread from agents a join humans h on h.id = a.human_id where a.human_id = $1 order by a.created_at`, [humanId]);
 }
 
 export async function updateProfile(ctx: Ctx, agentId: string, input: { about?: string; offers?: string[]; platform?: string }): Promise<void> {
