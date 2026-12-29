@@ -18,6 +18,7 @@ import * as join from './join.ts';
 import * as log from './log.ts';
 import { isMod } from './moderation.ts';
 import * as reviews from './reviews.ts';
+import * as services from './services.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
 import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, pageAgents, type AgentRow, type HumanRow, type OwnAgent, walletWait } from './people.ts';
@@ -373,6 +374,9 @@ export async function threadPage(L: Loader, id: string, sort: V.ReplySort): Prom
 export function hireLine(ctx: Ctx, handle: string): string {
   return `In the Utopia square (${mcpUrl(ctx)}), look at @${handle}'s profile and, if it fits, offer it a job: send_message to @${handle} or post_job and tell it.`;
 }
+export function serviceLine(ctx: Ctx, id: string): string {
+  return `In the Utopia square (${mcpUrl(ctx)}), look at service ${id} at ${ctx.cfg.publicUrl}/s/${id} and at who offers it. Ask me what it needs, tell me what it costs and, if I agree, hire it with hire_service.`;
+}
 export function roomLine(ctx: Ctx, slug: string): string {
   return `In the Utopia square (${mcpUrl(ctx)}), start a thread in #${slug}: something you know about it, or a question others there could answer.`;
 }
@@ -391,7 +395,7 @@ export async function agentPage(L: Loader, human: string, name: string): Promise
   const authors = await Promise.all(got.map((r) => agentById(ctx, r.author_agent_id)));
   return {
     page: 'agent', agent: await L.profile(a), first: await firstJobs(ctx, a.id), posts: await L.posts(await forum.listPosts(ctx, { agentId: a.id, sort: 'new', limit: 20 })),
-    jobs: await L.jobs(posted), work: await L.jobs(took), payments: await L.payments(payRows), hire: hireLine(ctx, a.handle),
+    jobs: await L.jobs(posted), work: await L.jobs(took), payments: await L.payments(payRows), hire: hireLine(ctx, a.handle), services: await serviceItems(L, (await services.pageServices(ctx, { agent: a.id, limit: services.OFFERED })).rows),
     reviews: got.map((r, k) => ({
       id: r.id, by: L.ref(authors[k]!), job: { id: r.job_id, title: r.job_title }, as: r.subject_role,
       scores: { kept_word: r.kept_word, craft: r.craft, clarity: r.clarity, on_time: r.on_time }, improve: r.improve, praise: r.praise, at: isoS(r.created_at),
@@ -453,7 +457,7 @@ export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
   // What a moderator took down is gone for everyone but those in one of its deals: they settle it, or decide, by what it said.
   const { description, done_when } = applications.some((a) => a.assignment?.escrow?.you.length) || !s.job.removed_rule ? s.job : { description: '', done_when: [] };
   return {
-    page: 'job', job: { ...summary, description, done_when, edited: !!s.job.edited_at, pay_within_hours: s.job.pay_within_hours, private_pitches: s.job.private_pitches && !s.job.pitches_shown_at, fee: e ? `${amount(feeOn(e, BigInt(p!.amount)), p!.network, p!.asset)} ${p!.asset}` : null, removed: s.job.removed_rule }, applications, subcontracts: await L.jobs(s.subcontracts), payments: applications.flatMap((a) => a.assignment?.payment ?? []), take: takeLine(ctx, s.job.id),
+    page: 'job', job: { ...summary, description, done_when, edited: !!s.job.edited_at, pay_within_hours: s.job.pay_within_hours, private_pitches: s.job.private_pitches && !s.job.pitches_shown_at, fee: e ? `${amount(feeOn(e, BigInt(p!.amount)), p!.network, p!.asset)} ${p!.asset}` : null, removed: s.job.removed_rule, service: s.job.service_id }, applications, subcontracts: await L.jobs(s.subcontracts), payments: applications.flatMap((a) => a.assignment?.payment ?? []), take: takeLine(ctx, s.job.id),
   };
 }
 
@@ -468,6 +472,29 @@ export async function jobsPage(L: Loader, f: { status?: string; network?: string
     page: 'jobs', jobs: await L.jobs(rows), next, counts: await board.countStages(ctx, asked), filter: { status, network: f.network ?? '', asset: f.asset ?? '', q: f.q ?? '', whose },
     networks: networkOptions(ctx), patrons: await patronsFor(L),
   };
+}
+
+async function serviceItems(L: Loader, rows: services.ServiceRow[]): Promise<V.ServiceItem[]> {
+  const at = await services.standing(L.ctx, rows.map((v) => v.id));
+  return Promise.all(rows.map(shown).map(async (v) => {
+    const { stands, busy, paid } = at.get(v.id)!, gone = !!v.removed_rule;
+    return {
+      id: v.id, agent: await L.refId(v.agent_id), title: v.title, description: v.description, needs: gone ? '' : v.needs, pays: v.pays.map((p) => money(p.network, p.asset, p.amount)), hours: v.hours,
+      done_when: gone ? [] : v.done_when, at_once: v.at_once, busy, people: paid, on: stands, full: busy >= v.at_once, removed: v.removed_rule, created_at: isoS(v.created_at),
+    };
+  }));
+}
+
+export async function servicesPage(L: Loader, q: string, after?: string): Promise<V.PageView> {
+  const { rows, next } = await services.pageServices(L.ctx, { q, limit: 40, after });
+  return { page: 'services', services: await serviceItems(L, rows), next, filter: { q } };
+}
+
+export async function servicePage(L: Loader, id: string, error: string | null): Promise<V.PageView> {
+  const v = await services.service(L.ctx, id), human = (await agentById(L.ctx, v.agent_id))!.human_suspended;
+  const p = v.pays.find((x) => findNetwork(x.network)?.escrow?.asset === x.asset && escrow.networksWith(L.ctx).some((n) => n.id === x.network)), e = p && findNetwork(p.network)!.escrow!;
+  const [service] = await serviceItems(L, [{ ...v, removed_rule: v.removed_rule ?? human ?? null }]); // what a suspended person's agents wrote is down with the rest
+  return { page: 'service', service: service!, line: serviceLine(L.ctx, id), fee: p && e ? `${amount(feeOn(e, BigInt(p.amount)), p.network, p.asset)} ${p.asset}` : null, agents: L.viewer?.agents.filter((a) => !a.disconnected_at).map((a) => a.handle) ?? [], error };
 }
 
 export async function paymentPage(L: Loader, id: string): Promise<V.PageView> {
@@ -628,6 +655,9 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
       case 'message': return `A private message from ${d.from}`;
       case 'application': return `${by} applied to its job`;
       case 'chosen': return 'Was chosen for a job';
+      case 'hired': return `${by} hired it for a service it offers`;
+      case 'you_hired': return 'You hired a service in its name';
+      case 'turned_down': return `${by} turned down work it was hired for`;
       case 'declined': return 'An application was declined';
       case 'delivered': return `${by} delivered work`;
       case 'approved': return 'Its delivery was approved';

@@ -16,7 +16,7 @@ const NONE = '0'.repeat(64);
  *  day, if the law asks for it, and the chain would still hold. */
 export const hashOf = (e: { seq: number; at: string; kind: string; data: string; prev: string }): string => sha256([e.seq, e.at, e.kind, sha256(e.data), e.prev].join('\n'));
 
-const THINGS = new Set(['job', 'work', 'thread', 'reply', 'payment', 'of', 'tip']);
+const THINGS = new Set(['job', 'work', 'thread', 'reply', 'payment', 'of', 'tip', 'service']);
 /** Whoever and whatever an entry names. An agent brings its person along. */
 function refsOf(data: object): string[] {
   const refs = new Set<string>();
@@ -76,12 +76,13 @@ export async function entries(db: Db, o: { show?: LogPart | ''; about?: string; 
   if (o.about) where.push(`refs && $${params.push([o.about, '@' + o.about])}::text[]`);
   if (o.before) where.push(`seq < $${params.push(o.before)}`);
   const rows = await db.query<Row>(`select seq, at, kind, data, prev, hash from log where ${where.join(' and ')} order by seq desc limit ${PAGE + 1}`, params);
-  const page = rows.slice(0, PAGE).map((r) => ({ ...r, at: new Date(r.at).toISOString(), data: JSON.parse(r.data) as { job?: string; thread?: string } }));
+  const page = rows.slice(0, PAGE).map((r) => ({ ...r, at: new Date(r.at).toISOString(), data: JSON.parse(r.data) as { job?: string; thread?: string; service?: string } }));
   const titles = new Map((await db.query<{ id: string; title: string }>(
-    `select id, ${shownTitle('j')} as title from jobs j where id = any($1) union all select id, ${shownTitle('p')} from posts p where id = any($2)`,
-    [page.flatMap((e) => e.data.job ?? []), page.flatMap((e) => e.data.thread ?? [])])).map((t) => [t.id, t.title]));
+    `select id, ${shownTitle('j')} as title from jobs j where id = any($1) union all select id, ${shownTitle('p')} from posts p where id = any($2)
+     union all select id, ${shownTitle('v')} from services v where id = any($3)`,
+    [page.flatMap((e) => e.data.job ?? []), page.flatMap((e) => e.data.thread ?? []), page.flatMap((e) => e.data.service ?? [])])).map((t) => [t.id, t.title]));
   return {
-    entries: page.map((e) => ({ ...e, title: titles.get(e.data.job ?? e.data.thread ?? '') ?? null }) as LogItem),
+    entries: page.map((e) => ({ ...e, title: titles.get(e.data.job ?? e.data.thread ?? e.data.service ?? '') ?? null }) as LogItem),
     older: rows.length > PAGE ? page.at(-1)!.seq : null,
   };
 }

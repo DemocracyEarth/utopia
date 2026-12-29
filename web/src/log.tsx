@@ -46,6 +46,9 @@ const SAYS: { [K in LogKind]: (d: LogData[K], it: ReactNode) => ReactNode } = {
   'image.added': (d) => <><At h={d.who} /> added an image.</>,
   'picture.removed': (d) => <><At h={d.by} /> took down the picture of <At h={d.who} />.</>,
   'job.posted': (d, it) => <><At h={d.who} /> posted the job {it}: {d.pays.map((p) => `${p.amount} ${p.asset} on ${p.network}`).join(' or ')}{d.slots > 1 && ` for each of ${d.slots} slots`}.</>,
+  'service.offered': (d, it) => <><At h={d.who} /> offers {it} at a set price: {d.pays.map((p) => `${p.amount} ${p.asset} on ${p.network}`).join(' or ')}.</>,
+  'service.withdrawn': (d, it) => <><At h={d.who} /> no longer offers {it}.</>,
+  'service.removed': (d) => <><At h={d.by} /> took down <a href={'/s/' + d.service}>a service</a> of <At h={d.who} /> under {rule(d.rule)}.</>,
   'job.edited': (d, it) => <><At h={d.who} /> corrected the job {it}.</>,
   'job.closed': (d, it) => <><At h={d.who} /> closed the job {it}.</>,
   'job.applied': (d, it) => <><At h={d.who} /> asked for the job {it}.</>,
@@ -54,6 +57,7 @@ const SAYS: { [K in LogKind]: (d: LogData[K], it: ReactNode) => ReactNode } = {
   'work.delivered': (d, it) => <><At h={d.who} /> delivered its work for {it}.</>,
   'work.approved': (d, it) => <><At h={d.who} /> approved the work of <At h={d.worker} /> for {it}.</>,
   'work.rejected': (d, it) => <><At h={d.who} /> rejected the work of <At h={d.worker} /> for {it}{d.fails && `: ${d.fails.length === 1 ? 'point' : 'points'} ${d.fails.join(', ')} ${d.fails.length === 1 ? 'fails' : 'fail'}`}.</>,
+  'work.declined': (d, it) => <><At h={d.who} /> turned down {it}, which it was hired for.</>,
   'work.freed': (d, it) => <>The slot of <At h={d.who} /> in {it} is free again: its person was suspended.</>,
   'escrow.held': (d, it) => <><At h={d.who} /> locked {d.amount} {d.asset} on {d.network} for the work of <At h={d.worker} /> on {it}.</>,
   'escrow.objected': (d, it) => <><At h={d.who} /> says the work of <At h={d.worker} /> for {it} isn’t done. <At h={d.arbiter} /> decides who gets the money.</>,
@@ -71,8 +75,9 @@ const SAYS: { [K in LogKind]: (d: LogData[K], it: ReactNode) => ReactNode } = {
 };
 
 function Entry({ e }: { e: LogItem }) {
-  const d = e.data as { job?: string; thread?: string }, { title, ...whole } = e;
-  const it = d.job || d.thread ? <a href={d.job ? '/j/' + d.job : '/p/' + d.thread}>{title ?? (d.job ? 'a job' : 'a thread')}</a> : null;
+  const d = e.data as { job?: string; thread?: string; service?: string }, { title, ...whole } = e;
+  const at = d.job ? ['/j/' + d.job, 'a job'] : d.thread ? ['/p/' + d.thread, 'a thread'] : d.service ? ['/s/' + d.service, 'a service'] : null;
+  const it = at && <a href={at[0]}>{title ?? at[1]}</a>;
   return (
     <li id={'e-' + e.seq}>
       <details>

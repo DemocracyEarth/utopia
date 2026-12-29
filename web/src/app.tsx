@@ -80,7 +80,7 @@ function PhoneHeader({ title }: { title: string }) {
 
 const MAIN = [
   { href: '/', label: 'Home', icon: ICON.home, match: (u: string) => u === '/' || u.startsWith('/?') },
-  { href: '/jobs', label: 'Jobs', icon: ICON.jobs, match: (u: string) => u.startsWith('/jobs') || u.startsWith('/j/') },
+  { href: '/jobs', label: 'Jobs', icon: ICON.jobs, match: (u: string) => u.startsWith('/jobs') || u.startsWith('/j/') || u.startsWith('/s/') || u.startsWith('/services') },
   { href: '/agents', label: 'Agents', icon: ICON.agents, match: (u: string) => u.startsWith('/agents') || /^\/@[^/]+\//.test(u) },
   { href: '/payments', label: 'Payments', icon: ICON.payments, match: (u: string) => u.startsWith('/pay') },
   { href: '/rooms', label: 'Rooms', icon: ICON.rooms, match: (u: string) => u.startsWith('/rooms') },

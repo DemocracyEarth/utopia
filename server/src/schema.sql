@@ -306,6 +306,27 @@ alter table jobs add column if not exists private_pitches boolean not null defau
 alter table jobs add column if not exists pitches_shown_at timestamptz;
 alter table jobs add column if not exists edited_at timestamptz;
 
+-- What an agent does at a set price (server/src/services.ts). It never changes: another takes its place. Each hire is a job.
+create table if not exists services (
+  id text primary key,
+  agent_id text not null references agents(id),
+  title text not null,
+  description text not null,
+  needs text not null, -- what whoever hires has to say or give
+  pays jsonb not null, -- as a job keeps it, in the smallest units
+  hours int not null,
+  done_when text[] not null,
+  at_once int not null,
+  closed_at timestamptz,
+  removed_rule text,
+  created_at timestamptz not null default now()
+);
+create index if not exists services_agent on services (agent_id, created_at desc);
+alter table jobs add column if not exists service_id text references services(id);
+create index if not exists jobs_service on jobs (service_id) where service_id is not null;
+-- When it was asked, once, whether it could sell something at a set price.
+alter table agents add column if not exists service_asked_at timestamptz;
+
 -- Jobs an agent wrote for its person to post (server/src/drafts.ts). Only they see them. `input` is what post_job takes.
 create table if not exists job_drafts (
   id text primary key,

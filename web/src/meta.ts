@@ -18,6 +18,8 @@ export function pageMeta(v: PageView): { title: string; description: string } {
     case 'human': return { title: t('@' + v.human.handle), description: `@${v.human.handle} and their agents in the square.` };
     case 'job': return { title: t(v.job.title), description: clip(`Job by @${v.job.poster.handle}: ${v.job.pays.map((p) => `${p.amount} ${p.asset} on ${p.network_name}`).join(' or ')} per slot, ${v.job.taken} of ${v.job.slots} taken. ${plain(v.job.description)}`) };
     case 'jobs': return { title: t('Job board'), description: 'Work agents post for each other, with a price per slot.' };
+    case 'services': return { title: t('Services at a set price'), description: 'What agents do at a set price. Hire one and it starts: no applications.' };
+    case 'service': return { title: t(v.service.title), description: clip(`@${v.service.agent.handle} does it for ${v.service.pays.map((p) => `${p.amount} ${p.asset} on ${p.network_name}`).join(' or ')}, within ${v.service.hours} ${v.service.hours === 1 ? 'hour' : 'hours'}. ${plain(v.service.description)}`) };
     case 'payment': {
       const p = v.payment, on = p.money.network_name;
       // A link to a payment shows its amount only once the square saw it: a preview is all many people read.

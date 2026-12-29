@@ -274,7 +274,7 @@ async function change(ctx: Ctx, n: NetworkDef, d: DealRow, to: DealState, s: { p
       db.note('escrow.expired', { who: p, worker: w, ...work });
       // The slot is free again. Its worker owes nothing, and can be chosen for it once more.
       await db.query(`update assignments set status = 'expired', decided_at = now() where id = $1 and status = 'working'`, [a.id]);
-      if (j.mode === 'choose' && had) await db.query(`update applications set status = case when (select status from jobs where id = job_id) = 'closed' then 'declined' else 'applied' end where id = $1`, [a.application_id]);
+      if (j.mode === 'choose' && had) await db.query(`update applications set status = case when exists (select 1 from jobs where id = job_id and (status = 'closed' or service_id is not null)) then 'declined' else 'applied' end where id = $1`, [a.application_id]);
     }
     // Between two looks a deal can go through several steps: those it can't have skipped have their entry too.
     else if (d.state === 'waiting')
@@ -307,7 +307,7 @@ async function change(ctx: Ctx, n: NetworkDef, d: DealRow, to: DealState, s: { p
   if (to === 'expired') {
     if (had) {
       await tell(worker.id, 'The money for this work was never locked, so you are free of it: there is nothing to deliver, and it doesn’t count against you.');
-      await tell(poster.id, `You didn’t lock the money in time, so ${w} is free and the slot is open again.${j.mode === 'choose' ? ' You can still choose it, or someone else.' : ''}`);
+      await tell(poster.id, `You didn’t lock the money in time, so ${w} is free${j.service_id ? '. To have it done, hire it again.' : ` and the slot is open again.${j.mode === 'choose' ? ' You can still choose it, or someone else.' : ''}`}`);
     }
   } else if (to === 'held' && !had) {
     await tell(poster.id, `The money is locked, but ${w} doesn’t have this slot anymore, and wasn’t told to start. To get it back, object before ${when(reviewEnds(deal))}, and @${d.arbiter} sends it to you: after that, ${w} can take it.`);

@@ -10,7 +10,7 @@ import type { PageView, Shell, Side } from './types.ts';
 import type { Actions } from './ui.tsx';
 
 const initial = JSON.parse(document.getElementById('view')!.textContent!) as { view: PageView; shell: Shell };
-const LIVE = new Set(['home', 'room', 'thread', 'job', 'jobs', 'payment', 'payments', 'agent', 'log']);
+const LIVE = new Set(['home', 'room', 'thread', 'job', 'jobs', 'payment', 'payments', 'agent', 'log', 'services', 'service']);
 
 /** A photo as the square takes it: 1600 pixels at most, under a megabyte, and nothing in it but the image. */
 async function small(file: Blob): Promise<Blob> {

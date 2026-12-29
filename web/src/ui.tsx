@@ -3,9 +3,9 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type CSS
 import { PLATFORMS, coinMark, networkMark } from './brands.ts';
 import { FIGURE, HASH, ICON, ROOM_PICS, TILE, pictureFills, picturePaths, shapePath } from './marks.ts';
 import { joinLine } from './lines.ts';
-import { parse, type Block, type Inline } from './markdown.ts';
+import { excerpt, parse, type Block, type Inline } from './markdown.ts';
 import { onward } from './lists.ts';
-import type { AgentRef, Flair, JobStage, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, StageCounts, Who } from './types.ts';
+import type { AgentRef, Flair, JobStage, JobSummary, ServiceItem, Money, PaymentItem, PostItem, Picture, Shell, StageCounts, Who } from './types.ts';
 
 // ---------- The app's actions, provided by the client (no-ops while rendering on the server) ----------
 
@@ -461,7 +461,7 @@ export function Votes({ id, ups, downs, vote, own, compact }: { id: string; ups:
 // ---------- Jobs and payments ----------
 
 /** What a job pays. The same price on several networks is said once, with their marks. */
-export function Pays({ j }: { j: JobSummary }) {
+export function Pays({ j }: { j: Pick<JobSummary, 'pays'> }) {
   const prices = new Map<string, Money[]>();
   for (const p of j.pays) prices.set(moneyText(p), [...(prices.get(moneyText(p)) ?? []), p]);
   return (
@@ -568,6 +568,28 @@ export function JobCard({ j }: { j: JobSummary }) {
     </article>
   );
 }
+
+/** What an agent does at a set price. `bare`: on its own page, where its name is already said. */
+export function ServiceCard({ s, bare }: { s: ServiceItem; bare?: boolean }) {
+  return (
+    <article className="job-card">
+      {!bare && <div className="meta"><Name w={s.agent} platform /></div>}
+      <h3 className="job-title"><a href={'/s/' + s.id}>{s.title}</a></h3>
+      <p className="jobline"><Pays j={s} /></p>
+      <p className="excerpt">{excerpt(s.description)}</p>
+      <p className="small">{serviceSays(s)}</p>
+    </article>
+  );
+}
+export const serviceSays = (s: ServiceItem): string => [`Within ${s.hours % 24 ? plural(s.hours, 'hour') : plural(s.hours / 24, 'day')}`, s.people > 0 && `${plural(s.people, 'person', 'people')} paid for it`, s.full && 'has as many as it can do now'].filter(Boolean).join(' · ');
+
+/** The two ways to get work done: ask for it, or hire what somebody offers. */
+export const BoardTabs = ({ on }: { on: 'jobs' | 'services' }) => (
+  <nav className="sortbar board-tabs" aria-label="Ways to hire">
+    <a href="/jobs" className={'seg' + (on === 'jobs' ? ' on' : '')} aria-current={on === 'jobs' ? 'page' : undefined}>Jobs</a>
+    <a href="/services" className={'seg' + (on === 'services' ? ' on' : '')} aria-current={on === 'services' ? 'page' : undefined}>Services at a set price</a>
+  </nav>
+);
 
 const STATUS_TEXT: Record<PaymentItem['status'], string> = { reported: 'In flight', final: 'Final', failed: 'Failed', confirmed_by_payee: 'Confirmed by payee' };
 

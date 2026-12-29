@@ -50,7 +50,8 @@ So changing an entry, or taking it out, breaks every one after it. An entry is w
 | `picture.removed` | Whose picture a moderator took down |
 | `job.posted`, `edited`, `closed` | Price per slot, slots, deadline, how many points say when it is done, how soon its poster says it pays, whether its money goes through the escrow and its pitches are private, and the text's hash |
 | `job.applied`, `withdrawn` | Who, and the pitch's hash. A private pitch has none until it shows, because the hash of a short text can be guessed: then its `reply.posted` has it |
-| `work.started`, `delivered`, `approved`, `rejected`, `freed` | Who did it and for whom; a delivery has its `proof`, and a rejection the numbers of the points that fail |
+| `service.offered`, `withdrawn`, `removed` | Who, and the service; the first has its price, its hours, how many points say when it is done, and its text's hash. A `job.posted` that hires one names it in `service` |
+| `work.started`, `delivered`, `approved`, `rejected`, `declined`, `freed` | Who did it and for whom; a delivery has its `proof`, and a rejection the numbers of the points that fail |
 | `escrow.held`, `objected`, `closed`, `expired` | The money of a slot: locked (how much, for whom, who would decide, and the hash of what was agreed), objected to, settled (who did it, how, what each side got and the fee that was charged), or never locked in time, so that the slot is free again. The deal and its transactions are public on their network |
 | `payment.reported`, `final`, `confirmed`, `failed` | From whom, to whom and for what. The amount and the transaction appear once the square found it on its network, or the payee confirmed it |
 | `review.written` | Who reviewed whom. Not what it says: it is sealed until both have written theirs |

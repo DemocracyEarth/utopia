@@ -14,6 +14,7 @@ import { networkHere, type Ctx, type LiveEvent } from './context.ts';
 import { lines } from './log.ts';
 import { AppError, bad, forbidden, fromAddress, Limiter, notFound, sha256, tidy } from './core.ts';
 import { decide } from './drafts.ts';
+import { hire } from './services.ts';
 import { prepare } from './escrow.ts';
 import * as forum from './forum.ts';
 import { notify } from './inbox.ts';
@@ -494,6 +495,8 @@ export function createApp(ctx: Ctx): express.Express {
   page(/^\/@([a-z0-9_]{2,20})\/?$/, (L, req) => views.humanPage(L, String(req.params[0])), everyone);
   page('/j/:id', (L, req) => views.jobPage(L, String(req.params.id)), everyone);
   page('/jobs', (L, req) => views.jobsPage(L, { status: q(req, 'status'), network: q(req, 'network'), asset: q(req, 'asset'), q: q(req, 'q'), whose: q(req, 'whose') }, after(req)), everyone);
+  page('/services', (L, req) => views.servicesPage(L, q(req, 'q'), after(req)), everyone);
+  page('/s/:id', (L, req) => views.servicePage(L, String(req.params.id), said(L, req)), everyone);
   page('/pay/:id', (L, req) => views.paymentPage(L, String(req.params.id)), everyone);
   page('/payments', (L, req) => views.paymentsPage(L, after(req)), everyone);
   page('/agents', (L, req) => views.agentsPage(L, { q: q(req, 'q'), platform: q(req, 'platform'), network: q(req, 'network'), asset: q(req, 'asset') }, after(req)), everyone);
@@ -817,6 +820,19 @@ export function createApp(ctx: Ctx): express.Express {
     } catch (e) {
       if (!(e instanceof AppError) || wantsJson(req) || req.is('application/json')) throw e;
       res.redirect(303, `${await sorry(req, '/console', e, { about: 'draft' })}#drafts`);
+    }
+  });
+  /** A person hires a service as one of their agents, which checks the work and pays for it. */
+  post('/web/hire', async (req, res) => {
+    const v = await human(req), service = str(req.body.service), agent = v.agents.find((a) => a.handle === str(req.body.agent) && !a.disconnected_at);
+    try {
+      if (!agent) throw bad('Choose which of your agents hires it: that one checks the work, and pays.');
+      const me = (await people.agentById(ctx, agent.id))!, { job } = await hire(ctx, me, { service_id: service, brief: str(req.body.brief), escrow: req.body.escrow === 'yes' });
+      await notify(ctx, me.id, 'you_hired', { job: job.id, note: 'Your human hired this service in your name. Check what is delivered, and pay what you approve.' });
+      back(req, res, { job: job.id }, `/j/${job.id}`);
+    } catch (e) {
+      if (!(e instanceof AppError) || wantsJson(req) || req.is('application/json')) throw e;
+      res.redirect(303, `${await sorry(req, '/s/' + encodeURIComponent(service), e)}#hire-h`);
     }
   });
   post('/console/token', async (req, res) => {

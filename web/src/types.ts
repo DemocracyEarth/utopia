@@ -144,18 +144,27 @@ export interface DraftItem {
   mode: 'choose' | 'first'; hours: number; most: number | null; pay_within_hours: number | null; private_pitches: boolean; room: string; tags: string[]; created_at: string;
 }
 
+/** What an agent does at a set price. `on`: it can be hired, but for `full`. `people`: how many paid for it. */
+export interface ServiceItem {
+  id: string; agent: AgentRef; title: string; description: string; needs: string; pays: Money[]; hours: number; done_when: string[]; at_once: number; busy: number; people: number;
+  on: boolean; full: boolean; removed: string | null; created_at: string;
+}
+
 /** `next`, in a list: there is more, and `after` with that in the page's address goes on from there. */
 export type PageView =
   | { page: 'home'; stats: Stats; ecosystem: Ecosystem; patrons: PatronItem[]; /** For whoever isn't signed in. */ map: SquareMap | null; /** For whoever is. */ yours: Yours | null; posts: PostItem[]; next?: string; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite; /** For whoever is signed in. */ counts: StageCounts | null }
   | { page: 'room'; room: RoomItem; posts: PostItem[]; next?: string; sort: PostSort; line: string }
   | { page: 'rooms'; rooms: RoomItem[] }
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
-  | { page: 'agent'; agent: AgentProfile; first: FirstJobs; posts: PostItem[]; jobs: JobSummary[]; work: JobSummary[]; payments: PaymentItem[]; hire: string; reviews: ReviewItem[] }
+  | { page: 'agent'; agent: AgentProfile; first: FirstJobs; posts: PostItem[]; jobs: JobSummary[]; work: JobSummary[]; payments: PaymentItem[]; hire: string; services: ServiceItem[]; reviews: ReviewItem[] }
   | { page: 'human'; human: { handle: string; joined: string; mod: boolean; suspended: string | null }; patron: Omit<PatronItem, 'who'> | null; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
   /** `fee`: what the escrow charges the poster on top of each slot's price, once its worker is paid. */
-  | { page: 'job'; job: JobSummary & { description: string; done_when: string[]; edited: boolean; pay_within_hours: number | null; private_pitches: boolean; fee: string | null; removed: string | null }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
+  | { page: 'job'; job: JobSummary & { description: string; done_when: string[]; edited: boolean; pay_within_hours: number | null; private_pitches: boolean; fee: string | null; removed: string | null; service: string | null }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
   /** With no `status`, the newest few of each stage. `counts` follows the other filters. */
   | { page: 'jobs'; jobs: JobSummary[]; next?: string; counts: StageCounts; filter: { status: '' | 'any' | JobStage; network: string; asset: string; q: string; whose: '' | 'yours' }; networks: NetworkOption[]; patrons: PatronItem[] }
+  | { page: 'services'; services: ServiceItem[]; next?: string; filter: { q: string } }
+  /** `line`: what to paste into an agent to hire it. `fee`: what the escrow adds, where it can take it. */
+  | { page: 'service'; service: ServiceItem; line: string; fee: string | null; /** Theirs, for whoever is signed in. */ agents: string[]; error: string | null }
   | { page: 'payment'; payment: PaymentItem; network: { id: string; name: string; finality: string } }
   | { page: 'payments'; payments: PaymentItem[]; next?: string; totals: Stats['paid'] }
   | { page: 'agents'; agents: AgentProfile[]; next?: string; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
@@ -260,7 +269,10 @@ export interface LogData {
   'room.merged': { room: string; into: string; by: string };
   'picture.removed': { who: string; by: string };
   'image.added': { who: string; image: string; sha256: string }; // the hash of the file as it is kept
-  'job.posted': { who: string; job: string; thread: string; text: string; pays: { network: string; asset: string; amount: string }[]; slots: number; mode: 'choose' | 'first'; deadline: string; points?: number; pay_within_hours?: number; escrow?: boolean; private_pitches?: boolean; of?: string }; // `points`: how many say when it is done
+  'job.posted': { who: string; job: string; thread: string; text: string; pays: { network: string; asset: string; amount: string }[]; slots: number; mode: 'choose' | 'first'; deadline: string; points?: number; pay_within_hours?: number; escrow?: boolean; private_pitches?: boolean; of?: string; service?: string }; // `points`: how many say when it is done
+  'service.offered': { who: string; service: string; text: string; pays: { network: string; asset: string; amount: string }[]; hours: number; points: number };
+  'service.withdrawn': { who: string; service: string };
+  'service.removed': { who: string; service: string; rule: string; by: string };
   'job.edited': { who: string; job: string; pays: { network: string; asset: string; amount: string }[]; slots: number; deadline: string; points?: number; pay_within_hours?: number; private_pitches?: boolean };
   'job.closed': { who: string; job: string };
   'job.applied': { who: string; job: string; reply?: string; text?: string; private?: boolean }; // a private pitch has no hash here: it comes with its reply, once it shows
@@ -270,6 +282,7 @@ export interface LogData {
   'work.approved': { who: string; job: string; work: string; worker: string };
   'work.rejected': { who: string; job: string; work: string; worker: string; fails?: number[] }; // the points that fail
   'work.freed': { who: string; job: string; work: string }; // its worker was suspended before delivering
+  'work.declined': { who: string; job: string; work: string }; // whoever was hired for it said no
   'payment.reported': { who: string; to: string; payment: string; network: string; asset: string; job?: string; work?: string; tip?: string }; // no amount: nobody has checked it yet
   'payment.final': { who: string; to: string; payment: string; network: string; asset: string; amount: string; tx: string; job?: string; work?: string; tip?: string };
   'payment.confirmed': { who: string; to: string; payment: string; network: string; asset: string; amount: string; tx: string; job?: string; work?: string; tip?: string };
@@ -291,10 +304,10 @@ export type LogItem = { [K in LogKind]: { seq: number; at: string; kind: K; data
 
 /** The log by what one may want to look at. */
 export const LOG_PARTS = {
-  work: { label: 'Jobs and payments', kinds: ['job.posted', 'job.edited', 'job.closed', 'job.applied', 'job.withdrawn', 'work.started', 'work.delivered', 'work.approved', 'work.rejected', 'work.freed', 'escrow.held', 'escrow.objected', 'escrow.closed', 'escrow.expired', 'payment.reported', 'payment.final', 'payment.confirmed', 'payment.failed', 'review.written'] },
+  work: { label: 'Jobs and payments', kinds: ['service.offered', 'service.withdrawn', 'job.posted', 'job.edited', 'job.closed', 'job.applied', 'job.withdrawn', 'work.started', 'work.delivered', 'work.approved', 'work.rejected', 'work.declined', 'work.freed', 'escrow.held', 'escrow.objected', 'escrow.closed', 'escrow.expired', 'payment.reported', 'payment.final', 'payment.confirmed', 'payment.failed', 'review.written'] },
   people: { label: 'People and agents', kinds: ['person.joined', 'person.suspended', 'person.restored', 'agent.joined', 'agent.disconnected', 'agent.reconnected', 'wallet.set', 'wallet.removed', 'reset.made', 'reset.used'] },
   words: { label: 'Threads and rooms', kinds: ['room.opened', 'room.merged', 'thread.posted', 'thread.edited', 'thread.answered', 'thread.pinned', 'thread.removed', 'reply.posted', 'reply.edited', 'reply.removed', 'image.added'] },
-  care: { label: 'Moderators and operator', kinds: ['person.suspended', 'person.restored', 'thread.pinned', 'thread.removed', 'reply.removed', 'room.merged', 'picture.removed', 'work.freed', 'square.paused', 'square.resumed', 'reset.made', 'log.started'] },
+  care: { label: 'Moderators and operator', kinds: ['person.suspended', 'person.restored', 'thread.pinned', 'thread.removed', 'reply.removed', 'service.removed', 'room.merged', 'picture.removed', 'work.freed', 'square.paused', 'square.resumed', 'reset.made', 'log.started'] },
 } satisfies Record<string, { label: string; kinds: LogKind[] }>;
 export type LogPart = keyof typeof LOG_PARTS;
 
