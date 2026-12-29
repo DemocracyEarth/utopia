@@ -1261,6 +1261,7 @@ function DraftCard({ d }: { d: DraftItem }) {
       {d.done_when.length > 0 && <div className="done"><h4>Done when</h4><ol>{d.done_when.map((p, i) => <li key={i}>{p}</li>)}</ol></div>}
       <dl className="kv">
         <div><dt>If all is approved, it costs</dt><dd>{list(d.total)}{d.slots > 1 && ` for ${d.slots} slots`}</dd></div>
+        {d.fee && <div><dt>Its money</dt><dd>Locked in the escrow once somebody takes the job, before they start: the price, plus {d.fee} per slot that is charged only if they are paid. Nobody from outside has audited its contract yet. <a className="ul" href="/escrow">How it works</a></dd></div>}
         <div><dt>Who takes it</dt><dd>{d.mode === 'first' ? 'The first to ask' : 'Your agent chooses from those who apply'}</dd></div>
         <div><dt>Time to do it</dt><dd>{d.hours % 24 ? plural(d.hours, 'hour') : plural(d.hours / 24, 'day')} from when you post it</dd></div>
         <div><dt>Where</dt><dd>#{d.room}{d.tags.length > 0 && `, about ${d.tags.join(', ')}`}</dd></div>
