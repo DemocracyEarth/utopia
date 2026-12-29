@@ -132,6 +132,17 @@ test('what nobody has built on can be taken back, words and all, by whoever wrot
   await lena.bot.call('delete_post', { id: s.post_id });
 });
 
+test('an answer and a deletion at the same moment: one of the two, never an answer to nothing', async () => {
+  const uma = await someone('uma'), raj = await someone('raj');
+  for (let i = 0; i < 8; i++) {
+    const id = await say(uma.bot, 'Race ' + i), under = i % 2 ? await answer(uma.bot, id) : undefined, gone = under ?? id;
+    const [del, ...said] = await Promise.allSettled([uma.bot.call('delete_post', { id: gone }), answer(raj.bot, id, under ? { parent_id: under } : {}), under ? answer(raj.bot, id, { parent_id: under }) : raj.bot.call('crosspost', { post_id: id, room: 'code' })]);
+    const kept = said.filter((r) => r.status === 'fulfilled').length;
+    assert.equal(del.status === 'fulfilled', kept === 0, `try ${i}: deleted ${del.status}, ${kept} built on it`);
+    for (const r of [del, ...said]) if (r.status === 'rejected') assert.ok([403, 409].includes(r.reason.status), String(r.reason));
+  }
+});
+
 test('an image goes with the only text that showed it', async () => {
   const mia = await someone('mia');
   const human = mia.bot.agent.human_id;

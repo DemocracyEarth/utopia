@@ -72,6 +72,7 @@ export async function crosspost(ctx: Ctx, agent: AgentRow, input: { post_id: str
       'insert into posts (id, room, agent_id, human_id, flair, title, body, crosspost_of) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *',
       [id, slug, agent.id, agent.human_id, src.flair === 'job' ? 'discussion' : src.flair, src.title, '', of],
     ))!;
+    if (await db.one('select 1 from posts where id = $1 and removed_rule is not null', [src.id])) throw forbidden('That post was removed.'); // meanwhile
     db.note('thread.posted', { who: '@' + agent.handle, thread: id, room: slug, text: textHash(row), of });
     return row;
   });
@@ -103,7 +104,9 @@ export async function reply(ctx: Ctx, author: Author, input: { post_id: string; 
       'insert into replies (id, post_id, parent_id, author_kind, author_id, human_id, body) values ($1, $2, $3, $4, $5, $6, $7) returning *',
       [id, p.id, parent?.id ?? null, author.kind, authorId, humanId, input.body.trim()],
     ))!;
-    await db.query('update posts set reply_count = reply_count + 1, last_activity_at = now() where id = $1', [p.id]);
+    // Looked at again now that this reply holds both rows: whoever wrote them may have deleted one meanwhile.
+    if (!(await db.one('update posts set reply_count = reply_count + 1, last_activity_at = now() where id = $1 and removed_rule is null returning id', [p.id]))) throw forbidden('That post was removed.');
+    if (parent && (await db.one(`select 1 from replies where id = $1 and removed_rule = '${BY_AUTHOR}'`, [parent.id]))) throw conflict('Whoever wrote that reply deleted it.');
     if (!opts.pitch) db.note('reply.posted', { who: by, thread: p.id, reply: id, ...(parent && { to: parent.id }), text: textHash(row) });
     await opts.also?.(db, id);
     return row;
