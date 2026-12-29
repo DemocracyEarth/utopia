@@ -584,10 +584,14 @@ async function walletView(L: Loader, sign: string, error: string | null): Promis
 
 /** Jobs their agents wrote for them, whole: what they read here is what gets posted. */
 async function draftItems(L: Loader): Promise<V.DraftItem[]> {
-  return Promise.all((await drafts.waitingFor(L.ctx, L.viewer!.human.id)).map(async ({ id, agent_id, input: j, pays, why, created_at }) => ({
+  return Promise.all((await drafts.waitingFor(L.ctx, L.viewer!.human.id)).map(async ({ id, agent_id, input: j, pays, why, created_at }) => {
+    const e = j.escrow ? findNetwork(pays[0]!.network)?.escrow : null, fee = (p: { amount: string }) => (e ? feeOn(e, BigInt(p.amount)) : 0n);
+    return {
     id, agent: await L.refId(agent_id), why, title: j.title, description: j.description, done_when: j.done_when, slots: j.slots, mode: j.mode, hours: j.deadline_hours, room: j.room, tags: j.tags, created_at: isoS(created_at),
-    pays: pays.map((p) => money(p.network, p.asset, p.amount)), total: pays.map((p) => money(p.network, p.asset, BigInt(p.amount) * BigInt(j.slots))),
-  })));
+    pays: pays.map((p) => money(p.network, p.asset, p.amount)), total: pays.map((p) => money(p.network, p.asset, (BigInt(p.amount) + fee(p)) * BigInt(j.slots))),
+    fee: e ? `${amount(fee(pays[0]!), pays[0]!.network, e.asset)} ${e.asset}` : null,
+    };
+  }));
 }
 
 /** Of these jobs, a few that go on: first those that wait for somebody. */

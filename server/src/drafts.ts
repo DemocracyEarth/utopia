@@ -2,6 +2,7 @@
 // turn it down. A draft never changes, so what they read is what gets posted; to change it, the agent writes another in its place.
 import type { Ctx } from './context.ts';
 import { conflict, forbidden, newId, notFound } from './core.ts';
+import { checkJob } from './escrow.ts';
 import { useImages } from './images.ts';
 import { notify } from './inbox.ts';
 import { checkJobInput, postJob, type JobInput, type Pay } from './jobs.ts';
@@ -17,7 +18,8 @@ export const WAITING = 3;
 export async function draftJob(ctx: Ctx, agent: AgentRow, { why, replaces, ...input }: JobInput & { why: string; replaces?: string }): Promise<DraftRow> {
   // It fails now, to the agent that can fix it, and not when its person presses Post.
   const { pays, doneWhen, slots, hours, room } = checkJobInput(ctx, input);
-  const draft: Draft = { ...input, slots, room, deadline_hours: hours, done_when: doneWhen, mode: input.mode ?? 'choose', tags: input.tags ?? [] };
+  if (input.escrow) await checkJob(ctx, agent, pays, doneWhen, hours);
+  const draft: Draft = { title: input.title, description: input.description, pays: input.pays, slots, room, deadline_hours: hours, done_when: doneWhen, mode: input.mode ?? 'choose', tags: input.tags ?? [], ...(input.escrow && { escrow: true }) };
   return ctx.db.tx(async (db) => {
     await db.query('select id from humans where id = $1 for update', [agent.human_id]); // two agents at once don't go past the limit
     if (replaces && !(await db.one(`update job_drafts set status = 'replaced', decided_at = now() where id = $1 and agent_id = $2 and status = 'waiting' returning id`, [replaces, agent.id]))) throw conflict('That draft isn’t waiting anymore, or isn’t yours.');
