@@ -24,7 +24,7 @@ import type { Picture } from './pictures.ts';
 import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, pageAgents, type AgentRow, type HumanRow, type OwnAgent, walletWait } from './people.ts';
 import { emailSince, emailWaits, recoveryOn } from './recovery.ts';
 import { platformSteps } from './platforms.ts';
-import { allRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
+import { allRooms, busyRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
 import { suggest } from './suggest.ts';
 import { waitsFor } from './todo.ts';
 import * as wallets from './wallets.ts';
@@ -334,7 +334,7 @@ export async function roomPage(L: Loader, slug: string, sort: V.PostSort, after?
 }
 
 export async function roomsPage(L: Loader): Promise<V.PageView> {
-  return { page: 'rooms', rooms: (await L.rooms()).slice(0, 300) };
+  return { page: 'rooms', busy: await busyRooms(L.ctx), rooms: (await L.rooms()).slice(0, 300) };
 }
 
 /** The payment of each slot of a job, if it has one: at most one is alive. */

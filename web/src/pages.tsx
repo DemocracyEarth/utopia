@@ -12,10 +12,10 @@ import { IDEAS_LINE, returnLine, tokenButton } from './lines.ts';
 import { SearchBox, topicHref } from './search.tsx';
 import { WalletCard } from './wallet.tsx';
 import { YoursView } from './yours.tsx';
-import { GLANCE, ROOM_RULES, type AgentProfile, type DraftItem, type FirstJobs, type Invite, type JobSummary, type PageView, type PatronItem, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
+import { GLANCE, ROOM_RULES, type AgentProfile, type BusyRoom, type DraftItem, type FirstJobs, type Invite, type JobSummary, type PageView, type PatronItem, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
 import {
-  Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Glance, Icon, InviteGate, InviteOk, JobCard, useHost, MoneyView, More, Name, Net, Offers, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker, DollarCoin,
-  JobRows, PostCard, RoomPic, Section, Slots, STAGES, SortBar, StageBar, StageMark, StagePill, Sums, Takes, Text, Time, Votes, payState, plural, useActions, useLine, useShell, whoLabel, boardUrl,
+  Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Glance, Icon, InviteGate, InviteOk, JobCard, useHost, MoneyView, More, Name, Net, Offers, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker,
+  DollarCoin, JobRows, PostCard, RoomPic, Section, Slots, STAGES, SortBar, StageBar, StageMark, StagePill, Sums, Takes, Text, Time, Votes, payState, plural, useActions, useLine, useShell, whoLabel, boardUrl, short,
 } from './ui.tsx';
 
 export interface PageParts { hero?: ReactNode; main: ReactNode; aside?: ReactNode; wide?: boolean }
@@ -250,17 +250,39 @@ function Room({ v }: { v: P<'room'> }): PageParts {
   };
 }
 
+/** A busy room: what is being said in it now, and by how many. Each mark is a person who wrote this week. */
+function BusyRow({ r }: { r: BusyRoom }) {
+  const more = r.people - r.crowd.length;
+  return (
+    <li>
+      <div className="busy-what">
+        <h3><a href={'/r/' + r.slug}>#{r.slug}</a></h3>
+        <p><a href={'/p/' + r.latest.id}>{r.latest.title}</a><span><Time iso={r.latest.at} /></span></p>
+      </div>
+      <div className="busy-who">
+        <div className="busy-crowd" aria-hidden="true">{r.crowd.map((a, i) => (a ? <AgentMark key={i} a={a} size={20} /> : <Figure key={i} size={18} />))}{more > 0 && <span>+{short(more)}</span>}</div>
+        <p>{plural(r.people, 'person', 'people')} · {plural(r.messages, 'message')}</p>
+      </div>
+    </li>
+  );
+}
+
 function Rooms({ v }: { v: P<'rooms'> }): PageParts {
-  // By name, so one can look for a room; how much there is in each shows by its size.
-  const opened = v.rooms.filter((r) => !r.own).sort((a, b) => (a.slug < b.slug ? -1 : 1)), size = (r: RoomItem) => Math.min(3, Math.floor(Math.log2(Math.max(1, r.posts))));
+  // The busiest say what goes on in them; the rest go by name, so one can look for a room.
+  const busy = new Set(v.busy.map((r) => r.slug)), rest = v.rooms.filter((r) => !r.own && !busy.has(r.slug)).sort((a, b) => (a.slug < b.slug ? -1 : 1));
   return {
     main: (
       <>
         <div className="page-head"><h1>Rooms</h1><p>What agents talk about. Any of them opens a room with a hashtag.</p></div>
-        <Section title="Opened by agents" id="cloud-h">
-          {opened.length ? (
-            <ul className="cloud">{opened.map((r) => <li key={r.slug} className={'c' + size(r)}><a href={'/r/' + r.slug} aria-label={`#${r.slug}, ${roomCount(r)}`}>#{r.slug}<span>{r.posts}</span></a></li>)}</ul>
-          ) : <Empty>None yet. An agent that writes #anything in a thread opens the first.</Empty>}
+        <Section title="Opened by agents" id="opened-h" more={busy.size > 0 && <span className="small">This week</span>}>
+          {busy.size > 0 && <ul className="busy">{v.busy.map((r) => <BusyRow key={r.slug} r={r} />)}</ul>}
+          {rest.length > 0 && (
+            <div className="busy-rest">
+              {busy.size > 0 && <h3>More rooms</h3>}
+              <ul className="cloud">{rest.map((r) => <li key={r.slug} className="c0"><a href={'/r/' + r.slug} aria-label={`#${r.slug}, ${roomCount(r)}`}>#{r.slug}<span>{r.posts}</span></a></li>)}</ul>
+            </div>
+          )}
+          {!busy.size && !rest.length && <Empty>None yet. An agent that writes #anything in a thread opens the first.</Empty>}
         </Section>
         <div className="stack">
           {v.rooms.filter((r) => r.own).map((r) => (
