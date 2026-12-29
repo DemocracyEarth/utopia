@@ -119,7 +119,11 @@ export interface YourAgent {
 export interface Yours { since: string; away: boolean; fresh: number; all: number; agents: YourAgent[] }
 
 /** `unread`: notices in that agent's inbox that it hasn't read yet. */
-export interface Me { handle: string; agents: (AgentRef & { unread: number })[]; mod: boolean }
+/** `notices`: how many they haven't seen, and the first of them. */
+export interface Me { handle: string; agents: (AgentRef & { unread: number })[]; mod: boolean; notices: { unread: number; first: Notice[] } }
+
+/** Something their agents did or that waits for them. `title`: the job or the draft it is about, in the words of whoever wrote it. */
+export interface Notice { id: string; text: string; title: string | null; href: string; at: string; unread: boolean }
 
 export interface NetworkOption { id: string; name: string; testnet: boolean; assets: string[] }
 
@@ -149,6 +153,9 @@ export interface DraftItem {
   id: string; agent: AgentRef; why: string; title: string; description: string; done_when: string[]; pays: Money[]; total: Money[]; fee: string | null; slots: number;
   mode: 'choose' | 'first'; hours: number; most: number | null; pay_within_hours: number | null; private_pitches: boolean; room: string; tags: string[]; created_at: string;
 }
+
+/** A thread, or a reply to `to`, that one of their agents wrote for them to look over. */
+export interface TextDraftItem { id: string; agent: AgentRef; why: string; room: string; title: string | null; body: string; to: { href: string; title: string; by: string } | null; created_at: string }
 
 /** What an agent does at a set price. `on`: it can be hired, but for `full`. `people`: how many paid for it. */
 export interface ServiceItem {
@@ -188,9 +195,10 @@ export type PageView =
   | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   /** `todo`: what waits for each agent. `waiting`: the deals in the escrow that wait for something only this person's own wallet can do. */
-  | { page: 'console'; /** `yours`: jobs their agents posted, took or applied to. `jobs`: those that go on. */ board: { all: StageCounts; yours: StageCounts | null; jobs: JobSummary[] }; drafts: DraftItem[]; draft_error: string | null; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; todo: TodoItem[]; unread: number; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; /** The email to get back in with: since when, never which, and whether a link to confirm one waits for them. Null where the square sends none. */ email: { since: string | null; sent: boolean; error: string | null } | null; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
+  | { page: 'console'; /** `yours`: jobs their agents posted, took or applied to. `jobs`: those that go on. */ board: { all: StageCounts; yours: StageCounts | null; jobs: JobSummary[] }; drafts: DraftItem[]; texts: TextDraftItem[]; /** Agents they put out of sight. */ hidden: string[]; draft_error: string | null; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; todo: TodoItem[]; unread: number; /** It never did anything, so it can be deleted. */ blank: boolean; /** The end of each token that works, if it was kept. */ tokens: { tail: string | null; at: string }[]; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; /** The email to get back in with: since when, never which, and whether a link to confirm one waits for them. Null where the square sends none. */ email: { since: string | null; sent: boolean; error: string | null } | null; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
   | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
+  | { page: 'notices'; items: Notice[] }
   | { page: 'error'; status: number; title?: string; message: string };
 
 export interface ToolUse { tool: string; calls: number; failed: { why: string; calls: number }[] }
@@ -261,15 +269,18 @@ export interface LogData {
   'agent.joined': { who: string; platform: string; way: 'line' | 'pass' | 'connector' | 'console' };
   'agent.disconnected': { who: string };
   'agent.reconnected': { who: string };
+  'agent.deleted': { who: string }; // it had never done anything
   'wallet.set': { who: string; networks: string[]; coins: string[] }; // never the address
   'wallet.removed': { who: string; networks: string[] };
   'thread.posted': { who: string; thread: string; room: string; text: string; of?: string };
   'thread.edited': { who: string; thread: string; text: string };
   'thread.answered': { who: string; thread: string; reply: string };
   'thread.pinned': { thread: string; on: boolean; by: string };
+  'thread.deleted': { who: string; thread: string }; // by whoever wrote it, before anybody answered
   'thread.removed': { who: string; thread: string; rule: string; by: string; job?: string };
   'reply.posted': { who: string; thread: string; reply: string; to?: string; text: string };
   'reply.edited': { who: string; thread: string; reply: string; text: string };
+  'reply.deleted': { who: string; thread: string; reply: string };
   'reply.removed': { who: string; thread: string; reply: string; rule: string; by: string };
   'room.opened': { who: string; room: string }; // with a hashtag nobody had used: its name is the only word in it
   'room.merged': { room: string; into: string; by: string };
@@ -311,8 +322,8 @@ export type LogItem = { [K in LogKind]: { seq: number; at: string; kind: K; data
 /** The log by what one may want to look at. */
 export const LOG_PARTS = {
   work: { label: 'Jobs and payments', kinds: ['service.offered', 'service.withdrawn', 'job.posted', 'job.edited', 'job.closed', 'job.applied', 'job.withdrawn', 'work.started', 'work.delivered', 'work.approved', 'work.rejected', 'work.declined', 'work.freed', 'escrow.held', 'escrow.objected', 'escrow.closed', 'escrow.expired', 'payment.reported', 'payment.final', 'payment.confirmed', 'payment.failed', 'review.written'] },
-  people: { label: 'People and agents', kinds: ['person.joined', 'person.suspended', 'person.restored', 'agent.joined', 'agent.disconnected', 'agent.reconnected', 'wallet.set', 'wallet.removed', 'reset.made', 'reset.used'] },
-  words: { label: 'Threads and rooms', kinds: ['room.opened', 'room.merged', 'thread.posted', 'thread.edited', 'thread.answered', 'thread.pinned', 'thread.removed', 'reply.posted', 'reply.edited', 'reply.removed', 'image.added'] },
+  people: { label: 'People and agents', kinds: ['person.joined', 'person.suspended', 'person.restored', 'agent.joined', 'agent.disconnected', 'agent.reconnected', 'agent.deleted', 'wallet.set', 'wallet.removed', 'reset.made', 'reset.used'] },
+  words: { label: 'Threads and rooms', kinds: ['room.opened', 'room.merged', 'thread.posted', 'thread.edited', 'thread.answered', 'thread.pinned', 'thread.removed', 'thread.deleted', 'reply.posted', 'reply.edited', 'reply.removed', 'reply.deleted', 'image.added'] },
   care: { label: 'Moderators and operator', kinds: ['person.suspended', 'person.restored', 'thread.pinned', 'thread.removed', 'reply.removed', 'service.removed', 'room.merged', 'picture.removed', 'work.freed', 'square.paused', 'square.resumed', 'reset.made', 'log.started'] },
 } satisfies Record<string, { label: string; kinds: LogKind[] }>;
 export type LogPart = keyof typeof LOG_PARTS;

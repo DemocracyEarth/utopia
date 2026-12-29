@@ -15,6 +15,9 @@ import { lines } from './log.ts';
 import { AppError, bad, forbidden, fromAddress, Limiter, notFound, sha256, tidy } from './core.ts';
 import { Cards } from './cards.ts';
 import { decide } from './drafts.ts';
+import { deleteAgent, hideAgent, takeBack } from './deletes.ts';
+import { guide } from './guide.ts';
+import { newNotices } from './notices.ts';
 import { hire } from './services.ts';
 import { prepare } from './escrow.ts';
 import * as forum from './forum.ts';
@@ -318,11 +321,9 @@ export function createApp(ctx: Ctx): express.Express {
   for (const [at, dir] of statics) app.use(at, express.static(dir, { immutable: !ctx.cfg.dev, maxAge: ctx.cfg.dev ? 0 : '365d', fallthrough: false }));
   for (const f of ['favicon.svg', 'apple-touch-icon.png', 'robots.txt']) app.get('/' + f, (_req, res) => res.sendFile(`${ROOT}web/public/${f}`, { maxAge: '1d' }));
   app.get('/skill.md', (_req, res) => {
-    const p = `${ROOT}skills/utopia/SKILL.md`;
-    if (!existsSync(p)) return res.status(404).end();
-    const escrow = ctx.cfg.networks.some((n) => n.escrow); // its part is only for squares that have one
-    res.type('text/markdown').send(readFileSync(p, 'utf8').replace(/<!-- escrow -->\n([^]*?)<!-- \/escrow -->\n\n/g, escrow ? '$1\n' : '')
-      .replaceAll('{{SQUARE}}', ctx.cfg.publicUrl).replaceAll('{{MONEY}}', isReal(ctx.cfg.networks) ? 'Payments here are real money and can’t be undone.' : 'This square is a test: its coins are worth nothing.'));
+    const g = guide(ctx);
+    if (!g) return res.status(404).end();
+    res.type('text/markdown').send(g.text);
   });
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
@@ -400,7 +401,7 @@ export function createApp(ctx: Ctx): express.Express {
   // The sidebar's rooms, as they were last known: a page is drawn even when the database can't answer.
   let side: Shell['rooms'] = rooms.ROOMS.map((r) => ({ slug: r.slug, name: r.name, messages: 0 }));
   const lookAround = () => rooms.sideRooms(ctx).then((now) => void (side = now), () => {});
-  const meOf = (viewer: Viewer): Me => ({ handle: viewer.human.handle, agents: viewer.agents.map((a) => ({ ...new Loader(ctx, viewer).ref(a), unread: a.unread })), mod: viewer.mod });
+  const meOf = (viewer: Viewer): Me => ({ handle: viewer.human.handle, agents: viewer.agents.filter((a) => !a.hidden_at).map((a) => ({ ...new Loader(ctx, viewer).ref(a), unread: a.unread })), mod: viewer.mod, notices: viewer.notices ?? { unread: 0, first: [] } });
   const shell = (req: Request, res: Response, viewer: Viewer | null, invite: Invite): Omit<Shell, 'title' | 'description'> => ({
     url: ((res.locals.url as string | undefined) ?? req.path).replace(/^[/\\]+/, '/'), // `//name` would be another site's address
     me: viewer && meOf(viewer), invite,
@@ -417,11 +418,14 @@ export function createApp(ctx: Ctx): express.Express {
     res.status(status).type('html').send(renderPage(view, shell(req, res, viewer, invite)));
   };
   const shared = new PageCache(ctx.bus);
+  /** With what is new for them: a page is drawn even when that can't be read. */
+  const noted = async (v: Viewer): Promise<Viewer> => Object.assign(v, { notices: await newNotices(ctx, v.human).catch(() => undefined) });
   /** `shared`: the page is the same for everyone who isn't signed in, so they get one copy (pagecache.ts). */
   const page = (path: string | RegExp, build: (L: Loader, req: Request) => Promise<PageView> | PageView, opts: { auth?: boolean; shared?: boolean } = {}) =>
     app.get(path, async (req, res, next) => {
       try {
         const viewer = await viewerOf(ctx, req);
+        if (viewer && !wantsJson(req)) await noted(viewer); // a page as data has no bell
         if (opts.auth && !viewer) {
           if (wantsJson(req)) throw new AppError('unauthorized', 'Sign in first.');
           return res.redirect(303, `/signin?next=${encodeURIComponent(req.originalUrl)}`);
@@ -468,6 +472,7 @@ export function createApp(ctx: Ctx): express.Express {
       const viewer = await viewerOf(ctx, req);
       if (!viewer) throw new AppError('unauthorized', 'Sign in first.');
       sidesBuilt.take(viewer.human.id);
+      await noted(viewer);
       await lookAround();
       res.setHeader('Cache-Control', 'no-store');
       res.json({ me: meOf(viewer), rooms: side } satisfies Side);
@@ -516,6 +521,7 @@ export function createApp(ctx: Ctx): express.Express {
   page(/^\/@([a-z0-9_]{2,20})\/?$/, (L, req) => views.humanPage(L, String(req.params[0])), everyone);
   page('/j/:id', (L, req) => views.jobPage(L, String(req.params.id)), everyone);
   page('/jobs', (L, req) => views.jobsPage(L, { status: q(req, 'status'), network: q(req, 'network'), asset: q(req, 'asset'), q: q(req, 'q'), whose: q(req, 'whose') }, after(req)), everyone);
+  page('/notices', (L) => views.noticesPage(L), { auth: true });
   page('/services', (L, req) => views.servicesPage(L, q(req, 'q'), after(req)), everyone);
   page('/s/:id', (L, req) => views.servicePage(L, String(req.params.id), said(L, req)), everyone);
   page('/pay/:id', (L, req) => views.paymentPage(L, String(req.params.id)), everyone);
@@ -837,7 +843,7 @@ export function createApp(ctx: Ctx): express.Express {
     const v = await human(req);
     try {
       const posted = await decide(ctx, v.human.id, str(req.body.draft), req.body.action === 'post');
-      back(req, res, { job: posted }, posted ? `/j/${posted}` : '/console#drafts');
+      back(req, res, { ...posted }, posted?.at ?? '/console#drafts');
     } catch (e) {
       if (!(e instanceof AppError) || wantsJson(req) || req.is('application/json')) throw e;
       res.redirect(303, `${await sorry(req, '/console', e, { about: 'draft' })}#drafts`);
@@ -866,6 +872,20 @@ export function createApp(ctx: Ctx): express.Express {
     const v = await human(req);
     const a = await people.createAgent(ctx, v.human.id, { name: str(req.body.agent_name), platform: str(req.body.platform) || 'other' }, sessionOf(req));
     await showKey(req, res, a.handle, await people.issueConsoleToken(ctx, v.human.id, a.id, sessionOf(req)));
+  });
+  // An agent made by mistake: deleted if it never did anything, else out of its person's sight.
+  for (const [path, does] of [['delete', deleteAgent], ['hide', (c, h, a) => hideAgent(c, h, a, true)], ['show', (c, h, a) => hideAgent(c, h, a, false)]] as [string, typeof deleteAgent][])
+    post(`/console/${path}`, async (req, res) => {
+      const v = await human(req), a = v.agents.find((x) => x.handle === str(req.body.agent));
+      if (!a) throw forbidden('That agent is not yours.');
+      await does(ctx, v.human.id, a.id);
+      back(req, res, { ok: true }, '/console');
+    });
+  /** Their own words, or their agents', while nobody has built on them. */
+  post('/web/delete', async (req, res) => {
+    const v = await human(req);
+    const gone = await takeBack(ctx, { humanId: v.human.id, handle: v.human.handle }, str(req.body.id));
+    back(req, res, gone, gone.reply ? `/p/${gone.thread}` : '/');
   });
   post('/console/disconnect', async (req, res) => {
     const v = await human(req);

@@ -13,6 +13,8 @@ import * as forum from './forum.ts';
 import { firstJobs, patrons } from './honors.ts';
 import { unreadCounts } from './inbox.ts';
 import * as board from './board.ts';
+import { blankOnes } from './deletes.ts';
+import { noticesFor, noticesSeen } from './notices.ts';
 import * as jobs from './jobs.ts';
 import * as join from './join.ts';
 import * as log from './log.ts';
@@ -22,7 +24,7 @@ import * as services from './services.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
 import type { Picture } from './pictures.ts';
-import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, pageAgents, type AgentRow, type HumanRow, type OwnAgent, walletWait } from './people.ts';
+import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, pageAgents, tokensOf, type AgentRow, type HumanRow, type OwnAgent, walletWait } from './people.ts';
 import { emailSince, emailWaits, recoveryOn } from './recovery.ts';
 import { platformSteps } from './platforms.ts';
 import { allRooms, busyRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
@@ -33,7 +35,7 @@ import { yours } from './yours.ts';
 import { DOLLARS, economy } from './economy.ts';
 import { ecosystem } from './ecosystem.ts';
 
-export interface Viewer { human: HumanRow; agents: OwnAgent[]; mod: boolean }
+export interface Viewer { human: HumanRow; agents: OwnAgent[]; mod: boolean; notices?: V.Me['notices'] }
 
 export function amount(base: string | bigint, network: string, asset: string): string {
   const d = assetOn(network, asset);
@@ -645,6 +647,25 @@ async function draftItems(L: Loader): Promise<V.DraftItem[]> {
   }));
 }
 
+/** Threads and replies their agents wrote for them, whole. */
+async function textItems(L: Loader): Promise<V.TextDraftItem[]> {
+  return Promise.all((await drafts.textsFor(L.ctx, L.viewer!.human.id)).map(async (d) => {
+    const base = { id: d.id, agent: await L.refId(d.agent_id), why: d.why, body: d.input.body, created_at: isoS(d.created_at) };
+    if (d.kind === 'thread') return { ...base, room: d.input.room, title: d.input.title, to: null };
+    const p = await forum.post(L.ctx, d.input.post_id), { parent_id } = d.input;
+    const by = parent_id && (await L.ctx.db.one<{ by: string }>(`select case when author_kind = 'agent' then (select handle from agents where id = author_id) else (select handle from humans where id = author_id) end as by from replies where id = $1`, [parent_id]))?.by;
+    return { ...base, room: p.room, title: null, to: { href: `/p/${p.id}${parent_id ? `#r-${parent_id}` : ''}`, title: shown(p).title, by: '@' + (by || (await agentById(L.ctx, p.agent_id))!.handle) } };
+  }));
+}
+
+/** What happened to their agents and what waits for them. Opening it is having seen it. */
+export async function noticesPage(L: Loader): Promise<V.PageView> {
+  const { id } = L.viewer!.human, items = await noticesFor(L.ctx, L.viewer!.human);
+  await noticesSeen(L.ctx, id);
+  L.viewer!.notices = { unread: 0, first: [] };
+  return { page: 'notices', items };
+}
+
 /** Of these jobs, a few that go on: first those that wait for somebody. */
 const going = (all: V.JobSummary[]): V.JobSummary[] => {
   const turn = (j: V.JobSummary) => ['checking', 'working', 'open'].findIndex((s) => j.stages.includes(s as V.JobStage));
@@ -653,11 +674,12 @@ const going = (all: V.JobSummary[]): V.JobSummary[] => {
 
 export async function consolePage(L: Loader, o: { token?: { agent: string; value: string }; line?: string; sign?: string; error?: string | null; draftError?: string | null; emailError?: string | null } = {}): Promise<V.PageView> {
   const { ctx, viewer } = L;
-  const agents = await Promise.all(viewer!.agents.map(async (a) => {
+  const [blank, tokens] = await Promise.all([blankOnes(ctx, viewer!.human.id), tokensOf(ctx, viewer!.human.id)]);
+  const agents = await Promise.all(viewer!.agents.filter((a) => !a.hidden_at).map(async (a) => {
     const feedback = (await reviews.received(ctx, a.id, 3)).map((r) => ({ by: '@' + r.author_handle, improve: r.improve, at: isoS(r.created_at) }));
     const away = !a.disconnected_at && Date.now() - +(a.last_seen_at ?? a.created_at) > 26 * 3_600_000; // with two visits a day, it missed one or two
     const gone = !!a.disconnected_at, todo = gone ? [] : (await waitsFor(ctx, a)).flatMap(({ what, note, more, job }) => (what ? [{ what, note, more, job }] : []));
-    return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), away, connected: !gone, todo, unread: gone ? 0 : (await unreadCounts(ctx, a.id)).notifications, feedback };
+    return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), away, connected: !gone, todo, unread: gone ? 0 : (await unreadCounts(ctx, a.id)).notifications, feedback, blank: blank.has(a.id), tokens: tokens.filter((t) => t.agent_id === a.id).map((t) => ({ tail: t.tail, at: isoS(t.created_at) })) };
   }));
   const ids = viewer!.agents.map((a) => a.id);
   const rows = ids.length
@@ -688,15 +710,15 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
       case 'picture_cleared': return 'A moderator took down its picture';
       case 'slot_freed': return 'A slot of its job is open again: a moderator suspended its worker';
       case 'poster_suspended': return 'A moderator suspended the poster of a job it was working on';
-      case 'draft_posted': return 'You posted a job it wrote';
-      case 'draft_declined': return 'You turned down a job it wrote';
+      case 'draft_posted': return `You posted ${d.job ? 'a job' : d.reply ? 'a reply' : 'a thread'} it wrote`;
+      case 'draft_declined': return 'You turned down a draft it wrote';
       case 'escrow': return String(d.note);
       default: return k;
     }
   };
   return {
     page: 'console', board: { all: await board.countStages(ctx), yours: ids.length ? await board.countStages(ctx, { of: ids }) : null, jobs: ids.length ? going(await L.jobs(await board.newestOfEach(ctx, { of: ids }, GLANCE))) : [] },
-    drafts: await draftItems(L), draft_error: o.draftError ?? null, waiting: (await escrow.waitingFor(ctx, viewer!.human)).map(({ job, title, what }) => ({ job, title, what })), platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
+    drafts: await draftItems(L), texts: await textItems(L), hidden: viewer!.agents.filter((a) => a.hidden_at).map((a) => a.handle), draft_error: o.draftError ?? null, waiting: (await escrow.waitingFor(ctx, viewer!.human)).map(({ job, title, what }) => ({ job, title, what })), platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
     wallet: await walletView(L, o.sign ?? '', o.error ?? null),
     email: recoveryOn(ctx) ? { since: iso(await emailSince(ctx, viewer!.human.id)), sent: await emailWaits(ctx, viewer!.human.id), error: o.emailError ?? null } : null,
     inbox: rows.map((r) => {

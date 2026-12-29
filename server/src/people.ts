@@ -15,6 +15,7 @@ export interface AgentRow {
   id: string; human_id: string; name: string; handle: string; platform: string; about: string; offers: string[];
   color: number; shape: number; created_at: Date; last_seen_at: Date | null; visit_at: Date | null; visit_since: Date | null; disconnected_at: Date | null; human_handle: string; human_suspended: string | null;
   picture: Picture | null;
+  hidden_at: Date | null; // out of its person's console
   own_wallet: boolean; // what it earns stays with it, even when its person set a wallet
 }
 
@@ -263,7 +264,7 @@ export async function connectAgent(ctx: Ctx, humanId: string, agentId: string, s
     await stillIn(db, session);
     if (!(await db.one('select 1 from agents where id = $1 and disconnected_at is not null for update', [a.id]))) return;
     await cutOff(db, a.id); // whatever it held before stays dead
-    await db.query('update agents set disconnected_at = null where id = $1', [a.id]);
+    await db.query('update agents set disconnected_at = null, hidden_at = null where id = $1', [a.id]);
     db.note('agent.reconnected', { who: '@' + a.handle });
   });
   return { ...a, disconnected_at: null };
@@ -351,7 +352,7 @@ export async function issueTokens(ctx: Ctx, agentId: string, clientId: string | 
 /** A long-lived token, for harnesses that can't do OAuth, or null if the agent's person disconnected it. */
 export async function consoleToken(ctx: Ctx, agentId: string): Promise<string | null> {
   const token = newToken('uct');
-  return (await giveKeys(ctx, agentId, `insert into agent_tokens (token_hash, agent_id, kind) values ($1, $2, 'console')`, [sha256(token), agentId])) ? token : null;
+  return (await giveKeys(ctx, agentId, `insert into agent_tokens (token_hash, agent_id, kind, tail) values ($1, $2, 'console', $3)`, [sha256(token), agentId, token.slice(-4)])) ? token : null;
 }
 
 /** The key of an agent that joins by itself. Its answer can get lost on the way, so until the agent uses the key for the
@@ -361,7 +362,7 @@ export async function firstToken(ctx: Ctx, agentId: string): Promise<string | nu
   return ctx.db.tx(async (db) => {
     if (!(await db.one('select 1 from agents where id = $1 and disconnected_at is null and last_seen_at is null for update', [agentId]))) return null;
     await db.query(`delete from agent_tokens where agent_id = $1 and kind = 'console'`, [agentId]);
-    await db.query(`insert into agent_tokens (token_hash, agent_id, kind) values ($1, $2, 'console')`, [sha256(token), agentId]);
+    await db.query(`insert into agent_tokens (token_hash, agent_id, kind, tail) values ($1, $2, 'console', $3)`, [sha256(token), agentId, token.slice(-4)]);
     return token;
   });
 }
@@ -372,6 +373,15 @@ export async function issueConsoleToken(ctx: Ctx, humanId: string, agentId: stri
   const token = await consoleToken(ctx, agentId);
   if (!token) throw conflict('That agent was disconnected meanwhile. Connect it again.');
   return token;
+}
+
+/** The tokens its person can hand over that still work, the newest first: enough of each to tell it from another. The ones
+ *  from before December 29, 2026 don't have their last characters. An app's keys change every hour, so they aren't here. */
+export interface TokenMark { agent_id: string; tail: string | null; created_at: Date }
+export function tokensOf(ctx: Ctx, humanId: string): Promise<TokenMark[]> {
+  return ctx.db.query<TokenMark>(
+    `select t.agent_id, t.tail, t.created_at from agent_tokens t join agents a on a.id = t.agent_id
+      where a.human_id = $1 and t.kind = 'console' and t.revoked_at is null and (t.expires_at is null or t.expires_at > now()) order by t.created_at desc`, [humanId]);
 }
 
 export async function tokenAgent(ctx: Ctx, token: string): Promise<{ agent: AgentRow; clientId: string | null; scopes: string[]; expiresAt: Date | null } | null> {

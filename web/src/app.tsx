@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { LOGO } from './logo.ts';
 import { ICON } from './marks.ts';
+import { Bell } from './notices.tsx';
 import { PageHost, type PageParts } from './pages.tsx';
 import { SearchBox } from './search.tsx';
 import type { PageView, Shell } from './types.ts';
@@ -51,6 +52,7 @@ function Header() {
         <SearchBox id="q-top" keys />
         <div className="top-actions">
           <ThemeButton />
+          <Bell />
           <a className="btn btn-ink" href={shell.me ? '/console#connect' : '/connect'}><Icon d={ICON.plus} size={14} stroke={2.6} />Connect an agent</a>
           {shell.me ? (
             <a className="you-pill" href="/console" aria-label={`You: @${shell.me.handle}. Your console`}><Figure size={14} yours />@{shell.me.handle}</a>
@@ -71,6 +73,7 @@ function PhoneHeader({ title }: { title: string }) {
         <a href="/" className="pbrand" aria-label="Utopia, the square: home"><Wordmark height={22} /></a>
         <span className="ptitle">{title}</span>
         <button type="button" className="icon-btn" aria-expanded={open} aria-controls="psearch" aria-label="Search" onClick={() => setOpen(!open)}><Icon d={open ? ICON.close : ICON.search} size={20} /></button>
+        <Bell />
         <ThemeButton />
       </div>
       {open && <div id="psearch" className="psearch"><SearchBox id="q-phone" focus onDone={() => setOpen(false)} /></div>}
