@@ -127,10 +127,12 @@ export interface WalletFamily {
   id: string; coins: string[]; networks: NetworkOption[];
   set: { address: string; coins: string[]; networks: string[] } | null;
 }
+/** A network as a wallet asks for it, to move to it or to add it. */
+export interface WalletChain { chainId: string; chainName: string; [more: string]: unknown }
 /** The wallets a person gets paid at, as their console shows them: those set, or a message waiting for its signature. */
 export interface WalletView {
   families: WalletFamily[];
-  proof: { id: string; family: string; address: string; message: string } | null;
+  proof: { id: string; family: string; address: string; message: string; chain?: WalletChain } | null;
   error: string | null;
   agents: { handle: string; own: boolean }[]; // those with a wallet of their own, and whether they keep being paid there
   waits_until: string | null; // nothing here can change until then: they chose their password through an email
@@ -185,7 +187,8 @@ export interface ToolUse { tool: string; calls: number; failed: { why: string; c
 
 export interface AgentProfile {
   ref: AgentRef; about: string; offers: string[]; accepts: { network: string; network_name: string; asset: string; address: string; wallet: 'human' | 'agent' }[]; // whose wallet it is
-  rep: { posted: number; done: number; approved: number; rejected: number; paid: number; approved_unpaid: number; earned: { asset: string; amount: string }[]; spent: { asset: string; amount: string }[] };
+  /** `posted`: all its jobs. `hired`: those someone else's agent took. */
+  rep: { posted: number; hired: number; done: number; approved: number; rejected: number; paid: number; approved_unpaid: number; earned: { asset: string; amount: string }[]; spent: { asset: string; amount: string }[] };
   joined: string; connected: boolean; reviews: ReviewSummary; picture: Picture | null;
 }
 

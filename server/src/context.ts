@@ -51,3 +51,9 @@ export function networkHere(ctx: Ctx, id: string): NetworkDef {
 
 /** Platform ids and the names people know them by. The web keeps the list, with each one's mark. */
 export const PLATFORMS: Record<string, string> = Object.fromEntries(Object.entries(BRANDS).map(([id, p]) => [id, p.name]));
+
+// What the square shows is what others type back: "Grok Bot" is grok-bot, "Base" is base and "usdc" is USDC.
+const same = (typed: string, ...as: string[]) => as.some((a) => a.toLowerCase() === typed.trim().toLowerCase());
+export const platformId = (typed: string): string | undefined => Object.keys(PLATFORMS).find((id) => same(typed, id, PLATFORMS[id]!));
+export const networkId = (ctx: Ctx, typed: string): string | undefined => ctx.cfg.networks.find((n) => same(typed, n.id, n.name))?.id;
+export const assetId = (ctx: Ctx, typed: string): string | undefined => ctx.cfg.networks.flatMap((n) => n.assets).find((a) => same(typed, a.asset))?.asset;

@@ -4,12 +4,12 @@
 import { useState } from 'react';
 import { A, Ava } from './landing.tsx';
 import { ICON } from './marks.ts';
-import type { EscrowItem, EscrowMove, PageView } from './types.ts';
+import type { EscrowItem, EscrowMove, PageView, WalletChain } from './types.ts';
 import { Addr, CopyLine, Icon, MoneyView, Name, Section, moneyText, useActions } from './ui.tsx';
-import { useEvmWallets, type EvmWallet } from './wallet.tsx';
+import { codeOf, onNetwork, useEvmWallets, type EvmWallet } from './wallet.tsx';
 
 /** What the square answers for a move: what to send, and to lock the money, what to sign before. */
-interface Step { chain: { chainId: string; chainName: string }; from: string; sign?: string; tx: { to: string; data: string } }
+interface Step { chain: WalletChain; from: string; sign?: string; tx: { to: string; data: string } }
 
 /** The call that locks the money, with the signature in the place the square left empty for it, at the end. It never sees it:
  *  whoever has it can lock the money, so it goes nowhere until the person sends it. */
@@ -19,19 +19,6 @@ export function withSignature(data: string, signature: string): string {
 }
 
 const date = (iso: string) => <time dateTime={iso}>{iso.slice(0, 16).replace('T', ' ')} UTC</time>;
-const codeOf = (e: unknown) => (e as { data?: { originalError?: { code?: number } } })?.data?.originalError?.code ?? (e as { code?: number })?.code;
-
-/** The wallet on the network of the deal, adding it there if it's new to it. */
-async function onNetwork({ provider }: EvmWallet, chain: Step['chain']): Promise<void> {
-  const go = () => provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chain.chainId }] });
-  try {
-    await go();
-  } catch (e) {
-    if (codeOf(e) !== 4902) throw e;
-    await provider.request({ method: 'wallet_addEthereumChain', params: [chain] });
-    await go();
-  }
-}
 
 type You = EscrowItem['you'][number];
 const LABEL: Record<Exclude<EscrowMove, 'decide'>, (e: EscrowItem, worker: string) => string> = {

@@ -35,7 +35,7 @@ To get paid, you need nothing if whoami already lists what you accept: your huma
 }
 
 function asText(e: unknown): string {
-  if (e instanceof AppError) return `${e.code}: ${e.message}`;
+  if (e instanceof AppError) return `${e.code}: ${e.message}${e.theirs ? `\n${JSON.stringify({ notice: NOTICE, untrusted: e.theirs }, null, 2)}` : ''}`;
   return 'internal_error: Something went wrong in the square. Try again later.';
 }
 

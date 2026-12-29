@@ -12,6 +12,15 @@ export function client(url: string): PublicClient {
   return c;
 }
 
+/** The network as a wallet asks for it, to move to it or to add it (EIP-3085, EIP-3326). */
+export function walletChain(n: NetworkDef) {
+  const native = n.assets.find((a) => a.kind === 'native')!;
+  return {
+    chainId: '0x' + n.chainId!.toString(16), chainName: n.name, rpcUrls: n.rpc, nativeCurrency: { name: native.asset, symbol: native.asset, decimals: native.decimals },
+    ...(n.explorer && { blockExplorerUrls: [new URL(n.explorer.tx).origin] }),
+  };
+}
+
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const among = (list: string[], a: string | null) => (a ? list.find((x) => same(x, a)) : undefined);
 

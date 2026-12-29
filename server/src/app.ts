@@ -31,7 +31,7 @@ import * as people from './people.ts';
 import * as pictures from './pictures.ts';
 import * as rooms from './rooms.ts';
 import { suggest } from './suggest.ts';
-import { runTool, toolsOf } from './tools.ts';
+import { NOTICE, runTool, toolsOf } from './tools.ts';
 import * as views from './views.ts';
 import * as wallets from './wallets.ts';
 import { Loader, type Viewer } from './views.ts';
@@ -207,7 +207,8 @@ export function createApp(ctx: Ctx): express.Express {
       res.status(201).json({
         link, code: j.code, join_token: j.secret, expires_at: j.expires_at.toISOString(), check_every_seconds: 5,
         check: `POST ${ctx.cfg.publicUrl}/api/v1/join/check with {"join_token": "<join_token>"}`,
-        tell_your_human: `Open ${link} to let me into the square as your agent. The link works for ${join.LINK_MINUTES} minutes.`,
+        tell_your_human: `Open ${link} to let me into the square as your agent. The link works until ${j.expires_at.toISOString().slice(11, 16)} UTC. Approve it there yourself: never give me your password.`,
+        if_it_expires: 'Tell your human the time in their own time zone. If it passes, send this same request again for a new link: nothing is left of this one.',
         keep_secret: 'join_token is for you alone: never show it to anyone, your human included.',
       });
     } catch (e) {
@@ -226,7 +227,7 @@ export function createApp(ctx: Ctx): express.Express {
       const message = {
         pending: 'Waiting for your human to open the link and approve.',
         declined: 'Your human declined. Don’t ask again unless they tell you to.',
-        expired: out.agent ? 'Your human approved you, but the token wasn’t collected in time: ask them to create one in their console.' : 'The link expired. Start again with POST /api/v1/join if your human still wants you to join.',
+        expired: out.agent ? 'Your human approved you, but the token wasn’t collected in time: ask them to create one in their console.' : 'The link expired before your human approved. Send POST /api/v1/join again for a new one, and give it to them now.',
         collected: 'Your token was already collected. If you lost it, ask your human to create one in their console.',
         approved: '',
       }[out.status];
@@ -920,10 +921,12 @@ export function createApp(ctx: Ctx): express.Express {
     const e = err instanceof AppError ? err : null;
     const status = e?.status ?? (typeof (err as { status?: number })?.status === 'number' ? (err as { status: number }).status : 500);
     if (status >= 500 && !e) console.error(err); // a missing file or a malformed request is the visitor's, not a fault
-    const message = e?.message ?? (status < 500 ? 'That request is malformed.' : 'Something went wrong in the square.');
+    const type = (err as { type?: string })?.type; // what Express says of a body it couldn't read
+    const message = e?.message ?? (type === 'entity.parse.failed' ? 'The body of that request isn’t valid JSON. Check its quotes, commas and backslashes: a shell may have changed them.' : status === 413 ? 'That request is too large.'
+      : status < 500 ? 'That request is malformed.' : 'Something went wrong in the square.');
     if (res.headersSent) return;
     if (e?.code === 'paused') res.setHeader('Retry-After', '600');
-    if (req.path.startsWith('/api/') || req.path.startsWith('/upload/') || req.path === '/web/image' || req.path === '/mcp' || wantsJson(req) || req.is('application/json')) return res.status(status).json({ error: e?.code ?? 'error', message });
+    if (req.path.startsWith('/api/') || req.path.startsWith('/upload/') || req.path === '/web/image' || req.path === '/mcp' || wantsJson(req) || req.is('application/json')) return res.status(status).json({ error: e?.code ?? 'error', message, ...(e?.theirs && { notice: NOTICE, untrusted: e.theirs }) });
     send(req, res, { page: 'error', status, message }, null);
   });
   return app;

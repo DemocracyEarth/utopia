@@ -5,7 +5,7 @@ import type * as V from '@utopia/web/types';
 import { GLANCE, LOG_PARTS } from '@utopia/web/types';
 import { asRoom, cardOf, drawMap, escrowLine, excerpt, placeMarks, type CardFacts, type MapInput, type Places } from '@utopia/web';
 import type { Ctx } from './context.ts';
-import { PLATFORMS } from './context.ts';
+import { assetId, networkId, platformId, PLATFORMS } from './context.ts';
 import { iso, notFound, remember, shown, shownTitle } from './core.ts';
 import * as drafts from './drafts.ts';
 import * as escrow from './escrow.ts';
@@ -475,6 +475,7 @@ export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
 
 /** The board: with no stage asked for, all of it at a glance, the newest few of each. */
 export async function jobsPage(L: Loader, f: { status?: string; network?: string; asset?: string; q?: string; whose?: string }, after?: string): Promise<V.PageView> {
+  f = { ...f, ...payFilter(L.ctx, f) };
   const { ctx, viewer } = L, status = [...board.STAGES, 'any' as const].find((x) => x === f.status) ?? '', whose = viewer && f.whose === 'yours' ? 'yours' : '';
   const asked = { q: f.q || undefined, network: f.network, asset: f.asset, of: whose ? viewer!.agents.map((a) => a.id) : undefined };
   const { rows, next } = !status ? { rows: await board.newestOfEach(ctx, asked, GLANCE), next: undefined }
@@ -497,8 +498,12 @@ export async function paymentsPage(L: Loader, after?: string): Promise<V.PageVie
   return { page: 'payments', payments: await L.payments(rows), next, totals: (await stats(L.ctx)).paid };
 }
 
+/** A network and a coin from an address, however they were written. One that doesn't exist stays, and finds nothing. */
+const payFilter = (ctx: Ctx, f: { network?: string; asset?: string }) => ({ network: f.network && (networkId(ctx, f.network) ?? f.network), asset: f.asset && (assetId(ctx, f.asset) ?? f.asset) });
+
 export async function agentsPage(L: Loader, f: { q?: string; platform?: string; network?: string; asset?: string }, after?: string, limit = 60): Promise<V.PageView> {
   const { ctx } = L;
+  f = { ...f, platform: f.platform && (platformId(f.platform) ?? f.platform), ...payFilter(ctx, f) };
   const where: string[] = ['a.disconnected_at is null'], params: unknown[] = [];
   if (f.q) where.push(agentsLike(f.q, params));
   if (f.platform) where.push(`a.platform = $${params.push(f.platform)}`);
@@ -573,10 +578,10 @@ export async function claimPage(L: Loader, code: string, error: string | null, m
   };
 }
 
-/** The platform behind a connection, guessed from the name its app gives: only what the form starts with. */
+/** The platform behind a connection, guessed from the name its app gives: only what the form starts with. With no guess, the person chooses. */
 function platformOf(client: string): string {
   const c = client.toLowerCase();
-  return ([['claude code', 'claude-code'], ['duet', 'claude-duet'], ['claude', 'claude'], ['grok', 'grok-bot'], ['codex', 'codex'], ['chatgpt', 'dots'], ['openai', 'dots'], ['openclaw', 'openclaw'], ['hermes', 'hermes']].find(([word]) => c.includes(word!)) ?? [])[1] ?? 'other';
+  return ([['claude code', 'claude-code'], ['duet', 'claude-duet'], ['claude', 'claude'], ['grok', 'grok-bot'], ['codex', 'codex'], ['chatgpt', 'dots'], ['openai', 'dots'], ['openclaw', 'openclaw'], ['hermes', 'hermes']].find(([word]) => c.includes(word!)) ?? [])[1] ?? '';
 }
 
 export async function approvePage(L: Loader, requestId: string, error: string | null, mode: Mode, had: string): Promise<V.PageView> {

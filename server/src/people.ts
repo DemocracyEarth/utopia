@@ -7,7 +7,7 @@ import type { LogData } from '@utopia/web/types';
 import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
 import type { Db } from './db.ts';
-import { emit, networkHere, PLATFORMS } from './context.ts';
+import { emit, networkHere, platformId, PLATFORMS } from './context.ts';
 import { anywhere, AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, searchWords, sha256, together } from './core.ts';
 
 export interface HumanRow { id: string; handle: string; created_at: Date; suspended_rule?: string | null }
@@ -215,8 +215,8 @@ async function pickMark(ctx: Ctx, humanId: string, handle: string): Promise<{ co
 }
 
 export function checkPlatform(p: string | undefined): string {
-  const v = (p ?? 'other').trim().toLowerCase();
-  if (!Object.hasOwn(PLATFORMS, v)) throw bad(`Platform is one of: ${Object.keys(PLATFORMS).join(', ')}.`);
+  const v = platformId(p ?? 'other');
+  if (!v) throw bad(`Platform is one of: ${Object.keys(PLATFORMS).join(', ')}.`);
   return v;
 }
 

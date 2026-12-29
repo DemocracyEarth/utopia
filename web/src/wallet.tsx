@@ -1,8 +1,8 @@
 // The console's wallet card: the addresses a person's agents get paid at, one for each family of networks. A wallet
 // in this browser signs in one click; any other works by copying a message and pasting its signature, without a script.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { WalletFamily, WalletView } from './types.ts';
-import { Addr, Coin, CopyLine, Net, Takes, useActions } from './ui.tsx';
+import type { WalletChain, WalletFamily, WalletView } from './types.ts';
+import { Addr, Coin, CopyLine, Net, Takes, useActions, useShell } from './ui.tsx';
 
 type Proof = NonNullable<WalletView['proof']>;
 type Signed = { proof: Proof; signature: string };
@@ -14,13 +14,39 @@ const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
 interface Provider { request(call: { method: string; params?: unknown[] }): Promise<unknown> }
+export const codeOf = (e: unknown) => (e as { data?: { originalError?: { code?: number } } })?.data?.originalError?.code ?? (e as { code?: number })?.code;
+
+/** The wallet on a network, adding it there if it's new to it. */
+export async function onNetwork({ provider }: { provider: Provider }, chain: WalletChain): Promise<void> {
+  const go = () => provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chain.chainId }] });
+  try {
+    await go();
+  } catch (e) {
+    if (codeOf(e) !== 4902) throw e;
+    await provider.request({ method: 'wallet_addEthereumChain', params: [chain] });
+    await go();
+  }
+}
+
+const CANCELLED = /reject|cancel|denied|declined/i;
+/** What to tell a person whose wallet didn't sign: what the wallet itself says of it, if it says anything. */
+export function whyNot(e: unknown): string {
+  const said = (typeof e === 'string' ? e : String((e as { message?: unknown } | null)?.message ?? '')).trim();
+  if (codeOf(e) === 4001 || CANCELLED.test(said)) return 'You cancelled in your wallet. Nothing changed.';
+  return said ? `Your wallet didn’t sign. It says: “${said.length > 200 ? said.slice(0, 200) + '…' : said}”` : 'Your wallet didn’t sign. Unlock it and try again, or paste its address.';
+}
+
 /** One that the escrow can ask for more than a signature. */
 export interface EvmWallet extends Found { provider: Provider }
-const evm = (key: string, name: string, icon: string | undefined, provider: Provider): EvmWallet => ({
+export const evm = (key: string, name: string, icon: string | undefined, provider: Provider): EvmWallet => ({
   key, name, icon, family: 'evm', provider,
   async sign(start) {
     const proof = await start(((await provider.request({ method: 'eth_requestAccounts' })) as string[])[0]);
-    return proof && { proof, signature: (await provider.request({ method: 'personal_sign', params: ['0x' + hex(new TextEncoder().encode(proof.message)), proof.address] })) as string };
+    if (!proof) return null;
+    // Some wallets refuse, without a word on screen, to sign a message that names another network than theirs. One that
+    // can't change may still sign: only a person's no stops here.
+    if (proof.chain) await onNetwork({ provider }, proof.chain).catch((e) => { if (codeOf(e) === 4001) throw e; });
+    return { proof, signature: (await provider.request({ method: 'personal_sign', params: ['0x' + hex(new TextEncoder().encode(proof.message)), proof.address] })) as string };
   },
 });
 
@@ -95,6 +121,8 @@ export const useEvmWallets = (): EvmWallet[] => useWallets().filter((w): w is Ev
 
 const list = (xs: string[], last = 'or') => (xs.length < 2 ? xs.join() : `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}`);
 const names = (f: WalletFamily, last?: string) => list(f.networks.map((n) => n.name), last);
+/** Enough of its networks to tell one button from another of the same wallet: "Base and 4 more". */
+export const briefly = (f: WalletFamily) => f.networks[0]!.name + (f.networks.length > 2 ? ` and ${f.networks.length - 1} more` : f.networks[1] ? ` and ${f.networks[1].name}` : '');
 
 /** Step 1: the address, from a wallet in this browser or typed. */
 function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (s: Signed) => void }) {
@@ -115,8 +143,7 @@ function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (
       if (signed && counts()) onSigned(signed);
     } catch (e) {
       if (!counts()) return;
-      const { code, message } = (typeof e === 'string' ? { message: e } : (e ?? {})) as { code?: number; message?: string };
-      toast(code === 4001 || /reject|cancel|denied|declined/i.test(message ?? '') ? 'You cancelled in your wallet. Nothing changed.' : 'Your wallet didn’t sign. Unlock it and try again, or paste its address.');
+      toast(whyNot(e));
     } finally {
       if (counts()) setBusy(null);
     }
@@ -126,12 +153,12 @@ function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (
       <p className="small">You prove the address is yours by signing a message with it. Signing is free, moves no money and gives nobody access to your wallet.</p>
       {families.map((f) => ({ f, ours: wallets.filter((w) => w.family === f.id) })).filter((x) => x.ours.length).map(({ f, ours }) => (
         <div key={f.id} className="wallet-in">
-          {families.length > 1 && <p className="small"><b>On {names(f)}</b></p>}
+          <p className="small"><b>On {names(f, 'and')}</b>, you can be paid in {list(f.coins)}. You choose in the next step, before anything is saved.</p>
           <div className="row">
             {ours.map((w) => (
               <button key={w.key} type="button" className="btn btn-ink" disabled={busy === w.key} onClick={() => void sign(w)}>
                 {w.icon?.startsWith('data:image/') && <img src={w.icon} alt="" width={20} height={20} />}
-                {busy === w.key ? 'Waiting for your wallet…' : `Use ${w.name}`}
+                {busy === w.key ? 'Waiting for your wallet…' : `Use ${w.name} on ${briefly(f)}`}
               </button>
             ))}
           </div>
@@ -141,6 +168,7 @@ function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (
         <label>{wallets.length ? 'Or the address of any other wallet' : 'Your wallet’s address'}<input name="address" required minLength={26} maxLength={100} placeholder={looks} autoComplete="off" spellCheck={false} /></label>
         <div className="row"><button className={'btn ' + (wallets.length ? 'btn-line' : 'btn-ink')}>Get the message to sign</button></div>
       </form>
+      <p className="small">It has to be a wallet of your own that can sign a message. The address an exchange gives you for deposits can’t.</p>
       <p className="small">On your phone? Open this page in your wallet’s own browser and it signs for you.</p>
     </div>
   );
@@ -185,7 +213,7 @@ const Password = () => <label>Your password in the square<input name="password" 
 
 export function WalletCard({ w }: { w: WalletView }) {
   const { post, refresh, toast } = useActions();
-  const [signed, setSigned] = useState<Signed | null>(null);
+  const [signed, setSigned] = useState<Signed | null>(null), { me } = useShell();
   const [saved, setSaved] = useState(0); // closes the forms after each change
   const proof = signed?.proof ?? w.proof, set = w.families.filter((f) => f.set), unset = w.families.filter((f) => !f.set);
   const sends = (done: string) => async (e: FormEvent<HTMLFormElement>) => {
@@ -216,7 +244,10 @@ export function WalletCard({ w }: { w: WalletView }) {
             <>
               <p>Sign this exact message with <Addr a={proof.address} />, where your wallet lets you sign a message. It works for 15 minutes.</p>
               <CopyLine what="The message to sign" text={proof.message} />
-              <label>The signature<input name="signature" required minLength={64} autoComplete="off" spellCheck={false} /></label>
+              {/* Browsers take the box before a password for the user's name and fill it in: this gives them one of its own. Only a text box, hidden, works. */}
+              <input type="text" name="username" autoComplete="username" value={me?.handle ?? ''} readOnly hidden />
+              <label>The signature<input name="signature" required minLength={64} autoComplete="off" spellCheck={false} placeholder={proof.family === 'evm' || proof.family === 'tron' ? '0x…' : undefined} /></label>
+              <span className="hint">It is the long code your wallet gives you after you sign, not your name. If yours has no place to sign a message, press Cancel and open this page in the browser where your wallet is, or in the wallet’s own: a button there does it for you.</span>
             </>
           )}
           <Choices f={of(proof.family)} agents={w.agents} />

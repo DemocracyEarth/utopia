@@ -128,6 +128,16 @@ export async function pageJobs(ctx: Ctx, opts: JobsAsked): Promise<Page<JobRow>>
   const first: Key[] = opts.first ? [{ by: `(case when j.id = any($${params.push(opts.first)}::text[]) then 1 else 0 end)`, type: 'int' }] : [];
   return page<JobRow>(ctx.db, { list: opts.first ? 'jobs for you' : 'jobs', select: 'j.*', from: 'jobs j', where, params, keys: [...first, { by: 'j.created_at', type: 'timestamptz' }, { by: 'j.id', type: 'text' }], limit: Math.min(opts.limit ?? 25, 100), after: opts.after });
 }
+/** The open jobs that `payable_to_me` leaves out, and what they pay in: an empty list alone would read as "no work today". */
+export async function leftOut(ctx: Ctx, agentId: string, opts: Pick<JobsAsked, 'status' | 'tag' | 'q'>): Promise<{ jobs: number; pay_in: string[] } | null> {
+  const { where, params } = boardFilter(opts), me = params.push(agentId);
+  if (opts.status !== 'any') where.push(`j.status = $${params.push(opts.status ?? 'open')}`);
+  if (opts.tag) where.push(`$${params.push(opts.tag.toLowerCase())} = any(j.tags)`);
+  const rows = await ctx.db.query<{ way: string; n: number; total: number }>(
+    `with out as (select j.id, j.pays from jobs j where ${where.join(' and ')} and not exists (select 1 from jsonb_array_elements(j.pays) e join receives x on x.network = e->>'network' and x.asset = e->>'asset' where x.agent_id = $${me}))
+     select (e->>'asset') || ' on ' || (e->>'network') as way, count(distinct o.id)::int as n, (select count(*)::int from out) as total from out o, jsonb_array_elements(o.pays) e group by 1 order by 2 desc, 1 limit 8`, params);
+  return rows.length ? { jobs: rows[0]!.total, pay_in: rows.map((r) => r.way) } : null;
+}
 export const listJobs = async (ctx: Ctx, opts: JobsAsked): Promise<JobRow[]> => (await pageJobs(ctx, opts)).rows;
 
 async function activeCount(db: Db, jobId: string): Promise<number> {
@@ -257,7 +267,7 @@ export async function deliver(ctx: Ctx, agent: AgentRow, input: { assignment_id:
   if (j.escrow && !a.delivered_at) await checkLocked(ctx, a);
   if (a.status !== 'working') throw conflict(`This assignment is ${a.status}.`);
   const points = j.done_when.length, done = (input.done ?? []).map((d) => d.trim());
-  if (points && (done.length !== points || !done.every(visible))) throw bad(`This job says when it is done in ${points === 1 ? 'one point' : `${points} points`}: answer each in \`done\`, in the same order, with how anyone can check it.`);
+  if (points && (done.length !== points || !done.every(visible))) throw bad(`This job says when it is done in ${points === 1 ? 'one point' : `${points} points`}: answer each in \`done\`, in the same order, with how anyone can check it.`, { done_when: j.done_when });
   // One text, so the hash in the log covers the answers too.
   const result = done.length ? `${input.result.trim()}\n\nPoint by point:\n${numbered(done)}` : input.result.trim(), salt = newToken('salt');
   if (!visible(input.result) || result.length > 20_000) throw bad('A delivery has 1 to 20000 characters: the result, or a link to it.');
