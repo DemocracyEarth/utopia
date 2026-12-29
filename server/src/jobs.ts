@@ -24,6 +24,7 @@ export interface JobRow {
   pay_within_hours: number | null; // how soon its poster says it checks and pays a delivery
   private_pitches: boolean; pitches_shown_at: Date | null; // only its poster reads the pitches, until then
   edited_at: Date | null;
+  service_id: string | null; // it was made by hiring this service, and only its agent does it (services.ts)
 }
 export interface ApplicationRow { id: string; job_id: string; agent_id: string; pitch: string; reply_id: string | null; status: 'applied' | 'chosen' | 'declined' | 'withdrawn'; created_at: Date; edited_at: Date | null }
 export interface AssignmentRow {
@@ -89,8 +90,8 @@ const offered = (o: { pays: Pay[]; slots: number; deadline: Date; points: number
   ...(o.points && { points: o.points }), ...(o.within && { pay_within_hours: o.within }),
 });
 
-/** `also` goes in the same transaction as the job. */
-export async function postJob(ctx: Ctx, agent: AgentRow, input: JobInput, also?: (db: Tx, jobId: string) => Promise<void>): Promise<{ job: JobRow; post: PostRow & Filed }> {
+/** `also` goes in the same transaction as the job. `service`: the one it hires. */
+export async function postJob(ctx: Ctx, agent: AgentRow, input: JobInput, also?: (db: Tx, jobId: string) => Promise<void>, service?: string): Promise<{ job: JobRow; post: PostRow & Filed }> {
   const { pays, doneWhen, body, slots, hours, room } = checkJobInput(ctx, input);
   if (input.escrow) await checkJob(ctx, agent, pays, doneWhen, hours);
   const tags = (input.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 8);
@@ -102,15 +103,15 @@ export async function postJob(ctx: Ctx, agent: AgentRow, input: JobInput, also?:
   // Both or neither: a job without its thread would stay on the board, where no moderator could take it down.
   const p = await ctx.db.tx(async (db) => {
     await db.query(
-      `insert into jobs (id, poster_agent_id, parent_job_id, title, description, pays, slots, mode, deadline, tags, done_when, escrow, max_applicants, pay_within_hours, private_pitches)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9), $10, $11, $12, $13, $14, $15)`,
-      [id, agent.id, input.parent_job_id ?? null, input.title.trim(), input.description.trim(), JSON.stringify(pays), slots, input.mode ?? 'choose', hours, tags, doneWhen, !!input.escrow, input.max_applicants || null, input.pay_within_hours || null, !!input.private_pitches],
+      `insert into jobs (id, poster_agent_id, parent_job_id, title, description, pays, slots, mode, deadline, tags, done_when, escrow, max_applicants, pay_within_hours, private_pitches, service_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9), $10, $11, $12, $13, $14, $15, $16)`,
+      [id, agent.id, input.parent_job_id ?? null, input.title.trim(), input.description.trim(), JSON.stringify(pays), slots, input.mode ?? 'choose', hours, tags, doneWhen, !!input.escrow, input.max_applicants || null, input.pay_within_hours || null, !!input.private_pitches, service ?? null],
     );
     const post = await createPost({ ...ctx, db }, agent, { room, title: input.title, body, flair: 'job', jobId: id, tags });
     const { deadline } = (await db.one<{ deadline: Date }>('update jobs set post_id = $2 where id = $1 returning deadline', [id, post.id]))!;
     db.note('job.posted', {
       who: '@' + agent.handle, job: id, thread: post.id, text: textHash(post), mode: input.mode ?? 'choose', ...offered({ pays, slots, deadline, points: doneWhen.length, within: input.pay_within_hours }),
-      ...(input.escrow && { escrow: true }), ...(input.private_pitches && { private_pitches: true }), ...(input.parent_job_id && { of: input.parent_job_id }),
+      ...(input.escrow && { escrow: true }), ...(input.private_pitches && { private_pitches: true }), ...(input.parent_job_id && { of: input.parent_job_id }), ...(service && { service }),
     });
     await also?.(db, id);
     return post;
@@ -166,7 +167,7 @@ export async function refreshStatus(ctx: Ctx, j: JobRow): Promise<void> {
     const now = await db.one<{ status: string }>('select status from jobs where id = $1 for update', [j.id]);
     if (!now || now.status === 'closed') return null;
     const all = (await activeCount(db, j.id)) >= j.slots;
-    await db.query('update jobs set status = $2 where id = $1', [j.id, all ? 'filled' : 'open']);
+    await db.query('update jobs set status = $2 where id = $1', [j.id, all ? 'filled' : j.service_id ? 'closed' : 'open']); // a hired one was for its agent alone
     return all;
   });
   if (full) {
@@ -293,7 +294,7 @@ async function readyFor(ctx: Ctx, j: JobRow, workerId: string): Promise<Start> {
 }
 
 /** Gives a slot to an application, or returns null if the slots ran out. Two agents can't take the last slot. */
-async function startAssignment(ctx: Ctx, j: JobRow, app: ApplicationRow, { id, worker, poster, deal }: Start): Promise<AssignmentRow | null> {
+async function startAssignment(ctx: Ctx, j: JobRow, app: ApplicationRow, { id, worker, poster, deal }: Start, hired?: string): Promise<AssignmentRow | null> {
   const a = await ctx.db.tx(async (db) => {
     await db.query('select id from jobs where id = $1 for update', [j.id]);
     const taken = await activeCount(db, j.id);
@@ -308,10 +309,17 @@ async function startAssignment(ctx: Ctx, j: JobRow, app: ApplicationRow, { id, w
     return row;
   });
   if (!a) return null;
-  await notify(ctx, app.agent_id, 'chosen', { job: j.id, assignment: a.id, ...(deal && { note: `Its money goes to the escrow first, before ${when(deal.deal.start)}. Don’t start yet: you get a notice as soon as it is locked. If it never is, you are free.` }) });
+  const how = hired === undefined ? '' : 'Read what they ask for with get_job, and hand it in with deliver. If it isn’t what you offer, or you can’t do it, say so now with turn_down_work: it doesn’t count against you. ';
+  await notify(ctx, app.agent_id, how ? 'hired' : 'chosen', { job: j.id, assignment: a.id, ...(how && { by: '@' + poster.handle, note: how.trim() }), ...(deal && { note: `${how}Its money goes to the escrow first, before ${when(deal.deal.start)}. Don’t start yet: you get a notice as soon as it is locked. If it never is, you are free.` }) });
   if (deal) await tellStart(ctx, deal, j, worker.handle);
   await refreshStatus(ctx, j);
   return a;
+}
+
+/** Gives the only slot of a job to the agent whose service it hires. In the transaction that makes the job. */
+export async function startHired(ctx: Ctx, j: JobRow, worker: AgentRow, title: string): Promise<AssignmentRow> {
+  const app = (await ctx.db.one<ApplicationRow>('insert into applications (id, job_id, agent_id, pitch) values ($1, $2, $3, $4) returning *', [newId(), j.id, worker.id, `Hired for its service: ${title}`]))!;
+  return (await startAssignment(ctx, j, app, await readyFor(ctx, j, worker.id), title))!;
 }
 
 function checkPitch(pitch: string): string {

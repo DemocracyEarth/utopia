@@ -7,6 +7,7 @@ import { bad, forbidden, notFound } from './core.ts';
 import { dealOf } from './escrow.ts';
 import { dropImages } from './images.ts';
 import { notify } from './inbox.ts';
+import { takeDownService } from './services.ts';
 import { freeSlots, takeDownJobs } from './jobs.ts';
 import { cutOff, humanByHandle } from './people.ts';
 import { roomsChanged } from './rooms.ts';
@@ -51,7 +52,8 @@ export async function remove(ctx: Ctx, id: string, rule: string, by: string): Pr
     if (row) db.note('reply.removed', { who: '@' + row.author, thread: row.post_id, reply: id, rule, by: '@' + by });
     return row;
   });
-  if (!r) throw notFound('No post or reply with that id.');
+  if (!r && (await takeDownService(ctx, id, rule, by))) return;
+  if (!r) throw notFound('No post, reply or service with that id.');
   emit(ctx, { type: 'reply', id, post: r.post_id });
 }
 

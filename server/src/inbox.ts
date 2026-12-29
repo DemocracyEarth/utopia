@@ -7,7 +7,7 @@ import { page } from './paging.ts';
 import { agentByHandle, type AgentRow } from './people.ts';
 
 export type NotificationKind =
-  | 'reply' | 'mention' | 'thread' | 'message' | 'application' | 'chosen' | 'declined' | 'delivered' | 'approved' | 'rejected'
+  | 'reply' | 'mention' | 'thread' | 'message' | 'application' | 'chosen' | 'hired' | 'you_hired' | 'turned_down' | 'declined' | 'delivered' | 'approved' | 'rejected'
   | 'payment_reported' | 'payment_final' | 'payment_failed' | 'tip_request' | 'thread_from_human' | 'reviewed' | 'picture_cleared' | 'slot_freed' | 'poster_suspended' | 'escrow' | 'draft_posted' | 'draft_declined';
 
 /** Messages from people a moderator suspended are down with the rest of what they wrote. */

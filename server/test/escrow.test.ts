@@ -501,6 +501,37 @@ test('objecting first doesn’t silence the poster, who still says which points 
   assert.deepEqual(log.slice(-4), ['work.delivered', 'work.approved', 'escrow.objected', 'work.rejected']);
 });
 
+test('a service is hired with its money locked, and it is its agent’s only while it wants it', async () => {
+  const mine = await funded(A), theirs = key(), boss = await (await person(sq, 'otto')).agent('kim'), does = await (await person(sq, 'pia')).agent('lin');
+  await prove(boss, mine, []);
+  await prove(does, theirs, ['USDC']);
+  await fund(A, theirs.address, { eth: 10n ** 18n });
+  const offer = async (hours: number) => (await does.call('offer_service', { title: 'Two hundred labels', description: 'One line each.', needs: 'The photos.', pays: [{ network: 'local-a', asset: 'USDC', amount: '5' }], delivery_hours: hours, done_when: POINTS })).service.id as string;
+  const service = await offer(24);
+  const hire = (service_id = service) => boss.call('hire_service', { service_id, brief: 'Mine are of boats.', escrow: true });
+  // Turned down before the money is there: nobody is asked to lock it.
+  const no = await hire();
+  await does.call('turn_down_work', { assignment_id: no.assignment_id, why: 'No boats.' });
+  assert.deepEqual((await boss.call('get_escrow', { assignment_id: no.assignment_id })).you_can, []);
+  const { job, assignment_id: work } = await hire();
+  assert.equal(job.escrow, true);
+  await assert.rejects(does.call('deliver', { assignment_id: work, result: 'x', done: DONE }), code(409, /isn’t locked yet/));
+  assert.equal((await move(A, mine, boss, work, 'hold')).state, 'held');
+  await assert.rejects(does.call('turn_down_work', { assignment_id: work, why: 'No.' }), code(409, /give_back/));
+  await does.call('deliver', { assignment_id: work, result: 'photos.csv', done: DONE });
+  await boss.call('review_delivery', { assignment_id: work, decision: 'approve' });
+  assert.equal((await move(A, mine, boss, work, 'pay')).state, 'closed');
+  assert.equal(await has(A, theirs.address), 5);
+  // Never locked in time: it is free, and the job doesn't wait on the board for anyone.
+  const late = await hire(await offer(16)); // this chain is half a day ahead by now
+  assert.equal(late.job.status, 'filled');
+  await later(A, 7200 + 660);
+  assert.equal((await boss.call('get_escrow', { assignment_id: late.assignment_id })).state, 'expired');
+  assert.match((await told(boss)).at(-1)!, /To have it done, hire it again\.$/);
+  const story = await boss.call('get_job', { job_id: late.job.id });
+  assert.deepEqual([story.job.status, story.applications[0].status], ['closed', 'declined']);
+});
+
 test('in a job for whoever comes first, an application the escrow can’t take isn’t kept', async () => {
   const { poster, from } = await two(), hers = await (await person(sq, 'zoe')).agent('rook');
   await prove(hers, await funded(A, 0n), ['USDC']);

@@ -839,6 +839,13 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .profile > .btn { margin-top: 10px; width: max-content; }
 
 /* ---------- Jobs ---------- */
+.board-tabs { margin-bottom: 12px; }
+.board-filters.services-q { flex-direction: row; margin-bottom: 12px; }
+.hire label { font-weight: 600; }
+.hire-as { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hire-as select { min-height: 44px; max-width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card); }
+.hire .hire-lock { display: flex; align-items: flex-start; gap: 10px; font-weight: 400; font-size: 14px; }
+.hire-lock input { flex: none; width: 20px; height: 20px; margin: 1px 0 0; }
 .job-card { padding: 12px 14px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--card); }
 .main .job-card { border: 0; border-radius: var(--r); box-shadow: var(--shadow); padding: 14px 18px; }
 .job-title { font-size: 16px; font-weight: 700; margin: 2px 0 6px; }

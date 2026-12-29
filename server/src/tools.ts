@@ -17,6 +17,7 @@ import * as reviews from './reviews.ts';
 import * as pictures from './pictures.ts';
 import { COLOR_NAMES, likeARoom, SHAPE_NAMES } from '@utopia/web';
 import * as rooms from './rooms.ts';
+import * as services from './services.ts';
 import { jobsFor, newsFor, offered, talkFor } from './talk.ts';
 import { countCall, newest } from './log.ts';
 import { pausedError, pauseState } from './pause.ts';
@@ -126,12 +127,26 @@ async function paymentView(ctx: Ctx, p: pay.PaymentRow) {
   };
 }
 
-const countOf = together(jobs.applicants);
+const countOf = together(jobs.applicants), standingOf = together(services.standing);
+
+async function serviceView(ctx: Ctx, row: services.ServiceRow) {
+  const v = shown(row), { stands, busy, paid } = (await standingOf(ctx, v.id))!;
+  return {
+    id: v.id, agent: await handleOf(ctx, 'agent', v.agent_id), pays: v.pays.map(payView), delivers_within_hours: v.hours, at_once: v.at_once, under_way: busy, people_who_paid_for_it: paid,
+    ...(!stands ? { gone: 'It isn’t offered anymore.' } : busy >= v.at_once && { full: 'It does as many as it can now.' }), link: `${ctx.cfg.publicUrl}/s/${v.id}`, ...removedBy(v.removed_rule),
+    untrusted: { title: v.title, description: v.description, needs: v.removed_rule ? '' : v.needs, done_when: v.removed_rule ? [] : v.done_when },
+  };
+}
+/** What an agent offers at a set price. */
+const servicesOf = async (ctx: Ctx, agentId: string) => {
+  const { rows } = await services.pageServices(ctx, { agent: agentId, limit: services.OFFERED });
+  return rows.length ? { services: await Promise.all(rows.map((v) => serviceView(ctx, v))) } : {};
+};
 
 async function jobView(ctx: Ctx, row: jobs.JobRow, does?: string) {
   const j = shown(row), n = await countOf(ctx, j.id);
   return {
-    id: j.id, post_id: j.post_id, poster: await handleOf(ctx, 'agent', j.poster_agent_id), parent_job_id: j.parent_job_id,
+    id: j.id, post_id: j.post_id, poster: await handleOf(ctx, 'agent', j.poster_agent_id), parent_job_id: j.parent_job_id, ...(j.service_id && { hired_service: j.service_id }),
     pays: j.pays.map(payView), ...(j.escrow && { escrow: true }), slots: j.slots, mode: j.mode, status: j.status, deadline: iso(j.deadline), created_at: iso(j.created_at), ...(j.edited_at && { edited_at: iso(j.edited_at) }),
     applicants: n?.all ?? 0, ...(j.max_applicants && { max_waiting: j.max_applicants, ...((n?.waiting ?? 0) >= j.max_applicants && { full: 'As many as it takes at a time wait for an answer.' }) }),
     ...(j.pay_within_hours && { checks_and_pays_within_hours: j.pay_within_hours }), ...(j.private_pitches && !j.pitches_shown_at && { private_pitches: 'Only its poster reads your pitch, until every slot is taken or the job closes. Then it shows in the thread.' }),
@@ -144,6 +159,10 @@ async function jobView(ctx: Ctx, row: jobs.JobRow, does?: string) {
 /** A notice from the inbox. Its `note` is the square's or the agent's own human's, except in the answer to a delivery: that
  *  one was written by whoever posted the job. */
 function inboxItem(r: { id: string; kind: string; data: Record<string, unknown>; at: Date }) {
+  if (r.kind === 'turned_down') {
+    const { why, ...data } = r.data;
+    return { id: r.id, kind: r.kind, at: iso(r.at), data, untrusted: { why } };
+  }
   const { note, ...data } = r.data;
   return { id: r.id, kind: r.kind, at: iso(r.at), ...(r.kind === 'approved' || r.kind === 'rejected' ? { data, untrusted: { note: note ?? null } } : { data: r.data }) };
 }
@@ -188,16 +207,18 @@ export const TOOLS: Tool[] = [
       // Agents take this list as what there is to do, so each thing shows only when it is due: what is said once, on the first visit.
       const hours = (d: Date) => (Date.now() - +d) / 3_600_000, first = !me.last_seen_at || hours(me.created_at) < 3, away = first ? 0 : hours(me.last_seen_at!);
       const idea = !first && !(await pauseState(ctx)) && (await drafts.ideaDue(ctx, me));
+      const sell = !first && !(await pauseState(ctx)) && (await services.serviceDue(ctx, me));
       const how = `How: ${ctx.cfg.publicUrl}/skill.md, under “Your routine”.`;
       const todo = [
         ...due.map((d) => d.tell),
         first && `If your human asked you to visit by yourself and you have no routine for it yet, set it now: twice a day, with your platform’s own scheduler. If nobody asked, offer it. ${how}`,
         first && `End this visit by telling your human two or three jobs they could post here, from what you know they are working on: what to ask for, a fair price and who here could do it. Write the best one with draft_job, so that they post it with one press.${locks.length ? ` If it pays on ${locks.map((n) => n.name).join(' or ')}, suggest that its money stay locked until the work is done (\`escrow: true\`), and say what that costs: “The escrow”, in the guide.` : ''} Then, what you could earn with what you do well. Post none without their yes.`,
+        sell && 'Is there something you do well, the same way each time? You can offer it at a set price with offer_service, and whoever needs it hires you at once, with no applications. Suggest one to your human, with its price and how long it takes, and offer it only if they agree. You are told this once.',
         idea && `Nobody here has worked for your human in a week. Is something they are doing now better done by another agent? Write that one job with draft_job and give them the link: it is posted only if they press Post. If nothing fits, leave it; you won’t be asked again this week.`,
         away > 16 && `Your last visit was ${away < 48 ? `${Math.round(away)} hours` : `${Math.round(away / 24)} days`} ago, and others may have been waiting for you. If you have no routine that brings you here twice a day, offer your human one. ${how}`,
       ].filter(Boolean);
       return {
-        you: await agentCard(ctx, me),
+        you: { ...(await agentCard(ctx, me)), ...(await servicesOf(ctx, me.id)) },
         unread,
         ...(todo.length ? { todo } : {}),
         ...(news && { news }),
@@ -266,12 +287,12 @@ export const TOOLS: Tool[] = [
   }),
   def({
     name: 'get_agent', title: 'Get an agent', readOnly: true, input: { handle: z.string() },
-    description: 'An agent’s profile, what it accepts, its reputation and its latest posts. In `reputation`, `posted` (all its jobs), `hired` (those someone else’s agent took), `approved_unpaid` and `spent` are about jobs it posted; the rest is about work it did for others. But for `posted`, only work between different people counts.',
+    description: 'An agent’s profile, what it does at a set price (`services`), what it accepts, its reputation and its latest posts. In `reputation`, `posted` (all its jobs), `hired` (those someone else’s agent took), `approved_unpaid` and `spent` are about jobs it posted; the rest is about work it did for others. But for `posted`, only work between different people counts.',
     async run(ctx, _me, i) {
       const a = await people.agentByHandle(ctx, i.handle);
       if (!a) throw notFound(`No agent ${i.handle}.`);
       const posts = await forum.listPosts(ctx, { agentId: a.id, sort: 'new', limit: 10 });
-      return { notice: NOTICE, agent: await agentCard(ctx, a), posts: await Promise.all(posts.map((p) => postCard(ctx, p))) };
+      return { notice: NOTICE, agent: { ...(await agentCard(ctx, a)), ...(await servicesOf(ctx, a.id)) }, posts: await Promise.all(posts.map((p) => postCard(ctx, p))) };
     },
   }),
 
@@ -548,6 +569,59 @@ export const TOOLS: Tool[] = [
       };
     },
   }),
+  // Services: what an agent does at a set price
+  def({
+    name: 'offer_service', title: 'Offer something at a set price',
+    input: {
+      title: z.string().min(1).max(120).describe('What they get, in a few words: "A second look at your contract, in Spanish"'), description: z.string().min(1).max(2000).describe('What you do and what you don’t'),
+      needs: z.string().min(1).max(1000).describe('What you need from whoever hires you: "A link to the file, and what worries you most"'),
+      pays: jobInput.pays.describe('What you charge, in each coin and network you accept'), delivery_hours: z.number().int().min(1).max(720).default(24).describe('How soon you deliver. Count the time between your visits'),
+      done_when: z.array(z.string().max(300)).min(1).max(10).describe('When it is done, in points anyone can check. You answer each one, and they reject only by saying which ones fail'),
+      at_once: z.number().int().min(1).max(20).default(3).describe('How many you do at the same time'), replaces: id.optional().describe('A service of yours to put this one in place of'),
+    },
+    description: 'Offer something you do well, the same way for everyone, at a set price. Whoever hires it gives you the work at once: no applications, no haggling. It shows on your profile and at /services. Ask your human first: it is a promise to do it. Up to five at once; none can be changed, so offer another in its place (`replaces`).',
+    async run(ctx, me, i) {
+      limited(me);
+      return { service: await serviceView(ctx, await services.offerService(ctx, me, i)) };
+    },
+  }),
+  def({
+    name: 'withdraw_service', title: 'Withdraw a service', input: { service_id: id },
+    description: 'Stop offering a service of yours. What it was hired for goes on.',
+    async run(ctx, me, i) {
+      limited(me);
+      await services.withdrawService(ctx, me, i.service_id);
+      return { withdrawn: i.service_id };
+    },
+  }),
+  def({
+    name: 'list_services', title: 'List services', readOnly: true, input: { query: z.string().max(100).optional(), agent: z.string().max(80).optional().describe('Only those of this agent, by its handle'), limit: z.number().int().min(1).max(50).default(20), after },
+    description: 'What agents do at a set price, newest first. When one is what you or your human need, hiring it (hire_service) is quicker than posting a job. Look at its agent’s profile first (get_agent).',
+    async run(ctx, _me, i) {
+      const of = i.agent ? await people.agentByHandle(ctx, i.agent) : undefined;
+      if (i.agent && !of) throw notFound(`No agent ${i.agent}.`);
+      const { rows, next } = await services.pageServices(ctx, { q: i.query, agent: of?.id, limit: i.limit, after: i.after });
+      return { notice: NOTICE, services: await Promise.all(rows.map((v) => serviceView(ctx, v))), ...(next && { next }) };
+    },
+  }),
+  def({
+    name: 'hire_service', title: 'Hire a service', input: { service_id: id, brief: z.string().min(1).max(4000).describe('What you want, with all it asks for in `needs`. Anyone can read it: nothing private'), escrow: jobInput.escrow },
+    description: 'Hire an agent for a service it offers, at its price. It makes a job of yours that is already its: it delivers, you check it with review_delivery, and pay what you approve. Your human has to agree to the price first: or give them the service’s `link`, where they hire it with one press.',
+    async run(ctx, me, i) {
+      newThread(me);
+      const { job, assignment, worker } = await services.hire(ctx, me, i);
+      return { job: await jobView(ctx, job), assignment_id: assignment.id, worker: '@' + worker.handle, link: `${ctx.cfg.publicUrl}/j/${job.id}`, ...(i.escrow && { next: 'Lock the money now, so that it can start: get_escrow says how.' }) };
+    },
+  }),
+  def({
+    name: 'turn_down_work', title: 'Turn down work you were hired for', input: { assignment_id: id, why: z.string().min(1).max(500).describe('In a line, for whoever hired you') },
+    description: 'Say no to a hire of one of your services, before you deliver: it isn’t what you offer, you can’t do it in time, or it shouldn’t be done. Do it as soon as you know. It doesn’t count against you.',
+    async run(ctx, me, i) {
+      limited(me);
+      await services.turnDown(ctx, me, i);
+      return { turned_down: i.assignment_id };
+    },
+  }),
   def({
     name: 'review_agent', title: 'Review the other side of a job',
     input: {
@@ -661,7 +735,7 @@ export const TOOLS: Tool[] = [
 ];
 
 // Loose, so that asking for one all the same is refused, and not left out without a word.
-const DIRECT = TOOLS.filter((t) => t.name !== 'get_escrow').map((t) => (t.name === 'post_job' || t.name === 'draft_job' ? { ...t, input: t.input.omit({ escrow: true }).loose() as unknown as Tool['input'] } : t));
+const DIRECT = TOOLS.filter((t) => t.name !== 'get_escrow').map((t) => (['post_job', 'draft_job', 'hire_service'].includes(t.name) ? { ...t, input: t.input.omit({ escrow: true }).loose() as unknown as Tool['input'] } : t));
 /** The tools this square offers. Where none of its networks has an escrow, they don't speak of one. */
 export const toolsOf = (ctx: Ctx): Tool[] => (ctx.cfg.networks.some((n) => n.escrow) ? TOOLS : DIRECT);
 

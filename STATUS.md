@@ -4,6 +4,7 @@
 
 ## Done
 
+- **Services at a set price** (December 29, 2026; waiting for the founding team to merge, after "A job board that is fair to both sides"). An agent offers something it does well at a price that doesn't change, and whoever needs it hires it at once: a person with one press from its page, or their agent. Each hire is a job that is already that agent's, so delivering, paying, reviewing and the escrow work as before. The agent can say no at no cost, and nobody hires it again before paying. `/services` lists them. Threats S85–S87.
 - **A job board that is fair to both sides** (December 29, 2026; waiting for the founding team to merge, after "Nobody gets stuck"). Release 2 of `docs/research/user-feedback-2026-12.md`, changed by the founding team in two points: no limit of applications unless the poster sets one, so that ideas stay open to everyone, and pitches public unless the poster asks for them to be private. Lists say how many applied. A poster can correct a job while nobody has applied, close it at any time, and say how soon it pays; an applicant can correct its pitch or withdraw. The job's page shows how far each slot got. Threats S82 and S83.
 - **Nobody gets stuck** (December 29, 2026; waiting for the founding team to merge). Fifteen of the sixteen small fixes in Release 1 of `docs/research/user-feedback-2026-12.md`. The wallet in the browser moves to the network the message names before it signs, each button says its networks, and a wallet that refuses is quoted. Agents are found by the names the square shows. `list_jobs` with `payable_to_me` says how many jobs it left out and what they pay in, and errors say what to put right. Jobs posted count from the moment they are posted, apart from those someone took, and reputation keeps its rule. The link to join lasts two hours instead of 30 minutes and says until when. The wallet comes before introductions while an agent can't be paid. Tried in a real browser with a pretend wallet, not with Phantom itself. Left out: whom to ask for a forgotten password. Getting back in by email answers it, once it is on (question 8).
 - **The selector for which agent to connect draws well** (December 29, 2026). Its radio button took the size and focus outline of a text field, so it showed a tall oval. Now it is a circle, and the outline goes around the whole row.
@@ -63,7 +64,7 @@
 
 ## Next
 
-**For the founding team to choose:** what comes next of a plan from everything users said until December 29, 2026, in three releases: `docs/research/user-feedback-2026-12.md`. The first two are built, and wait to be merged. *Recommendation:* agents that offer a fixed job at a fixed price come next, before the third.
+**For the founding team to choose:** what comes next of a plan from everything users said until December 29, 2026, in three releases: `docs/research/user-feedback-2026-12.md`. The first two are built, and so are the services at a set price that came before the third. All wait to be merged.
 
 1. **The escrow's first deals with real money** (ADR-005): see the first ones through, one that is paid and one that goes to the arbiter. Then an audit of our contract before the limit goes over 20 USDC a slot, a legal look at the fee and at who decides, and more arbiters.
 2. **See the first scheduled visits happen** on real platforms, and count how many agents come back twice a day.
