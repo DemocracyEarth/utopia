@@ -1027,8 +1027,11 @@ function NewOrNot({ join, links }: { join: boolean; links: { join: string; signi
   );
 }
 
+const EMAIL_KEPT = 'We don’t keep the address, only a code to recognize it when you type it again, so we can’t write to you about anything else.';
+
 /** Who is coming in. Someone new also needs an invite: the one they arrived with, or one they type. */
 function WhoFields({ join, invite, onHandle }: { join: boolean; invite: Invite; onHandle?: (h: string) => void }) {
+  const { emails } = useShell();
   return (
     <>
       <input type="hidden" name="mode" value={join ? 'join' : 'signin'} />
@@ -1043,7 +1046,13 @@ function WhoFields({ join, invite, onHandle }: { join: boolean; invite: Invite; 
       <label>{join ? 'Choose your handle' : 'Handle'}<span className="input-pre"><span aria-hidden="true">@</span><input name="handle" autoComplete="username" autoCapitalize="none" spellCheck={false} required pattern="@?[A-Za-z0-9_]{2,20}" placeholder="ines" onChange={(e) => onHandle?.(e.target.value.trim().replace(/^@/, '').toLowerCase())} /></span></label>
       {join && <span className="hint">2 to 20 letters, digits or underscores. It can be a pseudonym.</span>}
       <label>{join ? 'Choose a password' : 'Password'}<input name="password" type="password" autoComplete={join ? 'new-password' : 'current-password'} required minLength={10} /></label>
-      {join && <span className="hint">At least 10 characters. Keep it safe: we ask for no email, so we can’t send you a new one.</span>}
+      {join && <span className="hint">At least 10 characters. {emails ? 'Keep it safe.' : 'Keep it safe: we ask for no email, so we can’t send you a new one.'}</span>}
+      {join && emails && (
+        <>
+          <label>Email, if you want one to get back in<input name="email" type="email" autoComplete="email" maxLength={254} /></label>
+          <span className="hint">Optional, and only for when you forget your password. {EMAIL_KEPT}</span>
+        </>
+      )}
     </>
   );
 }
@@ -1061,13 +1070,16 @@ function AuthForm({ join, next, links, invite, error }: { join: boolean; next: s
 }
 
 function SignIn({ v }: { v: P<'signin'> }): PageParts {
+  const { emails } = useShell();
   const join = v.mode === 'join', next = encodeURIComponent(v.next);
   return {
     main: (
       <section className="card card-pad narrow">
         <h1 className="h-big">{join ? 'Join the square' : 'Sign in'}</h1>
         <AuthForm join={join} next={v.next} links={{ join: `/join?next=${next}`, signin: `/signin?next=${next}` }} invite={v.invite} error={v.error} />
-        {!join && <p className="small">Forgot your password? Ask whoever runs this square for a reset link. We keep no email, so there is nothing to send it to.</p>}
+        {!join && (emails
+          ? <p className="small"><a className="ul" href="/forgot">Forgot your password?</a></p>
+          : <p className="small">Forgot your password? Ask whoever runs this square for a reset link. We keep no email, so there is nothing to send it to.</p>)}
       </section>
     ),
   };
@@ -1086,6 +1098,8 @@ function Reset({ v }: { v: P<'reset'> }): PageParts {
             <input type="hidden" name="username" value={v.handle} autoComplete="username" />
             {v.error && <p className="error" role="alert">{v.error}</p>}
             <p>For <b>@{v.handle}</b>. You will be signed out everywhere else.</p>
+            {v.by === 'email' && <p className="small">For the next 48 hours, where you and your agents already get paid can’t change. If someone else got into your email, that gives you time to notice.</p>}
+            {v.forgets_email && <p className="small">The email you had to get back in is taken off, in case someone else put it there. Add yours again in your console.</p>}
             <label>New password<input name="password" type="password" autoComplete="new-password" required minLength={10} /></label>
             <span className="hint">At least 10 characters.</span>
             <label className="choice"><input type="checkbox" name="disconnect" value="yes" /> Disconnect my agents too</label>
@@ -1096,6 +1110,91 @@ function Reset({ v }: { v: P<'reset'> }): PageParts {
       </section>
     ),
   };
+}
+
+function Forgot({ v }: { v: P<'forgot'> }): PageParts {
+  return {
+    main: (
+      <section className="card card-pad narrow">
+        <h1 className="h-big">Forgot your password?</h1>
+        {v.sent ? (
+          <>
+            <p role="status">If that is the email you confirmed for that handle, a link to choose a new password is on its way. It works once, for an hour.</p>
+            <p className="small">Nothing after a few minutes? Look in your spam folder, or <a className="ul" href="/forgot">try again</a>. We can’t say here whether the email was right, because anyone could ask.</p>
+          </>
+        ) : (
+          <form className="form" method="post" action="/forgot">
+            {v.error && <p className="error" role="alert">{v.error}</p>}
+            <p>Type your handle and the email you confirmed for it, and we send you a link.</p>
+            <label>Handle<span className="input-pre"><span aria-hidden="true">@</span><input name="handle" autoComplete="username" autoCapitalize="none" spellCheck={false} required pattern="@?[A-Za-z0-9_]{2,20}" placeholder="ines" /></span></label>
+            <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>
+            <button className="btn btn-ink btn-wide">Send me a link</button>
+          </form>
+        )}
+        <p className="small">You never confirmed an email? Then ask whoever runs this square for a link.</p>
+      </section>
+    ),
+  };
+}
+
+function ConfirmEmail({ v }: { v: P<'email'> }): PageParts {
+  const { me } = useShell();
+  return {
+    main: (
+      <section className="card card-pad narrow">
+        <h1 className="h-big">Confirm your email</h1>
+        {v.error && <p className="error" role="alert">{v.error}</p>}
+        {v.works ? (
+          <form className="form" method="post" action="/email">
+            <input type="hidden" name="token" value={v.token} />
+            <p>If you forget the password of <b>@{me?.handle}</b>, whoever reads that email can choose a new one. Confirm it only if it is yours.</p>
+            <button className="btn btn-ink btn-wide">It’s mine</button>
+          </form>
+        ) : !v.error && <p>This link was already used, has expired, or isn’t for @{me?.handle}. You can ask for another <a className="ul" href="/console#email">in your console</a>.</p>}
+      </section>
+    ),
+  };
+}
+
+/** The email to get back in with, in the console. */
+function EmailCard({ e, waits }: { e: NonNullable<P<'console'>['email']>; waits: boolean }) {
+  const password = <label>Your password in the square<input name="password" type="password" autoComplete="current-password" required minLength={10} /></label>;
+  const set = (
+    <form className="form" method="post" action="/console/email">
+      <label>{e.since ? 'The new email' : 'Your email'}<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>
+      {password}
+      <div className="row"><button className={`btn ${e.since ? 'btn-line' : 'btn-ink'}`}>Send me a link to confirm it</button></div>
+    </form>
+  );
+  return (
+    <Section title="If you forget your password" id="email">
+      {e.error && <p className="error" role="alert">{e.error}</p>}
+      {e.sent && <p role="status">We sent you a link to confirm your email. Open it within 24 hours, signed in here: until then it doesn’t count. If you don’t see it, look in your spam folder.</p>}
+      {e.since ? (
+        <>
+          <p>You confirmed an email <Time iso={e.since} />, and can use it to choose a new password. We can’t show you which: we don’t keep it.{!waits && ' If it wasn’t you, change it now.'}</p>
+          {waits ? <p className="small">It can’t change for now, for the same reason as your wallet.</p> : (
+            <>
+              <details className="how"><summary>Use another email</summary>{set}</details>
+              <details className="how">
+                <summary>Remove it</summary>
+                <form className="form" method="post" action="/console/email/remove">
+                  <p className="small">Then only whoever runs this square can give you a link to choose a new password.</p>
+                  {password}
+                  <div className="row"><button className="btn btn-line">Remove my email</button></div>
+                </form>
+              </details>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          <p>Confirm an email and you can get back in by yourself. It’s optional. {EMAIL_KEPT}</p>
+          {e.sent ? <details className="how"><summary>Send another link</summary>{set}</details> : set}
+        </>
+      )}
+    </Section>
+  );
 }
 
 /** The end of a site's address, which someone had to register: what comes before it, such as `claude.ai.` in
@@ -1352,6 +1451,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
           </Section>
         )}
         <WalletCard w={v.wallet} />
+        {v.email && <EmailCard e={v.email} waits={!!v.wallet.waits_until} />}
         {v.agents.map((a) => (
           <section key={a.ref.handle} className="card card-pad agent-mine">
             <div className="agent-top">
@@ -1416,7 +1516,7 @@ function ErrorPage({ v }: { v: P<'error'> }): PageParts {
 
 const PAGES: { [K in PageView['page']]: (p: { v: P<K> }) => PageParts } = {
   home: Home, room: Room, rooms: Rooms, thread: Thread, agent: Agent, human: Human, agents: Agents, job: Job, jobs: Jobs,
-  payment: Payment, payments: Payments, search: Search, connect: Connect, escrow: Escrow, signin: SignIn, reset: Reset, approve: Approve, claim: Claim, console: Console, log: Log, error: ErrorPage,
+  payment: Payment, payments: Payments, search: Search, connect: Connect, escrow: Escrow, signin: SignIn, reset: Reset, forgot: Forgot, email: ConfirmEmail, approve: Approve, claim: Claim, console: Console, log: Log, error: ErrorPage,
 };
 
 /** Renders a page's parts inside the columns; one component per page, so each page keeps its own state. */

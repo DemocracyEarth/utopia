@@ -4,6 +4,7 @@ import { PLATFORMS as BRANDS } from '@utopia/web';
 import { bad } from './core.ts';
 import type { Arbiter } from './escrow.ts';
 import type { Db } from './db.ts';
+import type { Mailer } from './mail.ts';
 
 export interface Config {
   publicUrl: string; // where people and platforms reach the square, e.g. https://square.example
@@ -15,6 +16,8 @@ export interface Config {
   verifyIntervalMs: number;
   streamMs: number; // about how long a page's live stream lasts, until its browser starts another
   adminToken?: string; // for invite codes; unset: no admin API
+  mailer?: Mailer; // sends emails; unset, or without a key: nobody can get back in by email (recovery.ts)
+  emailKey?: string; // hashes the emails people confirm; with another one, none of them match
   trustProxy?: number; // proxies in front of the square, exactly; unset: none
   arbiters: Arbiter[]; // who decides about money in the escrow when its two sides don't agree, the first choice first
   /** Tests only, set in code and never from the environment: accept client metadata documents served over http on loopback. */

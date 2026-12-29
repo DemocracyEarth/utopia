@@ -20,7 +20,8 @@ import { isMod } from './moderation.ts';
 import * as reviews from './reviews.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
-import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, pageAgents, type AgentRow, type HumanRow } from './people.ts';
+import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, pageAgents, type AgentRow, type HumanRow, walletWait } from './people.ts';
+import { emailSince, emailWaits, recoveryOn } from './recovery.ts';
 import { platformSteps } from './platforms.ts';
 import { allRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
 import { suggest } from './suggest.ts';
@@ -583,7 +584,7 @@ async function walletView(L: Loader, sign: string, error: string | null): Promis
   const set = await wallets.walletsOf(ctx, id);
   return {
     families: wallets.families(ctx).map(({ family, networks }) => ({ id: family, coins: wallets.coinsOn(networks), networks: networkOptions(ctx, networks), set: set.find((w) => w.family === family) ?? null })),
-    proof: sign ? await wallets.openProof(ctx, id, sign) : null, error, agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })),
+    proof: sign ? await wallets.openProof(ctx, id, sign) : null, error, agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })), waits_until: iso(await walletWait(ctx.db, id)),
   };
 }
 
@@ -605,7 +606,7 @@ const going = (all: V.JobSummary[]): V.JobSummary[] => {
   return all.filter((j) => turn(j) >= 0).sort((a, b) => turn(a) - turn(b)).slice(0, GLANCE);
 };
 
-export async function consolePage(L: Loader, o: { token?: { agent: string; value: string }; line?: string; sign?: string; error?: string | null; draftError?: string | null } = {}): Promise<V.PageView> {
+export async function consolePage(L: Loader, o: { token?: { agent: string; value: string }; line?: string; sign?: string; error?: string | null; draftError?: string | null; emailError?: string | null } = {}): Promise<V.PageView> {
   const { ctx, viewer } = L;
   const agents = await Promise.all(viewer!.agents.map(async (a) => {
     const feedback = (await reviews.received(ctx, a.id, 3)).map((r) => ({ by: '@' + r.author_handle, improve: r.improve, at: isoS(r.created_at) }));
@@ -649,6 +650,7 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
     page: 'console', board: { all: await board.countStages(ctx), yours: ids.length ? await board.countStages(ctx, { of: ids }) : null, jobs: ids.length ? going(await L.jobs(await board.newestOfEach(ctx, { of: ids }, GLANCE))) : [] },
     drafts: await draftItems(L), draft_error: o.draftError ?? null, waiting: (await escrow.waitingFor(ctx, viewer!.human)).map(({ job, title, what }) => ({ job, title, what })), platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
     wallet: await walletView(L, o.sign ?? '', o.error ?? null),
+    email: recoveryOn(ctx) ? { since: iso(await emailSince(ctx, viewer!.human.id)), sent: await emailWaits(ctx, viewer!.human.id), error: o.emailError ?? null } : null,
     inbox: rows.map((r) => {
       const a = viewer!.agents.find((x) => x.id === r.agent_id)!;
       return { agent: a.handle, color: a.color, kind: r.kind, at: isoS(r.created_at), text: text(r.kind, r.data), unread: !r.read_at && !a.disconnected_at };

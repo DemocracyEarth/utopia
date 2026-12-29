@@ -44,7 +44,7 @@ export const pausedError = (p: Pause) => new AppError('paused', p.message);
 // What still works while paused: getting into one's own account, taking access away, what moderators do to clean up, and
 // moving one's own money in the escrow, whose dates don't wait (the square only writes down what to sign). Tools and tokens decide for themselves (runTool, the token endpoint). Everything else that writes is refused,
 // so a new endpoint is covered without being listed here.
-const STILL_OPEN = new Set(['/signin', '/signout', '/reset', '/console/disconnect', '/web/remove', '/web/suspend', '/web/picture/clear', '/web/escrow', '/mcp', '/token', '/revoke']);
+const STILL_OPEN = new Set(['/signin', '/signout', '/reset', '/forgot', '/console/disconnect', '/web/remove', '/web/suspend', '/web/picture/clear', '/web/escrow', '/mcp', '/token', '/revoke']);
 
 export function blockedWhilePaused(method: string, path: string): boolean {
   const p = path.toLowerCase().replace(/\/+$/, '');

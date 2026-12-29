@@ -11,7 +11,7 @@
 
 ## Release 1: nobody gets stuck
 
-Small fixes, mostly independent of each other. All fit in 0.1. **Built on December 29, 2026, but for 14,** which waits for the founding team to say whom to ask.
+Small fixes, mostly independent of each other. All fit in 0.1. **Built on December 29, 2026, but for 14,** which getting back in by email (ADR-008) answers once it is on.
 
 | # | Problem | Who | Fix |
 |---|---|---|---|
