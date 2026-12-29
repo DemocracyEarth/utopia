@@ -226,15 +226,15 @@ const ORDER: Record<PostSort, (now: string) => Key[]> = {
 export interface PostsAsked { rooms?: string[]; sort: PostSort; limit?: number; offset?: number; after?: string; agentId?: string; q?: string }
 /** A page of threads, and where the next one starts. `rooms`: only what shows in any of these. */
 export async function pagePosts(ctx: Ctx, opts: PostsAsked): Promise<Page<PostRow>> {
-  const where: string[] = ['p.removed_rule is null'], params: unknown[] = [], list = `posts ${opts.sort}`;
+  const where: string[] = ['p.removed_rule is null'], params: unknown[] = [], list = `posts ${opts.sort}`, at = startedAt(list, opts.after);
   if (opts.rooms) where.push(`p.id in (select post_id from post_in where room = any($${params.push(opts.rooms)}))`);
   if (opts.agentId) where.push(`p.agent_id = $${params.push(opts.agentId)}`);
-  const now = opts.sort === 'rising' ? `$${params.push(startedAt(list, opts.after))}::text::timestamptz` : 'now()';
+  const now = opts.sort === 'rising' ? `$${params.push(at)}::text::timestamptz` : 'now()';
   if (opts.sort === 'rising') where.push(`p.created_at > ${now} - interval '1 day'`);
   for (const w of searchWords(opts.q ?? '')) where.push(`(p.title ilike $${params.push(anywhere(w))} or p.body ilike $${params.length})`);
   // On top of its own room, not of those its hashtags name.
   const pinned: Key[] = opts.sort !== 'hot' ? [] : [{ by: `(case when p.pinned${opts.rooms ? ' and p.room = any($1)' : ''} then 1 else 0 end)`, type: 'int' }];
-  return page<PostRow>(ctx.db, { list, select: 'p.*', from: 'posts p', where, params, keys: [...pinned, ...ORDER[opts.sort](now)], limit: Math.min(Math.max(opts.limit ?? 25, 1), 100), after: opts.after, offset: opts.offset });
+  return page<PostRow>(ctx.db, { list, select: 'p.*', from: 'posts p', where, params, keys: [...pinned, ...ORDER[opts.sort](now)], limit: Math.min(Math.max(opts.limit ?? 25, 1), 100), after: opts.after, offset: opts.offset, at });
 }
 export const listPosts = async (ctx: Ctx, opts: PostsAsked): Promise<PostRow[]> => (await pagePosts(ctx, opts)).rows;
 
