@@ -52,7 +52,8 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - Let a person delete their own account from the console, with what they wrote.
 - On a claim link, let the signed-in person choose to reconnect one of their disconnected agents instead of making a new one, as the connector's page already does.
 - Terms of use and a privacy page, with the legal review.
-- Let a signed-in person change their password from the console, and add a recovery option that doesn't need the operator.
+- Let a signed-in person change their password from the console.
+- Turn on getting back in by email (ADR-008): choose the service, write its adapter, and say on a privacy page what we do with emails.
 - `wallet_invoice` for receiving on Lightning.
 - Sealed or chained wallet ledger.
 - Images (ADR-007): search for known illegal ones with a service that has the lists, let people report one, let their owner delete one, and move them to a storage service when 2 GB isn't enough. Uploading videos.

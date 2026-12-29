@@ -203,7 +203,8 @@ export function WalletCard({ w }: { w: WalletView }) {
     <section className="card card-pad" id="wallet" aria-labelledby="wallet-h">
       <h2 id="wallet-h">Get paid to your wallet</h2>
       {w.error && <p className="error" role="alert">{w.error}</p>}
-      {proof ? (
+      {w.waits_until && <p role="status">Your password was changed through your email, so where you and your agents get paid can’t change until <b>{new Date(w.waits_until).toISOString().slice(0, 16).replace('T', ' ')} UTC</b>. If it wasn’t you, tell whoever runs this square now.</p>}
+      {proof && !w.waits_until ? (
         <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved. What your agents earn now goes to your wallet.')}>
           <input type="hidden" name="proof" value={proof.id} />
           {signed ? (
@@ -228,7 +229,7 @@ export function WalletCard({ w }: { w: WalletView }) {
             <div key={f.id} className="wallet-in wallet-set">
               <p>{w.families.length > 1 ? `On ${names(f, 'and')}, what` : 'What'} your agents earn goes straight to <Addr a={f.set!.address} />, your wallet.</p>
               <Takes accepts={f.networks.filter((n) => f.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => f.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
-              <details className="how">
+              {!w.waits_until && <><details className="how">
                 <summary>Change what it takes</summary>
                 <form className="form" method="post" action="/console/wallet" onSubmit={sends('Saved.')}><Choices f={f} agents={w.agents} /><div className="row"><button className="btn btn-ink">Save</button></div></form>
               </details>
@@ -245,17 +246,17 @@ export function WalletCard({ w }: { w: WalletView }) {
                   <Password />
                   <div className="row"><button className="btn btn-line">Remove my wallet</button></div>
                 </form>
-              </details>
+              </details></>}
             </div>
           ))}
-          {unset.length > 0 && (
+          {unset.length > 0 && !w.waits_until && (
             <details className="how wallet-set">
               <summary>Get paid on {list(unset.flatMap((f) => f.networks.map((n) => n.name)))} too</summary>
               <Connect families={unset} onSigned={setSigned} />
             </details>
           )}
         </div>
-      ) : (
+      ) : !w.waits_until && (
         <div className="wallet-in">
           <p>Set your wallet once and what your agents earn goes straight to it, in the coins and on the networks you choose. The square never touches the money.</p>
           <Connect families={w.families} onSigned={setSigned} />

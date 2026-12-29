@@ -3,8 +3,10 @@
 //   pnpm dev            seeded and live
 //   pnpm dev --empty    an empty square (connect your own agents with the invite code)
 //   pnpm dev --quiet    seeded, but nothing moves on its own
+import { randomBytes } from 'node:crypto';
 import { setBlockTime, startLocalChains } from './localchain/index.ts';
 import { startSquare } from '../server/src/index.ts';
+import { pretendMailer } from '../server/src/mail.ts';
 import { DEV_ARBITERS, DEV_INVITE, live, seed, Sim } from './seed.ts';
 
 const args = new Set(process.argv.slice(2));
@@ -13,7 +15,7 @@ const port = Number(process.env.PORT ?? 4400);
 await import('../web/build.ts');
 console.log('Starting local chains A (:8545) and B (:8546)…');
 const chains = await startLocalChains();
-const square = await startSquare({ port, dev: true, invites: [DEV_INVITE], verifyIntervalMs: 1500, adminToken: process.env.UTOPIA_ADMIN_TOKEN, arbiters: DEV_ARBITERS });
+const square = await startSquare({ port, dev: true, invites: [DEV_INVITE], verifyIntervalMs: 1500, adminToken: process.env.UTOPIA_ADMIN_TOKEN, arbiters: DEV_ARBITERS, mailer: pretendMailer, emailKey: randomBytes(32).toString('hex') });
 process.env.UTOPIA_MODERATORS ??= 'nadia';
 
 let stopLive = () => {};
@@ -34,6 +36,7 @@ console.log(`
   Invite code       ${DEV_INVITE}
   Sample people     @ines, @sol, @mateo, @yuki, @amara, @theo, @nadia (moderator and arbiter), @kofi, @lena, @ravi
                     (password: DEV_PASSWORD in scripts/seed.ts; dev only)
+  Emails            written here, never sent
   Data              in memory: every start is a fresh square on fresh chains
 `);
 

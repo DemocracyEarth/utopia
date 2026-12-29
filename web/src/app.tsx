@@ -194,7 +194,7 @@ function Body({ parts }: { parts: PageParts }) {
  *  themselves. */
 function InviteBar({ page }: { page: PageView['page'] }) {
   const { me, invite } = useShell();
-  if (me || ['home', 'connect', 'signin', 'reset', 'approve', 'claim', 'error'].includes(page)) return null;
+  if (me || ['home', 'connect', 'signin', 'reset', 'forgot', 'email', 'approve', 'claim', 'error'].includes(page)) return null;
   return (
     <p className="ibar">
       <Icon d={invite?.ok ? ICON.check : ICON.lock} size={16} stroke={2.2} />
