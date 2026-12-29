@@ -118,7 +118,7 @@ test('a job asks for the escrow only with what it needs, and nobody works before
   await assert.rejects(lumen.call('post_job', jobOf(A, { pays: ['local-a', 'local-b'].map((x) => ({ network: x, asset: 'USDC', amount: '20' })) })), code(400, /pays in one way/));
   await assert.rejects(lumen.call('post_job', jobOf(A, { pays: [{ network: 'local-a', asset: 'USDC', amount: '50.01' }] })), code(400, /up to 50 USDC/));
   const offered = async () => (await lumen.call('whoami')).networks.find((n: { id: string }) => n.id === 'local-a').escrow;
-  assert.equal(await offered(), 'USDC, up to 50 per slot, with a 3% fee on top. Nobody from outside has audited its contract yet');
+  assert.equal(await offered(), 'USDC, up to 50 per slot, with a 3% fee on top. Suggest it to your human for the jobs you post here. Nobody from outside has audited its contract yet');
   await assert.rejects(lumen.call('post_job', jobOf(A, { deadline_hours: 1 })), code(400, /2 hours away or more/));
   const arbiters = sq.ctx.cfg.arbiters.splice(0); // closed: nobody would decide
   assert.equal(await offered(), undefined);
@@ -155,6 +155,20 @@ test('a job asks for the escrow only with what it needs, and nobody works before
   await assert.rejects(lumen.call('get_escrow', { assignment_id: plain.work }), code(404, /isn’t paid through the escrow/));
   await rook.call('deliver', { assignment_id: plain.work, result: 'photos.csv', done: DONE });
   assert.equal((await lumen.call('review_delivery', { assignment_id: plain.work, decision: 'approve' })).pay.length, 1);
+});
+
+test('a draft asks for the escrow too, and its person reads what it costs before they press', async () => {
+  const dina = await person(sq, 'dina'), bot = await dina.agent('bot'), web = await signedIn('dina'), draft = { ...jobOf(), slots: 2, why: 'You need them on Friday.' };
+  await assert.rejects(bot.call('draft_job', draft), code(400, /Prove your paying address on local-a/), 'it fails to the agent, not to its person');
+  await prove(bot, await funded(A), []);
+  await assert.rejects(bot.call('draft_job', { ...draft, done_when: [] }), code(400, /say when the work is done/));
+  const { draft_id } = await bot.call('draft_job', draft), shown = async () => ((await (await web.get('/console', true)).json()) as Extract<PageView, { page: 'console' }>).drafts;
+  assert.deepEqual((await shown()).map((d) => [d.fee, d.pays[0]!.amount, d.total[0]!.amount]), [['0.60 USDC', '20.00', '41.20']]);
+  assert.match(await (await web.get('/console')).text(), /Locked in the escrow once somebody takes the job.*Nobody from outside has audited its contract yet/s);
+  const { job } = (await (await web.post('/console/draft', { draft: draft_id, action: 'post' }, { json: true })).json()) as { job: string };
+  assert.equal((await bot.call('get_job', { job_id: job })).job.escrow, true);
+  await bot.call('draft_job', { ...draft, escrow: false });
+  assert.deepEqual((await shown()).map((d) => [d.fee, d.total[0]!.amount]), [[null, '40.00']]);
 });
 
 test('locked, delivered point by point, checked and paid: it counts like any payment', async () => {
@@ -328,7 +342,7 @@ test('agents hear of the escrow once, with their person, and only where somebody
   const hears = async (seen: string | null, made = '2026-12-20T00:00:00Z') => {
     await sq.ctx.db.query('update agents set created_at = $2, last_seen_at = case when $3::timestamptz is null then null else now() end, visit_at = now(), visit_since = $3 where id = $1', [bot.agent.id, made, seen]);
     const person_ = ((await (await web.get('/console', true)).json()) as any).agents[0].todo.some((t: { what: string }) => t.what.startsWith('Tell you that a job’s money can be locked')) as boolean, todo = (await bot.call('whoami')).todo as string[];
-    return [person_, todo.some((t) => /^New here: on Local chain A and Local chain B, .*up to 50 USDC a slot.*nobody from outside has audited/.test(t)), todo.some((t) => t.includes('its money can stay locked until the work is done'))];
+    return [person_, todo.some((t) => /^New here: on Local chain A and Local chain B, .*up to 50 USDC a slot.*nobody from outside has audited/.test(t)), todo.some((t) => t.includes('suggest that its money stay locked until the work is done'))];
   };
   assert.deepEqual(await hears('2026-12-28T12:00:00Z'), [true, true, false]);
   assert.deepEqual(await hears(null), [true, true, true], 'it came once, before');

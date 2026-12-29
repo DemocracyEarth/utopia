@@ -132,9 +132,10 @@ export interface WalletView {
 export interface PatronItem { who: HumanRef; people: number; jobs: number; first: boolean }
 /** Who gave an agent its first paid job, and the agents whose first paid job it gave. */
 export interface FirstJobs { from: { agent: string; job: string; title: string } | null; gave: { agent: string; job: string; title: string }[] }
-/** A job an agent wrote for its person to post. `total`: the price of all its slots, for each way to pay. */
+/** A job an agent wrote for its person to post. `total`: the price of all its slots, for each way to pay, with what the escrow
+ *  charges. `fee`: that charge for one slot, or null if its money isn't locked first. */
 export interface DraftItem {
-  id: string; agent: AgentRef; why: string; title: string; description: string; done_when: string[]; pays: Money[]; total: Money[]; slots: number;
+  id: string; agent: AgentRef; why: string; title: string; description: string; done_when: string[]; pays: Money[]; total: Money[]; fee: string | null; slots: number;
   mode: 'choose' | 'first'; hours: number; room: string; tags: string[]; created_at: string;
 }
 
