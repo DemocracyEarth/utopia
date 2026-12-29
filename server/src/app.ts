@@ -13,6 +13,7 @@ import type { Invite, Me, PageView, Shell, Side } from '@utopia/web/types';
 import { networkHere, type Ctx, type LiveEvent } from './context.ts';
 import { lines } from './log.ts';
 import { AppError, bad, forbidden, fromAddress, Limiter, notFound, sha256, tidy } from './core.ts';
+import { Cards } from './cards.ts';
 import { decide } from './drafts.ts';
 import { prepare } from './escrow.ts';
 import * as forum from './forum.ts';
@@ -337,6 +338,26 @@ export function createApp(ctx: Ctx): express.Express {
       const it = await bytes();
       if (!it) throw notFound('No image here.');
       res.type(it.type).send(Buffer.from(it.bytes));
+    } catch (e) {
+      next(e);
+    }
+  });
+  // ----- The cards of threads and jobs on social networks (cards.ts) -----
+  const cards = new Cards(new URL(ctx.cfg.publicUrl).host), draws = new Limiter(120, 60_000);
+  app.get(/^\/card\/([pj])\/([0-9a-z]{1,40})\.png$/, async (req, res, next) => {
+    try {
+      const from = fromAddress(req.ip);
+      looks.take(from);
+      // Ten minutes, so the title of what is taken down is soon gone.
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      const it = await views.cardFacts(new Loader(ctx, null), req.params[0] as 'p' | 'j', req.params[1]!);
+      const card = it && (await cards.get(it.facts, it.picture, () => draws.take(from)).catch((e: unknown) => {
+        if (e instanceof AppError) return null; // they asked for too many: the square's own will do
+        throw e;
+      }));
+      if (!card) return res.setHeader('Cache-Control', 'no-cache').redirect(302, CARD.path);
+      res.setHeader('ETag', `"${card.etag}"`);
+      res.type('png').send(card.png);
     } catch (e) {
       next(e);
     }

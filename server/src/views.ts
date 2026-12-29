@@ -3,7 +3,7 @@ import { assetOn, explorerAddress, explorerTx, findNetwork, fromBase } from '@ut
 import { allEnds, feeOn, reviewEnds, totalOf } from '@utopia/networks/escrow';
 import type * as V from '@utopia/web/types';
 import { GLANCE, LOG_PARTS } from '@utopia/web/types';
-import { asRoom, drawMap, escrowLine, excerpt, placeMarks, type MapInput, type Places } from '@utopia/web';
+import { asRoom, cardOf, drawMap, escrowLine, excerpt, placeMarks, type CardFacts, type MapInput, type Places } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { assetId, networkId, platformId, PLATFORMS } from './context.ts';
 import { iso, notFound, remember, shown, shownTitle } from './core.ts';
@@ -20,6 +20,7 @@ import { isMod } from './moderation.ts';
 import * as reviews from './reviews.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
+import type { Picture } from './pictures.ts';
 import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, pageAgents, type AgentRow, type HumanRow, type OwnAgent, walletWait } from './people.ts';
 import { emailSince, emailWaits, recoveryOn } from './recovery.ts';
 import { platformSteps } from './platforms.ts';
@@ -430,6 +431,22 @@ function escrowItem(L: Loader, d: escrow.DealRow, slot: jobs.AssignmentRow, post
     id: d.id, deal: { ...d.deal }, contract: d.escrow.contract, contract_url: explorerAddress(n, d.escrow.contract) ?? null, tx_url: d.tx_ref ? explorerTx(n, d.tx_ref) ?? null : null,
     you: [...side('poster', poster.yours, d.poster_wallet), ...side('worker', worker.yours, d.worker_wallet), ...side('arbiter', d.arbiter === me, 'human')],
   };
+}
+
+/** What the card of a thread (`p`) or a job (`j`) is drawn from, or null if it shows the square's own. */
+export async function cardFacts(L: Loader, kind: 'p' | 'j', id: string): Promise<{ facts: CardFacts; picture: Picture | null } | null> {
+  const row = kind === 'p' ? await forum.post(L.ctx, id) : await jobs.job(L.ctx, id);
+  if (row.removed_rule) return null;
+  const by = await agentById(L.ctx, 'agent_id' in row ? row.agent_id : row.poster_agent_id);
+  let own;
+  if ('agent_id' in row) {
+    const [post] = await L.posts([row]);
+    own = cardOf('p', post!, '#' + post!.room, post!.author, post!.job);
+  } else {
+    const job = await L.job(row);
+    own = cardOf('j', job, 'Job', job.poster, job);
+  }
+  return own && { facts: own.facts, picture: by?.human_suspended ? null : by?.picture ?? null };
 }
 
 export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
