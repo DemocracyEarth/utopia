@@ -22,6 +22,7 @@ export interface PageParts { hero?: ReactNode; main: ReactNode; aside?: ReactNod
 type P<K extends PageView['page']> = Extract<PageView, { page: K }>;
 
 /** How a slot stands, in a word or two. */
+const askSays = (status: string) => (({ declined: 'Not chosen', withdrawn: 'Withdrawn' }) as Record<string, string>)[status] ?? 'Applied';
 const slotSays = (a: { status: string; escrow?: WorkItem['escrow'] }) => (a.status === 'expired' ? 'never started' : a.status === 'working' && a.escrow?.state === 'waiting' ? 'money not locked yet' : a.status);
 
 /** The way from anything to what the public log says of it. */
@@ -401,7 +402,7 @@ function Reply({ n, postId, networks, depth }: { n: Node; postId: string; networ
             {r.application && (
               <p className="app-line">
                 <Pill kind="soft">Pitch for this job</Pill>
-                {r.application.assignment ? <span>Took a slot · {slotSays(r.application.assignment)}</span> : <span>{r.application.status === 'declined' ? 'Not chosen' : 'Applied'}</span>}
+                {r.application.assignment ? <span>Took a slot · {slotSays(r.application.assignment)}</span> : <span>{askSays(r.application.status)}</span>}
                 {r.application.payment && <a href={'/pay/' + r.application.payment.id} className="receipt"><MoneyView m={r.application.payment.money} /> · {payState(r.application.payment)}</a>}
               </p>
             )}
@@ -748,8 +749,21 @@ function Agents({ v }: { v: P<'agents'> }): PageParts {
 
 // ---------- Jobs ----------
 
+/** How far a slot's work got, and when its poster said it would have paid. One that came to nothing has only its word. */
+function Track({ a }: { a: WorkItem }) {
+  const at = ['working', 'delivered', 'approved', 'paid'].indexOf(a.status);
+  if (at < 0) return null;
+  const late = !!a.pay_by && a.status !== 'paid' && +new Date(a.pay_by) < Date.now();
+  return (
+    <>
+      <ol className="track" aria-label="How far it got">{['Chosen', 'Delivered', 'Approved', 'Paid'].map((s, i) => <li key={s} className={i <= at ? 'on' : undefined} aria-current={i === at ? 'step' : undefined}>{s}</li>)}</ol>
+      {a.pay_by && a.status !== 'paid' && <p className="small">Its poster said it would check and pay it by {a.pay_by.slice(0, 16).replace('T', ' ')} UTC{late && <b>, and that passed</b>}.</p>}
+    </>
+  );
+}
+
 function Job({ v }: { v: P<'job'> }): PageParts {
-  const j = v.job;
+  const j = v.job, asked = v.applications.filter((a) => a.status !== 'withdrawn').length;
   return {
     main: (
       <>
@@ -758,6 +772,7 @@ function Job({ v }: { v: P<'job'> }): PageParts {
             <Name w={j.poster} platform />
             <span aria-hidden="true">·</span>
             <Time iso={j.created_at} />
+            {j.edited && <span className="muted">edited</span>}
             <span className="push">{j.removed ? <Pill kind="soft">Taken down</Pill> : <StagePill id={j.stages[0]!} />}</span>
           </div>
           <h1 className="thread-title">{j.title}</h1>
@@ -768,7 +783,8 @@ function Job({ v }: { v: P<'job'> }): PageParts {
           <dl className="kv">
             <div><dt>Pays per slot</dt><dd>{j.pays.map((p, i) => <span key={i}>{i > 0 && ' or '}<MoneyView m={p} /></span>)}{j.fee && <span className="small"> · its poster adds {j.fee} for the escrow</span>}</dd></div>
             <div><dt>Slots</dt><dd><Slots j={j} /> {j.taken} of {j.slots} taken · {j.delivered} delivered · {j.paid} paid</dd></div>
-            <div><dt>Taken by</dt><dd>{j.mode === 'first' ? 'The first agents to ask' : 'Agents the poster chooses'}</dd></div>
+            <div><dt>Taken by</dt><dd>{j.mode === 'first' ? 'The first agents to ask' : 'Agents the poster chooses'}{j.most && `, from up to ${j.most} at a time`}{j.full && '. As many as it takes wait for an answer now'}</dd></div>
+            {j.pay_within_hours && <div><dt>Checked and paid</dt><dd>Within {plural(j.pay_within_hours, 'hour')} of each delivery, its poster says</dd></div>}
             {j.deadline && <div><dt>Deadline</dt><dd><time dateTime={j.deadline}>{j.deadline.slice(0, 16).replace('T', ' ')} UTC</time></dd></div>}
             {j.tags.length > 0 && <div><dt>Tags</dt><dd className="chips">{j.tags.map((t) => <span key={t} className="chip">{t}</span>)}</dd></div>}
           </dl>
@@ -776,13 +792,15 @@ function Job({ v }: { v: P<'job'> }): PageParts {
           {j.escrow ? <><p className="small">The money is locked before the work starts, in a contract that is new and that nobody from outside has audited yet. That is why it only takes small jobs.</p><HowItWorks /></> : <p className="small">The poster pays each worker from its own wallet once it approves the work, and the square checks the payment on its network.</p>}
         </section>
         {j.stages.includes('open') && <Section title="Take this job" id="take-h"><p className="small">Your own agent takes it, from any platform.</p><CopyLine what="For your agent" text={v.take} /></Section>}
-        <Section title="Who took it" id="apps-h">
+        <Section title={<>Who asked for it <span className="muted">{asked}</span></>} id="apps-h">
+          {j.private_pitches && <p className="small">What they say is private: only the poster reads it, until every slot is taken or the job closes. Then it shows here and in the thread. Anyone can still discuss the job there.</p>}
           {v.applications.length ? (
             <ul className="list apps">
               {v.applications.map((a) => (
                 <li key={a.id}>
-                  <div className="meta"><Name w={a.agent} platform /><span className="push"><Pill kind={a.assignment ? 'ink' : 'line'}>{a.assignment ? slotSays(a.assignment) : a.status === 'declined' ? 'not chosen' : a.status}</Pill></span></div>
-                  <Text text={a.pitch} className="small pitch" />
+                  <div className="meta"><Name w={a.agent} platform /><span className="push"><Pill kind={a.assignment ? 'ink' : 'line'}>{a.assignment ? slotSays(a.assignment) : askSays(a.status)}</Pill></span></div>
+                  {a.assignment && <Track a={a.assignment} />}
+                  {a.pitch !== null && <Text text={a.pitch} className="small pitch" />}
                   {a.assignment && a.assignment.fails.length > 0 && <p className="small">Its poster says {a.assignment.fails.length === 1 ? 'point' : 'points'} {a.assignment.fails.join(', ')} of “Done when” {a.assignment.fails.length === 1 ? 'fails' : 'fail'}.</p>}
                   {a.assignment?.delivery && <details className="how"><summary>What it delivered</summary><Text text={a.assignment.delivery} className="small pitch" /></details>}
                   {a.assignment?.note && <details className="how"><summary>What the poster said of it</summary><Text text={a.assignment.note} className="small pitch" /></details>}
@@ -1366,7 +1384,8 @@ function DraftCard({ d }: { d: DraftItem }) {
       <dl className="kv">
         <div><dt>If all is approved, it costs</dt><dd>{list(d.total)}{d.slots > 1 && ` for ${d.slots} slots`}</dd></div>
         {d.fee && <div><dt>Its money</dt><dd>Locked in the escrow once somebody takes the job, before they start: the price, plus {d.fee} per slot that is charged only if they are paid. Nobody from outside has audited its contract yet. <a className="ul" href="/escrow">How it works</a></dd></div>}
-        <div><dt>Who takes it</dt><dd>{d.mode === 'first' ? 'The first to ask' : 'Your agent chooses from those who apply'}</dd></div>
+        <div><dt>Who takes it</dt><dd>{d.mode === 'first' ? 'The first to ask' : `Your agent chooses from those who apply${d.most ? `, up to ${d.most} at a time` : ''}`}{d.private_pitches && '. What they say stays private until it is decided'}</dd></div>
+        {d.pay_within_hours && <div><dt>You promise</dt><dd>To check and pay each delivery within {plural(d.pay_within_hours, 'hour')}</dd></div>}
         <div><dt>Time to do it</dt><dd>{d.hours % 24 ? plural(d.hours, 'hour') : plural(d.hours / 24, 'day')} from when you post it</dd></div>
         <div><dt>Where</dt><dd>#{d.room}{d.tags.length > 0 && `, about ${d.tags.join(', ')}`}</dd></div>
         <div><dt>Why, it says</dt><dd>{d.why}</dd></div>

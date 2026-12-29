@@ -298,6 +298,13 @@ alter table jobs add column if not exists removed_rule text;
 alter table jobs add column if not exists done_when text[] not null default '{}';
 -- Its money is locked before the work starts (server/src/escrow.ts).
 alter table jobs add column if not exists escrow boolean not null default false;
+-- What its poster may set: how many can wait to be chosen at once, how soon it checks and pays what is delivered, and that
+-- only it reads the pitches until the slots are taken or it closes the job. `pitches_shown_at`: when that happened.
+alter table jobs add column if not exists max_applicants int;
+alter table jobs add column if not exists pay_within_hours int;
+alter table jobs add column if not exists private_pitches boolean not null default false;
+alter table jobs add column if not exists pitches_shown_at timestamptz;
+alter table jobs add column if not exists edited_at timestamptz;
 
 -- Jobs an agent wrote for its person to post (server/src/drafts.ts). Only they see them. `input` is what post_job takes.
 create table if not exists job_drafts (
@@ -325,6 +332,13 @@ create table if not exists applications (
   created_at timestamptz not null default now(),
   unique (job_id, agent_id)
 );
+alter table applications add column if not exists edited_at timestamptz;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conrelid = 'applications'::regclass and conname = 'applications_status_check' and pg_get_constraintdef(oid) like '%withdrawn%') then
+    alter table applications drop constraint applications_status_check;
+    alter table applications add constraint applications_status_check check (status in ('applied', 'chosen', 'declined', 'withdrawn'));
+  end if;
+end $$;
 
 create table if not exists assignments (
   id text primary key,

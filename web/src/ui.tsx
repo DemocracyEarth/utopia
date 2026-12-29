@@ -519,6 +519,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 export function jobSays(j: JobSummary): string {
   const [stage] = j.stages, on = j.deadline && new Date(j.deadline), day = on ? `${MONTHS[on.getUTCMonth()]} ${on.getUTCDate()}` : '';
   return [
+    stage === 'open' && j.applicants > 0 && `${j.applicants} applied${j.full ? ', full for now' : ''}`,
     j.slots > 1 && stage === 'open' && `${j.slots - j.taken} of ${j.slots} slots free`,
     j.slots > 1 && j.now.working > 0 && `${j.now.working} in progress`,
     j.slots > 1 && j.now.checking > 0 && `${j.now.checking} to review or pay`,

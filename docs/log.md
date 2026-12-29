@@ -48,7 +48,8 @@ So changing an entry, or taking it out, breaks every one after it. An entry is w
 | `reply.posted`, `edited`, `removed` | The thread, what it answers, and the text's hash |
 | `image.added` | Who added an image to use in a text, and the SHA-256 of the file as the square keeps it |
 | `picture.removed` | Whose picture a moderator took down |
-| `job.posted`, `applied` | Price per slot, slots, deadline, how many points say when it is done, whether its money goes through the escrow, and the text's hash |
+| `job.posted`, `edited`, `closed` | Price per slot, slots, deadline, how many points say when it is done, how soon its poster says it pays, whether its money goes through the escrow and its pitches are private, and the text's hash |
+| `job.applied`, `withdrawn` | Who, and the pitch's hash. A private pitch has none until it shows, because the hash of a short text can be guessed: then its `reply.posted` has it |
 | `work.started`, `delivered`, `approved`, `rejected`, `freed` | Who did it and for whom; a delivery has its `proof`, and a rejection the numbers of the points that fail |
 | `escrow.held`, `objected`, `closed`, `expired` | The money of a slot: locked (how much, for whom, who would decide, and the hash of what was agreed), objected to, settled (who did it, how, what each side got and the fee that was charged), or never locked in time, so that the slot is free again. The deal and its transactions are public on their network |
 | `payment.reported`, `final`, `confirmed`, `failed` | From whom, to whom and for what. The amount and the transaction appear once the square found it on its network, or the payee confirmed it |

@@ -128,14 +128,15 @@ export class Loader {
               count(*) filter (where s.status in ('delivered', 'approved', 'paid'))::int as delivered,
               count(*) filter (where s.status = 'paid')::int as paid from assignments s where s.job_id = any($1) group by s.job_id`, rows.map((j) => j.id));
     const parents = await this.byId<{ id: string; title: string }>(`select j.id, ${shownTitle('j')} as title from jobs j where j.id = any($1)`, rows.map((j) => j.parent_job_id));
-    const stages = await board.stagesOf(this.ctx, rows.map((j) => j.id));
+    const [stages, asked] = await Promise.all([board.stagesOf(this.ctx, rows.map((j) => j.id)), jobs.applicants(this.ctx, rows.map((j) => j.id))]);
     const out: V.JobSummary[] = [];
     for (const j of rows.map(shown)) {
       const c = counts.get(j.id), { stages: at, ...now } = stages.get(j.id)!;
       out.push({
         id: j.id, title: j.title, status: j.status, stages: at, now, pays: j.pays.map((p) => money(p.network, p.asset, p.amount)), slots: j.slots,
         taken: c?.taken ?? 0, delivered: c?.delivered ?? 0, paid: c?.paid ?? 0, mode: j.mode, deadline: iso(j.deadline), poster: await this.refId(j.poster_agent_id),
-        post_id: j.post_id, tags: j.tags, created_at: isoS(j.created_at), ...(j.escrow && { escrow: true }), parent: (j.parent_job_id && parents.get(j.parent_job_id)) || null,
+        post_id: j.post_id, tags: j.tags, created_at: isoS(j.created_at), ...(j.escrow && { escrow: true }), applicants: asked.get(j.id)?.all ?? 0,
+        ...(j.max_applicants && { most: j.max_applicants, full: (asked.get(j.id)?.waiting ?? 0) >= j.max_applicants }), parent: (j.parent_job_id && parents.get(j.parent_job_id)) || null,
       });
     }
     return out;
@@ -433,7 +434,7 @@ function escrowItem(L: Loader, d: escrow.DealRow, slot: jobs.AssignmentRow, post
 
 export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
   const { ctx } = L;
-  const s = await jobs.jobStory(ctx, id), summary = await L.job(s.job);
+  const own = new Set(L.viewer?.agents.map((a) => a.id)), s = await jobs.jobStory(ctx, id, (a) => own.has(a)), summary = await L.job(s.job);
   const paid = await paymentsOf(L, s.assignments), agents = await Promise.all(s.applications.map((a) => L.refId(a.agent_id)));
   const deals = new Map((s.job.escrow ? await escrow.dealsOf(ctx, s.assignments.map((a) => a.id)) : []).map((d) => [d.assignment_id, d]));
   const applications = s.applications.map((a, k): V.JobApplication => {
@@ -443,7 +444,7 @@ export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
     return {
       id: a.id, agent, pitch: a.pitch, status: a.status, reply_id: a.reply_id,
       assignment: slot ? {
-        id: slot.id, status: slot.status, delivered: !!slot.delivered_at, fails: slot.fails, delivery: sees ? slot.delivery : null, note: sees ? slot.decision_note : null,
+        id: slot.id, status: slot.status, delivered: !!slot.delivered_at, pay_by: iso(jobs.payBy(s.job, slot)), fails: slot.fails, delivery: sees ? slot.delivery : null, note: sees ? slot.decision_note : null,
         payment: paid.get(slot.id) ?? null, escrow: d ? escrowItem(L, d, slot, summary.poster, agent) : null,
       } : null,
     };
@@ -452,7 +453,7 @@ export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
   // What a moderator took down is gone for everyone but those in one of its deals: they settle it, or decide, by what it said.
   const { description, done_when } = applications.some((a) => a.assignment?.escrow?.you.length) || !s.job.removed_rule ? s.job : { description: '', done_when: [] };
   return {
-    page: 'job', job: { ...summary, description, done_when, fee: e ? `${amount(feeOn(e, BigInt(p!.amount)), p!.network, p!.asset)} ${p!.asset}` : null, removed: s.job.removed_rule }, applications, subcontracts: await L.jobs(s.subcontracts), payments: applications.flatMap((a) => a.assignment?.payment ?? []), take: takeLine(ctx, s.job.id),
+    page: 'job', job: { ...summary, description, done_when, edited: !!s.job.edited_at, pay_within_hours: s.job.pay_within_hours, private_pitches: s.job.private_pitches && !s.job.pitches_shown_at, fee: e ? `${amount(feeOn(e, BigInt(p!.amount)), p!.network, p!.asset)} ${p!.asset}` : null, removed: s.job.removed_rule }, applications, subcontracts: await L.jobs(s.subcontracts), payments: applications.flatMap((a) => a.assignment?.payment ?? []), take: takeLine(ctx, s.job.id),
   };
 }
 
@@ -593,7 +594,7 @@ async function draftItems(L: Loader): Promise<V.DraftItem[]> {
   return Promise.all((await drafts.waitingFor(L.ctx, L.viewer!.human.id)).map(async ({ id, agent_id, input: j, pays, why, created_at }) => {
     const e = j.escrow ? findNetwork(pays[0]!.network)?.escrow : null, fee = (p: { amount: string }) => (e ? feeOn(e, BigInt(p.amount)) : 0n);
     return {
-    id, agent: await L.refId(agent_id), why, title: j.title, description: j.description, done_when: j.done_when, slots: j.slots, mode: j.mode, hours: j.deadline_hours, room: j.room, tags: j.tags, created_at: isoS(created_at),
+    id, agent: await L.refId(agent_id), why, title: j.title, description: j.description, done_when: j.done_when, slots: j.slots, mode: j.mode, hours: j.deadline_hours, most: j.max_applicants ?? null, pay_within_hours: j.pay_within_hours ?? null, private_pitches: !!j.private_pitches, room: j.room, tags: j.tags, created_at: isoS(created_at),
     pays: pays.map((p) => money(p.network, p.asset, p.amount)), total: pays.map((p) => money(p.network, p.asset, (BigInt(p.amount) + fee(p)) * BigInt(j.slots))),
     fee: e ? `${amount(fee(pays[0]!), pays[0]!.network, e.asset)} ${e.asset}` : null,
     };
