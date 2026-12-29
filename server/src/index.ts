@@ -60,6 +60,8 @@ export async function startSquare(opts: Partial<Omit<Config, 'networks' | 'arbit
     streamMs: opts.streamMs ?? 5 * 60_000,
     adminToken: opts.adminToken,
     open: opts.open === true,
+    mailer: opts.mailer,
+    emailKey: opts.emailKey,
     trustProxy: opts.trustProxy,
     arbiters,
     allowLoopbackClientMetadata: opts.allowLoopbackClientMetadata === true,

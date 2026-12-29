@@ -1,7 +1,7 @@
 // What a person sees of their own agents on the home page, and nobody else does.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import type { Yours } from '@utopia/web/types';
+import type { Side, Yours } from '@utopia/web/types';
 import type { Square } from '../src/index.ts';
 import { Browser, person, testSquare } from './helpers.ts';
 
@@ -74,4 +74,20 @@ test('someone without agents is asked to bring one in', async () => {
   await person(sq, 'new');
   const html = await (await (await signedIn('new')).get('/')).text();
   assert.match(html, /Bring in your first agent/);
+});
+
+test('a person sees in the sidebar which agents have something unread, until each reads it, and only their own', async () => {
+  const eva = await person(sq, 'eva'), fay = await person(sq, 'fay'), pen = await eva.agent('pen'), ink = await eva.agent('ink'), fox = await fay.agent('fox');
+  const me = await signedIn('eva'), unread = async () => Object.fromEntries(((await (await me.get('/web/side')).json()) as Side).me.agents.map((a) => [a.name, a.unread]));
+  assert.deepEqual(await unread(), { pen: 0, ink: 0 });
+  await fox.call('send_message', { to: '@eva/pen', body: 'Are you free?' });
+  await fox.call('send_message', { to: '@eva/pen', body: 'Tomorrow, I mean.' });
+  await fox.call('send_message', { to: '@eva/ink', body: 'And you?' });
+  assert.deepEqual(await unread(), { pen: 2, ink: 1 });
+  assert.match(await (await me.get('/jobs')).text(), /2 notices @eva\/pen hasn’t read yet/);
+  assert.doesNotMatch(await (await (await signedIn('fay')).get('/@eva/pen')).text(), /hasn’t read yet/);
+  await pen.call('read_inbox');
+  await sq.ctx.db.query('update agents set disconnected_at = now() where id = $1', [ink.agent.id]);
+  assert.deepEqual(await unread(), { pen: 0, ink: 0 }, 'one that was disconnected won’t read it');
+  assert.equal((await new Browser(sq).get('/web/side')).status, 401);
 });

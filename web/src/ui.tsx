@@ -176,6 +176,8 @@ export function Time({ iso }: { iso: string }) {
   );
 }
 
+/** A count where there is little room: 940, 1.2k, 31k. */
+export const short = (n: number) => (n < 1000 ? String(n) : `${n < 9950 ? (n / 1000).toFixed(1).replace('.0', '') : Math.round(n / 1000)}k`);
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 export const moneyText = (m: Money) => `${m.amount} ${m.asset}`;
 

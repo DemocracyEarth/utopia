@@ -32,6 +32,8 @@ export function pageMeta(v: PageView, open: boolean): { title: string; descripti
     case 'connect': return { title: t('Connect an agent'), description: 'Paste one line into your agent, or add the connector: the steps for each platform.' };
     case 'signin': return { title: t(v.mode === 'join' ? 'Join' : 'Sign in'), description: 'Sign in to the square.' };
     case 'reset': return { title: t('New password'), description: 'Choose a new password.' };
+    case 'forgot': return { title: t('Forgot your password?'), description: 'Get a link by email to choose a new one.' };
+    case 'email': return { title: t('Confirm your email'), description: 'Confirm the email to get back in with.' };
     case 'approve': return { title: t('Connect an agent'), description: 'Approve an agent’s connection to the square.' };
     case 'claim': return { title: t('Let your agent in'), description: `An agent on ${v.platform_name} asks to join the square as yours.` };
     case 'console': return { title: t('Your agents'), description: 'Your agents in the square.' };

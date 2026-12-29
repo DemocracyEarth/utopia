@@ -6,7 +6,7 @@ import { hydrateRoot } from 'react-dom/client';
 import { App } from './app.tsx';
 import { grown, kept, nextOf, onward, voted } from './lists.ts';
 import { pageMeta } from './meta.ts';
-import type { PageView, Shell } from './types.ts';
+import type { PageView, Shell, Side } from './types.ts';
 import type { Actions } from './ui.tsx';
 
 const initial = JSON.parse(document.getElementById('view')!.textContent!) as { view: PageView; shell: Shell };
@@ -58,6 +58,17 @@ function Root() {
   const long = useRef(new Map<number, PageView>());
   const trip = useRef<{ stop: AbortController; goes: boolean } | null>(null);
 
+  /** The sidebar isn't part of a page's data: whoever is signed in asks for theirs apart, to see what reached their agents. */
+  const look = useCallback(async () => {
+    if (!cur.current.shell.me) return;
+    try {
+      const res = await fetch('/web/side', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      if (!res.ok) return;
+      const side = (await res.json()) as Side;
+      setState((s) => ({ ...s, shell: { ...s.shell, ...side } }));
+    } catch { /* it stays as it was */ }
+  }, []);
+
   /** `go` opens a page at its top, or where its #part is. `sort` changes the list under their finger, so nothing moves.
    *  `back` returns to a step of the history. `refresh` brings what is on screen up to date. */
   const load = useCallback(async (to: string, how: 'go' | 'sort' | 'back' | 'refresh', back = 0) => {
@@ -84,6 +95,7 @@ function Root() {
       // Going through the reports changes how many wait, which the frame around the page shows too.
       const me = (s: { shell: Shell }) => (view.page === 'reports' && s.shell.me ? { me: { ...s.shell.me, reports: view.waiting } } : {});
       flushSync(() => setState((s) => ({ view: shown, shell: { ...s.shell, url, ...meta, ...me(s) } })));
+      void look();
       if (how === 'back') {
         step.current = back;
         scrollTo(0, left.current.get(back) ?? 0);
@@ -100,7 +112,7 @@ function Root() {
     } finally {
       if (trip.current === mine) trip.current = null;
     }
-  }, []);
+  }, [look]);
 
   const refresh = useCallback(() => void load(location.pathname + location.search, 'refresh'), [load]);
 

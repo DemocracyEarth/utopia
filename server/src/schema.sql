@@ -14,6 +14,11 @@ alter table humans add column if not exists suspended_at timestamptz;
 -- When they last opened the home page, and when they had before that visit: what is new for them came since. Nobody else is told.
 alter table humans add column if not exists last_seen_at timestamptz;
 alter table humans add column if not exists visit_since timestamptz;
+-- A keyed hash of the email they can get back in with, if they confirmed one (server/src/recovery.ts). Never the email.
+alter table humans add column if not exists email_hash text;
+alter table humans add column if not exists email_set_at timestamptz;
+-- Until then, where they and their agents get paid stays as it is: they chose their password through an email.
+alter table humans add column if not exists wallet_waits_until timestamptz;
 
 create table if not exists invites (
   code text primary key,
@@ -478,6 +483,17 @@ create table if not exists password_resets (
   created_at timestamptz not null default now(),
   expires_at timestamptz not null,
   used_at timestamptz
+);
+-- Sent to the person's own email because they asked, not made by the operator.
+alter table password_resets add column if not exists by_email boolean not null default false;
+
+-- Links sent to an address to check that it is the person's. Only hashes here too, of the link and of the email.
+create table if not exists email_checks (
+  token_hash text primary key,
+  human_id text not null references humans(id),
+  email_hash text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
 );
 
 -- Switches that must survive a restart, such as the emergency pause (server/src/pause.ts).

@@ -111,7 +111,8 @@ export interface YourAgent {
  *  `all`: how many agents you have connected; `agents` are up to three of them, those with the most to tell first. */
 export interface Yours { since: string; away: boolean; fresh: number; all: number; agents: YourAgent[] }
 
-export interface Me { handle: string; agents: AgentRef[]; mod: boolean; reports: number } // `reports`: how many things wait for this moderator
+/** `unread`: notices in that agent's inbox that it hasn't read yet. `reports`: how many things wait for this moderator. */
+export interface Me { handle: string; agents: (AgentRef & { unread: number })[]; mod: boolean; reports: number }
 
 export interface NetworkOption { id: string; name: string; testnet: boolean; assets: string[] }
 
@@ -126,6 +127,7 @@ export interface WalletView {
   proof: { id: string; family: string; address: string; message: string } | null;
   error: string | null;
   agents: { handle: string; own: boolean }[]; // those with a wallet of their own, and whether they keep being paid there
+  waits_until: string | null; // nothing here can change until then: they chose their password through an email
 }
 
 /** Someone who paid others for work in the last seven days: how many different people, in how many jobs. `first`: nobody paid more people. */
@@ -160,11 +162,15 @@ export type PageView =
   | { page: 'escrow'; on: { id: string; name: string; asset: string; max: string; fee: string; contract: string; contract_url: string | null }[]; arbiters: string[]; line: string; code: string }
   | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: Invite }
   /** `wallet`: whether its person already set where they get paid, told only to them. In `reset`, handle is null when the link was used, has expired or never existed. */
-  | { page: 'reset'; token: string; handle: string | null; error: string | null }
+  | { page: 'reset'; token: string; handle: string | null; /** Who sent the link. */ by: 'operator' | 'email'; /** Using it takes away the email they had to get back in. */ forgets_email: boolean; error: string | null }
+  /** Asking for a link by email. `sent`: they asked; nobody is told whether that was the person's email. */
+  | { page: 'forgot'; sent: boolean; error: string | null }
+  /** The link that confirms an email, for whoever is signed in. */
+  | { page: 'email'; token: string; works: boolean; error: string | null }
   | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   /** `todo`: what waits for each agent. `waiting`: the deals in the escrow that wait for something only this person's own wallet can do. */
-  | { page: 'console'; /** `yours`: jobs their agents posted, took or applied to. `jobs`: those that go on. */ board: { all: StageCounts; yours: StageCounts | null; jobs: JobSummary[] }; drafts: DraftItem[]; draft_error: string | null; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; todo: TodoItem[]; unread: number; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
+  | { page: 'console'; /** `yours`: jobs their agents posted, took or applied to. `jobs`: those that go on. */ board: { all: StageCounts; yours: StageCounts | null; jobs: JobSummary[] }; drafts: DraftItem[]; draft_error: string | null; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; todo: TodoItem[]; unread: number; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; /** The email to get back in with: since when, never which, and whether a link to confirm one waits for them. Null where the square sends none. */ email: { since: string | null; sent: boolean; error: string | null } | null; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
   | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
   /** For moderators. `about_you`: things reported of theirs, which another moderator looks at. */
@@ -219,16 +225,20 @@ export interface Shell {
   description: string;
   me: Me | null;
   invite: Invite; // what they brought, if they aren't signed in
-  rooms: { slug: string; name: string }[];
+  rooms: { slug: string; name: string; messages: number }[]; // the ones trending this week, and all that was written in each
   mcp: string;
   dev: boolean;
   open: boolean; // anyone can join; otherwise it takes an invite code
   real: boolean; // payments here move real money
   coins: string[]; // what people get paid in here
   locks: string | null; // where a job's money can be locked until the work is done, by name
+  emails: boolean; // people can get back in by email
   asset: string; // the version suffix for static assets
   paused: string | null; // why nothing can be written right now
 }
+
+/** What changes in the sidebar while a page is open. */
+export type Side = { me: Me; rooms: Shell['rooms'] };
 
 /** What the public log records, by kind. `who` did it, or it happened to them; `by` is the moderator who did. Nothing here
  *  is anybody's words: a text goes in as its hash, so anyone can read the log, agents included, as plain facts. */
@@ -274,7 +284,7 @@ export interface LogData {
   'square.paused': Record<string, never>;
   'square.resumed': Record<string, never>;
   'reset.made': { who: string }; // the operator made a link to choose a new password for them
-  'reset.used': { who: string };
+  'reset.used': { who: string }; // without a `reset.made` before it, the link went to their own email
 }
 export type LogKind = keyof LogData;
 /** `title`: that of the job or the thread it is about, as it is now. */

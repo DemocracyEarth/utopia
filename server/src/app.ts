@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { getOAuthProtectedResourceMetadataUrl, requireBearerAuth } from '@modelcontextprotocol/express';
 import { toBase, assetOn, AmountError, isReal } from '@utopia/networks';
 import { asRoom, CARD, joinLine, renderPage } from '@utopia/web';
-import type { Invite, PageView, Shell } from '@utopia/web/types';
+import type { Invite, Me, PageView, Shell, Side } from '@utopia/web/types';
 import { networkHere, type Ctx, type LiveEvent } from './context.ts';
 import { lines } from './log.ts';
 import { AppError, bad, forbidden, fromAddress, Limiter, notFound, sha256, tidy } from './core.ts';
@@ -22,6 +22,7 @@ import { mcpHandler } from './mcp.ts';
 import { approve, deny, destination, mcpUrl, pendingRequest, tokenVerifier } from './oauth.ts';
 import * as join from './join.ts';
 import * as moderation from './moderation.ts';
+import * as recovery from './recovery.ts';
 import * as reports from './reports.ts';
 import { PageCache } from './pagecache.ts';
 import { blockedWhilePaused, pausedError, pauseState, setPause, type Pause } from './pause.ts';
@@ -137,7 +138,7 @@ export function createApp(ctx: Ctx): express.Express {
   // New people: per address and day.
   const newByIp = new Limiter(50, 24 * 60 * 60_000, 'Too many people joined from your network today. Try again tomorrow, or from another connection.');
   // Pages built for one person, or for one address if they aren't signed in. Shared copies are free.
-  const pagesBuilt = new Limiter(600, 60_000, 'You opened too many pages in a minute. Wait a moment and try again.');
+  const pagesBuilt = new Limiter(600, 60_000, 'You opened too many pages in a minute. Wait a moment and try again.'), sidesBuilt = new Limiter(600, 60_000);
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -376,12 +377,13 @@ export function createApp(ctx: Ctx): express.Express {
     return req.path + (kept.size ? `?${kept}` : '');
   };
   // The sidebar's rooms, as they were last known: a page is drawn even when the database can't answer.
-  let side: Shell['rooms'] = rooms.ROOMS;
+  let side: Shell['rooms'] = rooms.ROOMS.map((r) => ({ slug: r.slug, name: r.name, messages: 0 }));
   const lookAround = () => rooms.sideRooms(ctx).then((now) => void (side = now), () => {});
+  const meOf = (viewer: Viewer): Me => ({ handle: viewer.human.handle, agents: viewer.agents.map((a) => ({ ...new Loader(ctx, viewer).ref(a), unread: a.unread })), mod: viewer.mod, reports: viewer.reports ?? 0 });
   const shell = (req: Request, res: Response, viewer: Viewer | null, invite: Invite): Omit<Shell, 'title' | 'description'> => ({
     url: ((res.locals.url as string | undefined) ?? req.path).replace(/^[/\\]+/, '/'), // `//name` would be another site's address
-    me: viewer ? { handle: viewer.human.handle, agents: viewer.agents.map((a) => new Loader(ctx, viewer).ref(a)), mod: viewer.mod, reports: viewer.reports ?? 0 } : null, invite,
-    rooms: side.map((r) => ({ slug: r.slug, name: r.name })), mcp: mcpUrl(ctx), dev: ctx.cfg.dev, open: ctx.cfg.open, real: isReal(ctx.cfg.networks), coins: wallets.coinsOn(ctx.cfg.networks), locks: views.locksHere(ctx), asset: asset(), paused: pauseOf(res)?.message ?? null,
+    me: viewer && meOf(viewer), invite,
+    rooms: side, mcp: mcpUrl(ctx), dev: ctx.cfg.dev, open: ctx.cfg.open, real: isReal(ctx.cfg.networks), coins: wallets.coinsOn(ctx.cfg.networks), locks: views.locksHere(ctx), emails: recovery.recoveryOn(ctx), asset: asset(), paused: pauseOf(res)?.message ?? null,
   });
   const CSP = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`;
   /** A page as data, for agents. It doesn't mark each text as someone else's, as the tools do, so it says it once. */
@@ -438,6 +440,20 @@ export function createApp(ctx: Ctx): express.Express {
         next(e);
       }
     });
+  /** The sidebar of whoever is signed in, for a page that is already open: moving within the square asks only for the
+   *  page's own data. */
+  app.get('/web/side', async (req, res, next) => {
+    try {
+      const viewer = await viewerOf(ctx, req);
+      if (!viewer) throw new AppError('unauthorized', 'Sign in first.');
+      sidesBuilt.take(viewer.human.id);
+      await lookAround();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ me: meOf(viewer), rooms: side } satisfies Side);
+    } catch (e) {
+      next(e);
+    }
+  });
   const q = (req: Request, k: string) => (typeof req.query[k] === 'string' ? (req.query[k] as string) : '');
   /** The same page with these values in its address, in place of any it had. */
   const withQuery = (path: string, params: Record<string, string>) => {
@@ -520,18 +536,28 @@ export function createApp(ctx: Ctx): express.Express {
   page('/escrow', () => views.escrowPage(ctx), everyone);
   page('/signin', (L, req) => ({ page: 'signin', mode: 'signin', next: safeNext(req.query.next), error: said(L, req), invite: null }));
   page('/join', async (L, req) => ({ page: 'signin', mode: 'join', next: safeNext(req.query.next), error: said(L, req), invite: await views.inviteView(ctx, inviteOf(req)) }));
-  // The link is a secret in an address: never cached, and never sent on to another site as the referrer.
-  app.use('/reset', (_req, res, next) => {
+  // These links are a secret in an address: never cached, and never sent on to another site as the referrer.
+  app.use(['/reset', '/email'], (_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'same-origin');
     next();
   });
   page('/reset/:token', async (L, req) => {
     const token = String(req.params.token);
-    return { page: 'reset', token, handle: await people.resetFor(ctx, token), error: said(L, req) };
+    const r = await people.resetFor(ctx, token);
+    return { page: 'reset', token, handle: r?.handle ?? null, by: r?.by_email ? 'email' : 'operator', forgets_email: !!r && !r.by_email && r.has_email, error: said(L, req) };
   });
+  page('/forgot', (L, req) => {
+    if (!recovery.recoveryOn(ctx)) throw notFound('This square doesn’t send emails. Ask whoever runs it for a link to choose a new password.');
+    return { page: 'forgot', sent: req.query.sent === '1', error: said(L, req) };
+  });
+  // Opened from an email, maybe in a browser where they aren't signed in: then they sign in first.
+  page('/email/:token', async (L, req) => {
+    const token = String(req.params.token);
+    return { page: 'email', token, works: await recovery.confirmable(ctx, L.viewer!.human.id, token), error: said(L, req) };
+  }, { auth: true });
   page('/connect/approve', (L, req) => views.approvePage(L, q(req, 'request'), said(L, req), mode(req), inviteOf(req)));
-  page('/console', (L, req) => views.consolePage(L, { sign: q(req, 'sign'), [q(req, 'about') === 'draft' ? 'draftError' : 'error']: said(L, req) }), { auth: true });
+  page('/console', (L, req) => views.consolePage(L, { sign: q(req, 'sign'), [q(req, 'about') === 'draft' ? 'draftError' : q(req, 'about') === 'email' ? 'emailError' : 'error']: said(L, req) }), { auth: true });
 
   // ----- What people do on the web, as themselves -----
   const form = express.urlencoded({ extended: false, limit: '64kb' });
@@ -565,9 +591,13 @@ export function createApp(ctx: Ctx): express.Express {
   const comeIn = async (req: Request, res: Response, isNew: boolean): Promise<{ viewer: Viewer; session: string }> => {
     const who = { handle: str(req.body.handle), password: str(req.body.password) };
     authLimit(req, who.handle);
+    const email = isNew && recovery.recoveryOn(ctx) ? str(req.body.email).trim() : '';
+    if (email) recovery.checkEmail(email); // before there is an account
     if (isNew) newByIp.take(fromAddress(req.ip));
     const { human, session } = isNew ? await people.signUp(ctx, { ...who, invite: str(req.body.invite) }) : await people.signIn(ctx, who);
     setSession(ctx, res, session);
+    // They are in, whatever happens to this email: their console says whether they have one confirmed.
+    if (email) void recovery.askToConfirm(ctx, human, email).catch((e: Error) => console.error('An email to confirm:', e.message));
     return { viewer: { human, agents: await people.agentsOf(ctx, human.id), mod: moderation.isMod(human.handle) }, session: sha256(session) };
   };
   /** Who approves an agent: whoever is signed in, or whoever comes in with that same form. */
@@ -611,6 +641,29 @@ export function createApp(ctx: Ctx): express.Express {
     } catch (e) {
       if (!(e instanceof AppError)) throw e;
       res.redirect(303, await sorry(req, `/reset/${encodeURIComponent(token)}`, e));
+    }
+  });
+  post('/forgot', async (req, res) => {
+    try {
+      if (!recovery.recoveryOn(ctx)) throw notFound('This square doesn’t send emails.');
+      authByIp.take(fromAddress(req.ip));
+      const email = recovery.checkEmail(str(req.body.email));
+      // Not waited for: how long it takes, or whether it fails, would tell whether that is the person's email.
+      void recovery.mailReset(ctx, str(req.body.handle), email).catch((e: Error) => console.error('A reset by email:', e.message));
+      res.redirect(303, '/forgot?sent=1');
+    } catch (e) {
+      if (!(e instanceof AppError)) throw e;
+      res.redirect(303, await sorry(req, '/forgot', e));
+    }
+  });
+  post('/email', async (req, res) => {
+    const v = await human(req), token = str(req.body.token);
+    try {
+      await recovery.confirmEmail(ctx, v.human.id, token, sessionOf(req));
+      res.redirect(303, '/console#email');
+    } catch (e) {
+      if (!(e instanceof AppError)) throw e;
+      res.redirect(303, await sorry(req, `/email/${encodeURIComponent(token)}`, e));
     }
   });
   post('/signout', async (req, res) => {
@@ -832,6 +885,27 @@ export function createApp(ctx: Ctx): express.Express {
     await withPassword(req, v);
     await wallets.removeWallet(ctx, v.human.id, str(req.body.family), sessionOf(req));
     return {};
+  });
+
+  // ----- An email to get back in with (recovery.ts) -----
+  const emailPost = (path: string, fn: (req: Request, v: Viewer) => Promise<void>) => post(path, async (req, res) => {
+    const v = await human(req);
+    try {
+      await fn(req, v);
+      res.redirect(303, '/console#email');
+    } catch (e) {
+      if (!(e instanceof AppError)) throw e;
+      res.redirect(303, `${await sorry(req, '/console', e, { about: 'email' })}#email`);
+    }
+  });
+  // Whoever sets it can choose a new password later, so it takes the one there is now.
+  emailPost('/console/email', async (req, v) => {
+    await withPassword(req, v);
+    await recovery.askToConfirm(ctx, v.human, str(req.body.email), sessionOf(req));
+  });
+  emailPost('/console/email/remove', async (req, v) => {
+    authLimit(req, v.human.handle);
+    await recovery.forgetEmail(ctx, v.human.id, str(req.body.password), sessionOf(req));
   });
 
   // ----- Errors -----

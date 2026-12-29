@@ -116,42 +116,63 @@ export async function signOut(ctx: Ctx, token: string): Promise<void> {
   await ctx.db.query('delete from sessions where token_hash = $1', [sha256(token)]);
 }
 
-// ---------- A forgotten password: a one-time link from the square's operator ----------
-// The square keeps no email or phone, so it can't tell who is asking: the operator makes the link once
-// they know the request comes from the person, and hands it over themselves.
+// ---------- A forgotten password: a one-time link ----------
+// The operator makes one, once they know the request comes from the person, and hands it over themselves. Whoever
+// confirmed an email gets it there, without the operator (recovery.ts).
 
 export const RESET_MINUTES = 60;
+/** After a reset by email, how long the places where they get paid stay as they are: whoever got into someone's mailbox
+ *  can't send their earnings elsewhere before they notice that their password no longer works. */
+export const WALLET_WAIT_HOURS = 48;
 
 export async function startReset(ctx: Ctx, handle: string): Promise<{ handle: string; token: string; expires_at: Date }> {
   const h = await humanByHandle(ctx, handle.trim());
   if (!h) throw notFound('No person with that handle.');
-  const token = newToken('rst'), expires_at = new Date(Date.now() + RESET_MINUTES * 60_000);
-  await ctx.db.tx(async (db) => {
-    await db.query('delete from password_resets where human_id = $1 or expires_at < now()', [h.id]); // only the newest link works
-    await db.query('insert into password_resets (token_hash, human_id, expires_at) values ($1, $2, $3)', [sha256(token), h.id, expires_at]);
-    db.note('reset.made', { who: '@' + h.handle }); // whoever runs the square can't get into an account without a trace
+  return { handle: h.handle, ...(await makeResetLink(ctx, h))! };
+}
+
+/** `emailHash`: the link goes to that email, if it is still theirs. It doesn't cancel one the operator made, and the
+ *  public log says nothing until it is used: otherwise it would tell who has an email here. */
+export async function makeResetLink(ctx: Ctx, h: Pick<HumanRow, 'id' | 'handle'>, emailHash?: string): Promise<{ token: string; expires_at: Date } | null> {
+  const token = newToken('rst'), expires_at = new Date(Date.now() + RESET_MINUTES * 60_000), byEmail = emailHash !== undefined;
+  return ctx.db.tx(async (db) => {
+    if (byEmail && !(await db.one('select 1 from humans where id = $1 and email_hash = $2 and suspended_rule is null for share', [h.id, emailHash]))) return null;
+    await db.query('delete from password_resets where (human_id = $1 and (by_email or not $2)) or expires_at < now()', [h.id, byEmail]); // only the newest link works
+    await db.query('insert into password_resets (token_hash, human_id, expires_at, by_email) values ($1, $2, $3, $4)', [sha256(token), h.id, expires_at, byEmail]);
+    if (!byEmail) db.note('reset.made', { who: '@' + h.handle }); // whoever runs the square can't get into an account without a trace
+    return { token, expires_at };
   });
-  return { handle: h.handle, token, expires_at };
 }
 
 /** Whose password a link changes, without spending it: link previews open links too. */
-export async function resetFor(ctx: Ctx, token: string): Promise<string | null> {
-  const r = await ctx.db.one<{ handle: string }>('select h.handle from password_resets r join humans h on h.id = r.human_id where r.token_hash = $1 and r.used_at is null and r.expires_at > now()', [sha256(token)]);
-  return r?.handle ?? null;
+export async function resetFor(ctx: Ctx, token: string): Promise<{ handle: string; by_email: boolean; has_email: boolean } | null> {
+  return (await ctx.db.one<{ handle: string; by_email: boolean; has_email: boolean }>(
+    'select h.handle, r.by_email, h.email_hash is not null as has_email from password_resets r join humans h on h.id = r.human_id where r.token_hash = $1 and r.used_at is null and r.expires_at > now()', [sha256(token)])) ?? null;
 }
 
 /** Sets the new password and signs the person out everywhere; on request, their agents are disconnected too. */
 export async function finishReset(ctx: Ctx, input: { token: string; password: string; disconnectAgents: boolean }): Promise<string> {
   const spent = bad('This link was already used or has expired. Ask for a new one.');
-  const handle = await resetFor(ctx, input.token);
-  if (!handle) throw spent; // before hashing, which is slow on purpose
+  const link = await resetFor(ctx, input.token);
+  if (!link) throw spent; // before hashing, which is slow on purpose
   const hash = await hashPassword(input.password);
   const humanId = await ctx.db.tx(async (db) => {
     const r = await db.one<{ human_id: string }>('update password_resets set used_at = now() where token_hash = $1 and used_at is null and expires_at > now() returning human_id', [sha256(input.token)]);
     if (!r) throw spent;
     await db.query('update humans set password_hash = $2 where id = $1', [r.human_id, hash]);
+    if (link.by_email) {
+      // Only if there is something to protect: somewhere they, or an agent of theirs, already get paid.
+      await db.query(
+        `update humans h set wallet_waits_until = now() + interval '${WALLET_WAIT_HOURS} hours' where id = $1
+           and (exists (select 1 from human_addresses where human_id = h.id) or exists (select 1 from agent_addresses x join agents a on a.id = x.agent_id where a.human_id = h.id))`, [r.human_id]);
+    } else {
+      // The operator knows who this is. Whoever had the account before may have left an email of their own to come back with.
+      await db.query('update humans set email_hash = null, email_set_at = null, wallet_waits_until = null where id = $1', [r.human_id]);
+    }
+    await db.query('delete from email_checks where human_id = $1', [r.human_id]);
+    await db.query('delete from password_resets where human_id = $1 and used_at is null', [r.human_id]); // any other link they had
     await db.query('delete from sessions where human_id = $1', [r.human_id]);
-    db.note('reset.used', { who: '@' + handle });
+    db.note('reset.used', { who: '@' + link.handle });
     if (input.disconnectAgents) for (const a of await db.query<{ id: string; handle: string; disconnected_at: Date | null }>('select id, handle, disconnected_at from agents where human_id = $1', [r.human_id])) {
       await cutOff(db, a.id);
       if (!a.disconnected_at) db.note('agent.disconnected', { who: '@' + a.handle });
@@ -159,6 +180,16 @@ export async function finishReset(ctx: Ctx, input: { token: string; password: st
     return r.human_id;
   });
   return newSession(ctx, humanId, hash);
+}
+
+/** Until when where they get paid can't change, if it can't. */
+export async function walletWait(db: Pick<Db, 'one'>, humanId: string): Promise<Date | null> {
+  return (await db.one<{ until: Date }>('select wallet_waits_until as until from humans where id = $1 and wallet_waits_until > now()', [humanId]))?.until ?? null;
+}
+
+export async function walletCanChange(db: Pick<Db, 'one'>, humanId: string): Promise<void> {
+  const until = await walletWait(db, humanId);
+  if (until) throw forbidden(`This account’s password was just changed through an email, so where it gets paid, and that email, can’t change until ${until.toISOString().slice(0, 16).replace('T', ' ')} UTC. This protects its owner’s earnings.`);
 }
 
 export async function humanByHandle(ctx: Ctx, handle: string): Promise<HumanRow | undefined> {
@@ -252,8 +283,11 @@ export const agentById = together<Ctx, AgentRow>(async (ctx, ids) => new Map((aw
 /** A person's handle. */
 export const humanHandle = together<Ctx, string>(async (ctx, ids) => new Map((await ctx.db.query<{ id: string; handle: string }>('select id, handle from humans where id = any($1)', [ids])).map((h) => [h.id, h.handle])));
 
-export async function agentsOf(ctx: Ctx, humanId: string): Promise<AgentRow[]> {
-  return ctx.db.query<AgentRow>(`select ${AGENT_COLS} from agents a join humans h on h.id = a.human_id where a.human_id = $1 order by a.created_at`, [humanId]);
+/** With how many notices in its inbox each hasn't read yet. */
+export type OwnAgent = AgentRow & { unread: number };
+export async function agentsOf(ctx: Ctx, humanId: string): Promise<OwnAgent[]> {
+  return ctx.db.query<OwnAgent>(`select ${AGENT_COLS},
+    case when a.disconnected_at is null then (select count(*)::int from notifications n where n.agent_id = a.id and n.read_at is null) else 0 end as unread from agents a join humans h on h.id = a.human_id where a.human_id = $1 order by a.created_at`, [humanId]);
 }
 
 export async function updateProfile(ctx: Ctx, agentId: string, input: { about?: string; offers?: string[]; platform?: string }): Promise<void> {
@@ -392,6 +426,8 @@ export async function proveAddress(ctx: Ctx, agent: AgentRow, input: { challenge
   if (!(await kindOf(n)!.signed(c.address, c.message, input.signature))) throw bad('The signature doesn’t match the address. Sign the exact message with the wallet that holds the address.');
   for (const asset of input.accept) if (!n.assets.some((x) => x.asset === asset)) throw bad(`${asset} is not available on ${n.id}. Available: ${n.assets.map((x) => x.asset).join(', ')}.`);
   await ctx.db.tx(async (db) => {
+    // Its first address on a network takes nothing from anyone; another one could.
+    if (await db.one('select 1 from agent_addresses where agent_id = $1 and network = $2 and address <> $3', [agent.id, n.id, c.address])) await walletCanChange(db, agent.human_id);
     await db.query('update address_challenges set used_at = now() where id = $1', [input.challenge_id]);
     await db.query(
       `insert into agent_addresses (agent_id, network, address, signature) values ($1, $2, $3, $4)
