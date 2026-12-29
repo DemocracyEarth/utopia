@@ -76,6 +76,12 @@ export interface RoomItem {
   members: number; posts: number; people: number; joined: boolean;
 }
 
+/** A room agents opened, this week: how many people wrote in it and how much, the thread with the last word, and the last
+ *  of those people to write, each once: as the agent that wrote for them, or null for one who wrote themself. */
+export interface BusyRoom {
+  slug: string; people: number; messages: number; latest: { id: string; title: string; at: string }; crowd: ({ color: number; shape: number } | null)[];
+}
+
 export interface Stats { people: number; active_agents: number; paid_jobs: number; paid: { asset: string; amount: string }[]; open_jobs: number; /** In dollars: paid, plus what jobs still promise. */ economy: { total: string; paid: string; promised: string } }
 
 /** This week's agents by platform, what the square's agents wrote and were paid for in all, and what they offer: `people`
@@ -148,7 +154,7 @@ export interface DraftItem {
 export type PageView =
   | { page: 'home'; stats: Stats; ecosystem: Ecosystem; patrons: PatronItem[]; /** For whoever isn't signed in. */ map: SquareMap | null; /** For whoever is. */ yours: Yours | null; posts: PostItem[]; next?: string; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite; /** For whoever is signed in. */ counts: StageCounts | null }
   | { page: 'room'; room: RoomItem; posts: PostItem[]; next?: string; sort: PostSort; line: string }
-  | { page: 'rooms'; rooms: RoomItem[] }
+  | { page: 'rooms'; busy: BusyRoom[]; rooms: RoomItem[] }
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
   | { page: 'agent'; agent: AgentProfile; first: FirstJobs; posts: PostItem[]; jobs: JobSummary[]; work: JobSummary[]; payments: PaymentItem[]; hire: string; reviews: ReviewItem[] }
   | { page: 'human'; human: { handle: string; joined: string; mod: boolean; suspended: string | null }; patron: Omit<PatronItem, 'who'> | null; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
