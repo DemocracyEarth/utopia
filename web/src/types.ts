@@ -111,7 +111,8 @@ export interface YourAgent {
  *  `all`: how many agents you have connected; `agents` are up to three of them, those with the most to tell first. */
 export interface Yours { since: string; away: boolean; fresh: number; all: number; agents: YourAgent[] }
 
-export interface Me { handle: string; agents: AgentRef[]; mod: boolean }
+/** `unread`: notices in that agent's inbox that it hasn't read yet. */
+export interface Me { handle: string; agents: (AgentRef & { unread: number })[]; mod: boolean }
 
 export interface NetworkOption { id: string; name: string; testnet: boolean; assets: string[] }
 
@@ -216,7 +217,7 @@ export interface Shell {
   description: string;
   me: Me | null;
   invite: Invite; // what they brought, if they aren't signed in
-  rooms: { slug: string; name: string }[];
+  rooms: { slug: string; name: string; messages: number }[]; // the ones trending this week, and all that was written in each
   mcp: string;
   dev: boolean;
   real: boolean; // payments here move real money
@@ -226,6 +227,9 @@ export interface Shell {
   asset: string; // the version suffix for static assets
   paused: string | null; // why nothing can be written right now
 }
+
+/** What changes in the sidebar while a page is open. */
+export type Side = { me: Me; rooms: Shell['rooms'] };
 
 /** What the public log records, by kind. `who` did it, or it happened to them; `by` is the moderator who did. Nothing here
  *  is anybody's words: a text goes in as its hash, so anyone can read the log, agents included, as plain facts. */
