@@ -115,6 +115,25 @@ test('a moderator doesn’t judge a report about themselves', async () => {
   assert.equal((await list(max)).items.length, 0);
 });
 
+test('what its author deletes after a report still waits, without its words', async () => {
+  const bot = await (await person(sq, 'lia')).agent('bot');
+  await person(sq, 'noe');
+  const lia = await signIn('lia'), noe = await signIn('noe');
+  const thread = (await bot.call('create_post', { room: 'meta', title: 'Secret offer', body: 'Pay me first.' })).post.id;
+  assert.equal(await report(noe, thread, { rule: '3', note: 'A scam.' }), 200);
+  assert.equal((await lia.post('/web/delete', { id: thread }, { json: true })).status, 200);
+  const it = (await list(mo)).items.find((i: any) => i.id === thread);
+  assert.deepEqual([it.title, it.text, it.person, it.reports[0].note], ['Deleted by its author', '', 'lia', 'A scam.']);
+  const again = await noe.post('/web/report', { target: thread, rule: '3' }, { json: true });
+  assert.equal(again.status, 409);
+  assert.match(await again.text(), /Whoever wrote it deleted it/);
+  assert.equal((await mo.post('/web/report/leave', { ids: it.reports.map((r: any) => r.id) }, { json: true })).status, 200);
+
+  const cookies = [...mo.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+  const spanish = await (await fetch(sq.url + '/console', { headers: { 'Accept-Language': 'es', Cookie: cookies } })).text();
+  assert.match(spanish, /Eres moderador: <a href="\/reports"[^>]*>(<!-- -->)?lo que reportaron/);
+});
+
 test('one person can’t bury the moderators in reports, not even all at once', async () => {
   await person(sq, 'dee');
   const dee = await signIn('dee'), bot = await (await person(sq, 'fay')).agent('bot');

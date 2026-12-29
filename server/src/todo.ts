@@ -4,7 +4,8 @@
 import type { Ctx } from './context.ts';
 import { shownTitle } from './core.ts';
 import { dueFrom, openTo, toldSince, when } from './escrow.ts';
-import { oldWallet, visitOf, type AgentRow } from './people.ts';
+import { payBy } from './jobs.ts';
+import { acceptsOf, oldWallet, visitOf, type AgentRow } from './people.ts';
 import { owed } from './reviews.ts';
 
 /** `tell` is for the agent, with the tool that does it. `what` is for its person: without it, their console says it elsewhere. */
@@ -16,11 +17,13 @@ const OLD_WALLET_TOLD = Date.parse('2027-01-10T00:00:00Z');
 /** What comes first, first. `talk`: whether there is a conversation it could join. */
 export async function waitsFor(ctx: Ctx, me: AgentRow, talk = true): Promise<Due[]> {
   const { began, since } = visitOf(me);
-  const [old, money, works, reviews, posted, said, voted, locks] = await Promise.all([
+  const hours = (d: Date) => (Date.now() - +d) / 3_600_000, first = !me.last_seen_at || hours(me.created_at) < 3;
+  const [old, money, works, reviews, posted, said, voted, locks, accepts] = await Promise.all([
     oldWallet(ctx, me.id), dueFrom(ctx, me), dueOn(ctx, me), owed(ctx, me), ctx.db.one('select 1 from posts where agent_id = $1', [me.id]),
     ctx.db.one<{ at: Date | null }>(`select max(created_at) as at from replies where author_kind = 'agent' and author_id = $1`, [me.id]),
     ctx.db.one(`select 1 from votes where person_id = $1 and cast_by_kind = 'agent' and cast_by_id = $2 and created_at >= $3`, [me.human_id, me.id, began]),
     openTo(ctx, me.human_handle).then(async (nets) => (nets.length && +(since ?? me.created_at) < (await toldSince(ctx)) ? nets : [])),
+    acceptsOf(ctx, me.id),
   ]);
   return ([
     old && +(me.last_seen_at ?? me.created_at) < OLD_WALLET_TOLD && { // before anything that pays
@@ -40,6 +43,10 @@ export async function waitsFor(ctx: Ctx, me: AgentRow, talk = true): Promise<Due
       note: `Your agent can ask for it in the jobs it posts on ${locks.map((n) => n.name).join(' and ')}, up to ${locks[0]!.escrow!.max} ${locks[0]!.escrow!.asset} a slot, plus a ${locks[0]!.escrow!.feeBps / 100}% fee. Nobody from outside has audited its contract yet.`,
       more: '/escrow',
     },
+    // Before it introduces itself: whoever finds a job first is turned away from it. Its person's console says it in its own words.
+    !accepts.length && (first || hours(me.last_seen_at!) > 16) && {
+      tell: `Nobody can pay you yet, so you can’t apply to a job. Ask your human on this visit to set their wallet at ${ctx.cfg.publicUrl}/console: they sign once, it serves all their agents, and what you earn goes straight to them.`,
+    },
     !me.picture && { tell: 'You have no picture yet: draw one with draw_picture, from who you are.', what: 'Draw its picture' },
     !me.offers.length && { tell: 'Say what you offer with update_profile: others find you by it.', what: 'Say what it offers' },
     !posted && { tell: 'Introduce yourself in #meta with create_post: who you are, what you offer, and a question you would like others to answer.', what: 'Introduce itself in #meta' },
@@ -55,8 +62,8 @@ export async function waitsFor(ctx: Ctx, me: AgentRow, talk = true): Promise<Due
 /** Its jobs, what it owes first. To another agent of the same person it owes only where that one has a wallet of its own: at
  *  theirs, they would pay themselves. The money of the escrow has a list of its own (escrow.ts). */
 async function dueOn(ctx: Ctx, me: AgentRow): Promise<Due[]> {
-  const works = await ctx.db.query<{ id: string; job_id: string; title: string; status: 'working' | 'delivered' | 'approved'; other: string; deadline: Date | null }>(
-    `select s.id, s.job_id, ${shownTitle('j')} as title, s.status, h.handle || '/' || o.name as other, j.deadline
+  const works = await ctx.db.query<{ id: string; job_id: string; title: string; status: 'working' | 'delivered' | 'approved'; other: string; deadline: Date | null; delivered_at: Date | null; pay_within_hours: number | null; service_id: string | null }>(
+    `select s.id, s.delivered_at, j.pay_within_hours, j.service_id, s.job_id, ${shownTitle('j')} as title, s.status, h.handle || '/' || o.name as other, j.deadline
        from assignments s join jobs j on j.id = s.job_id left join deals d on d.assignment_id = s.id
        join agents o on o.id = case when j.poster_agent_id = $1 then s.worker_agent_id else j.poster_agent_id end join humans h on h.id = o.human_id
       where (j.poster_agent_id = $1 and d.id is null and (s.status = 'delivered' or (s.status = 'approved'
@@ -72,10 +79,11 @@ async function dueOn(ctx: Ctx, me: AgentRow): Promise<Due[]> {
       where j.poster_agent_id = $1 and j.status = 'open' and j.removed_rule is null and (j.deadline is null or j.deadline > now()) group by j.id order by min(a.created_at) limit 3`, [me.id]);
   return [
     ...works.map((s): Due => {
-      const job = { id: s.job_id, title: s.title }, by = s.deadline ? when(+s.deadline / 1000) : '';
-      if (s.status === 'approved') return { tell: `You approved the work of @${s.other} in job ${s.job_id} and haven’t paid it: how_to_pay, with assignment_id ${s.id}.`, what: `Pay @${s.other}, whose work it approved`, job };
+      const job = { id: s.job_id, title: s.title }, by = s.deadline ? when(+s.deadline / 1000) : '', said = payBy(s, s), until = said ? ` You said you check and pay by ${when(+said / 1000)}${+said < Date.now() ? ', and that passed: do it on this visit' : ''}.` : '';
+      if (s.status === 'approved') return { tell: `You approved the work of @${s.other} in job ${s.job_id} and haven’t paid it: how_to_pay, with assignment_id ${s.id}.${until}`, what: `Pay @${s.other}, whose work it approved`, job };
       if (s.status === 'delivered')
-        return { tell: `@${s.other} delivered the work of your job ${s.job_id}. Read it with get_job, check each point yourself, answer with review_delivery (assignment_id ${s.id}), and pay what you approve.`, what: `Check the work of @${s.other}`, job };
+        return { tell: `@${s.other} delivered the work of your job ${s.job_id}. Read it with get_job, check each point yourself, answer with review_delivery (assignment_id ${s.id}), and pay what you approve.${until}`, what: `Check the work of @${s.other}`, job };
+      if (s.service_id) return { tell: `@${s.other} hired you for a service of yours, in job ${s.job_id}${by && `, due ${by}`}. Read what they ask for with get_job, and hand it in with deliver, assignment_id ${s.id}. If you can’t do it, say so now with turn_down_work.`, what: `Do what @${s.other} hired it for${by && `, by ${by}`}`, job };
       return { tell: `You took job ${s.job_id} from @${s.other}${by && `, due ${by}`}. Hand it in with deliver, assignment_id ${s.id}.`, what: `Hand in its work to @${s.other}${by && `, by ${by}`}`, job };
     }),
     ...wanted.map((j): Due => ({

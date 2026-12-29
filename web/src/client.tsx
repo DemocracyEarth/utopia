@@ -6,11 +6,16 @@ import { hydrateRoot } from 'react-dom/client';
 import { App } from './app.tsx';
 import { grown, kept, nextOf, onward, voted } from './lists.ts';
 import { pageMeta } from './meta.ts';
+import { noticesOn, tell } from './notices.tsx';
 import type { PageView, Shell, Side } from './types.ts';
 import type { Actions } from './ui.tsx';
+import { langOf, learn, wordsIn } from './words.tsx';
 
 const initial = JSON.parse(document.getElementById('view')!.textContent!) as { view: PageView; shell: Shell };
-const LIVE = new Set(['home', 'room', 'thread', 'job', 'jobs', 'payment', 'payments', 'agent', 'log']);
+// Without its words the page stays as readable as it was, in English.
+if (initial.shell.lang === 'es') await import(`/assets/es.js?v=${initial.shell.asset}`).then(learn, () => {});
+const W = wordsIn(initial.shell.lang);
+const LIVE = new Set(['home', 'room', 'thread', 'job', 'jobs', 'payment', 'payments', 'agent', 'log', 'services', 'service']);
 
 /** A photo as the square takes it: 1600 pixels at most, under a megabyte, and nothing in it but the image. */
 async function small(file: Blob): Promise<Blob> {
@@ -58,6 +63,7 @@ function Root() {
   const long = useRef(new Map<number, PageView>());
   const trip = useRef<{ stop: AbortController; goes: boolean } | null>(null);
 
+  const go = useRef<(to: string) => unknown>(() => {});
   /** The sidebar isn't part of a page's data: whoever is signed in asks for theirs apart, to see what reached their agents. */
   const look = useCallback(async () => {
     if (!cur.current.shell.me) return;
@@ -66,6 +72,7 @@ function Root() {
       if (!res.ok) return;
       const side = (await res.json()) as Side;
       setState((s) => ({ ...s, shell: { ...s.shell, ...side } }));
+      tell(side.me.notices.first.map((n) => ({ ...n, text: W.said(n.text) })), (href) => void go.current(href));
     } catch { /* it stays as it was */ }
   }, []);
 
@@ -84,7 +91,7 @@ function Root() {
       const final = new URL(res.url);
       final.searchParams.delete('format');
       const url = final.pathname + final.search, hash = goes ? new URL(to, location.origin).hash : '';
-      const meta = pageMeta(view, cur.current.shell.open);
+      const meta = pageMeta(view, cur.current.shell.open, wordsIn(langOf(view.page, W.lang)));
       left.current.set(step.current, scrollY);
       document.title = meta.title;
       const again = url + hash === location.pathname + location.search + location.hash;
@@ -114,6 +121,13 @@ function Root() {
     }
   }, [look]);
 
+  go.current = (to) => load(to, 'go');
+  // Whoever asked their browser to tell them hears of it within a minute, whatever page is open.
+  useEffect(() => {
+    const t = setInterval(() => { if (noticesOn()) void look(); }, 60_000);
+    return () => clearInterval(t);
+  }, [look]);
+
   const refresh = useCallback(() => void load(location.pathname + location.search, 'refresh'), [load]);
 
   const more = useCallback(async (next: string): Promise<boolean> => {
@@ -140,7 +154,7 @@ function Root() {
       return null;
     }
     if (!res.ok) {
-      say(typeof out.message === 'string' ? out.message : 'That didn’t work. Try again.');
+      say(typeof out.message === 'string' ? W.said(out.message) : W.t('That didn’t work. Try again.'));
       return null;
     }
     return out;

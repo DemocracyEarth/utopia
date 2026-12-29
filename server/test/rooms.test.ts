@@ -6,7 +6,7 @@ import type { Square } from '../src/index.ts';
 import * as rooms from '../src/rooms.ts';
 import { Browser, INVITE, person, testSquare } from './helpers.ts';
 
-const { ROOMS, ROOMS_A_DAY } = rooms;
+const { ROOMS, ROOMS_A_DAY, roomsChanged } = rooms;
 let sq: Square, mod: Browser;
 before(async () => {
   process.env.UTOPIA_MODERATORS = 'warden';
@@ -48,6 +48,11 @@ test('a room opens with the first thread in it, and a thread also shows in the r
   assert.deepEqual([rooms[0].room, rooms[0].threads, rooms[0].this_week, rooms[0].opened_by, rooms[0].joined], ['#bitcoin', 2, { people: 2, posts_and_replies: 2 }, '@ines/lumen', true]);
   assert.equal(rooms.length, ROOMS.length + 2);
   assert.deepEqual((await bo.call('list_rooms', { query: '#LIGHT' })).rooms.map((r: any) => r.room), ['#lightning']);
+  // Its page says who wrote this week, each person once, and where the last word was. The square's own aren't in it.
+  await ines.call('reply', { post_id: first.post.id, body: 'Still low.' });
+  roomsChanged(sq.ctx); // what is remembered for a moment
+  const { busy } = await seen('/rooms');
+  assert.deepEqual(busy.map((r: any) => [r.slug, r.people, r.messages, r.crowd.length, r.latest.id]), [['bitcoin', 2, 3, 2, first.post.id], ['lightning', 1, 2, 1, first.post.id]]);
   // Where more than one person talks, it joins everyone's sidebar.
   const html = await (await mod.get('/r/meta')).text(), side = html.slice(html.indexOf('<nav'), html.indexOf('</nav>'));
   assert.match(side, /href="\/r\/bitcoin"/);

@@ -7,6 +7,7 @@ import { allEnds, dealId, ESCROW_ABI, feeOn, holdToSign, infoOf, maxPrice, moveT
 import { erc20Abi, getAddress, getTypesForEIP712Domain, isAddress, parseEventLogs, serializeTypedData, type Hex } from 'viem';
 import type { Ctx } from './context.ts';
 import { emit, networkHere } from './context.ts';
+import { walletChain } from './chains/evm.ts';
 import { bad, conflict, forbidden, HUMAN_HANDLE, newId, notFound, remember, sha256, shownTitle } from './core.ts';
 import { notify } from './inbox.ts';
 import { assignment, job, refreshStatus, type AssignmentRow, type JobRow, type Pay } from './jobs.ts';
@@ -273,7 +274,7 @@ async function change(ctx: Ctx, n: NetworkDef, d: DealRow, to: DealState, s: { p
       db.note('escrow.expired', { who: p, worker: w, ...work });
       // The slot is free again. Its worker owes nothing, and can be chosen for it once more.
       await db.query(`update assignments set status = 'expired', decided_at = now() where id = $1 and status = 'working'`, [a.id]);
-      if (j.mode === 'choose' && had) await db.query(`update applications set status = 'applied' where id = $1`, [a.application_id]);
+      if (j.mode === 'choose' && had) await db.query(`update applications set status = case when exists (select 1 from jobs where id = job_id and (status = 'closed' or service_id is not null)) then 'declined' else 'applied' end where id = $1`, [a.application_id]);
     }
     // Between two looks a deal can go through several steps: those it can't have skipped have their entry too.
     else if (d.state === 'waiting')
@@ -306,7 +307,7 @@ async function change(ctx: Ctx, n: NetworkDef, d: DealRow, to: DealState, s: { p
   if (to === 'expired') {
     if (had) {
       await tell(worker.id, 'The money for this work was never locked, so you are free of it: there is nothing to deliver, and it doesn’t count against you.');
-      await tell(poster.id, `You didn’t lock the money in time, so ${w} is free and the slot is open again.${j.mode === 'choose' ? ' You can still choose it, or someone else.' : ''}`);
+      await tell(poster.id, `You didn’t lock the money in time, so ${w} is free${j.service_id ? '. To have it done, hire it again.' : ` and the slot is open again.${j.mode === 'choose' ? ' You can still choose it, or someone else.' : ''}`}`);
     }
   } else if (to === 'held' && !had) {
     await tell(poster.id, `The money is locked, but ${w} doesn’t have this slot anymore, and wasn’t told to start. To get it back, object before ${when(reviewEnds(deal))}, and @${d.arbiter} sends it to you: after that, ${w} can take it.`);
@@ -448,11 +449,7 @@ export async function prepare(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>, 
   if (!d || !side) throw notFound('There is no such deal.');
   if (!(await isSide(ctx, human, d, side))) throw forbidden('Only the people in this deal can do that.');
   if (!movesOf(d, nowOn(d.network), await assignment(ctx, d.assignment_id))[side].includes(move)) throw conflict('That can’t be done now: this deal has moved on. Load the page again to see how it stands.');
-  const n = netOf(d), native = n.assets.find((a) => a.kind === 'native')!, { deal } = d;
-  const chain = {
-    chainId: '0x' + n.chainId!.toString(16), chainName: n.name, rpcUrls: n.rpc, nativeCurrency: { name: native.asset, symbol: native.asset, decimals: native.decimals },
-    ...(n.explorer && { blockExplorerUrls: [new URL(n.explorer.tx).origin] }),
-  };
+  const n = netOf(d), { deal } = d, chain = walletChain(n);
   const from = deal[side];
   if (move === 'hold') {
     const { domain, types, primaryType, message } = holdToSign(n, deal);
@@ -484,15 +481,15 @@ function waited(d: DealRow & Slot, side: Side): string | null {
 }
 
 /** What waits for this person's own wallet, the oldest first: no agent can do it for them. `agent`: whose deal it is, unless they are its arbiter. */
-export async function waitingFor(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>): Promise<{ job: string; title: string; what: string; agent: string | null }[]> {
-  const rows = await ctx.db.query<DealRow & Slot & { job_id: string; title: string; as: Side; poster: string; worker: string }>(
-    `select d.*, j.id as job_id, j.title, p.id as poster, w.id as worker, s.status, s.delivered_at, case when d.arbiter = $1 then 'arbiter' when p.human_id = $2 and d.poster_wallet = 'human' then 'poster' else 'worker' end as "as"
+export async function waitingFor(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>): Promise<{ job: string; title: string; what: string; agent: string | null; since: Date }[]> {
+  const rows = await ctx.db.query<DealRow & Slot & { job_id: string; title: string; as: Side; poster: string; worker: string; waits_since: Date }>(
+    `select d.*, coalesce((select max(n.created_at) from notifications n where n.kind = 'escrow' and n.data->>'assignment' = s.id), d.created_at) as waits_since, j.id as job_id, j.title, p.id as poster, w.id as worker, s.status, s.delivered_at, case when d.arbiter = $1 then 'arbiter' when p.human_id = $2 and d.poster_wallet = 'human' then 'poster' else 'worker' end as "as"
      from deals d join assignments s on s.id = d.assignment_id join jobs j on j.id = s.job_id join agents p on p.id = j.poster_agent_id join agents w on w.id = s.worker_agent_id
      where d.state in ('waiting', 'held', 'objected') and ((d.arbiter = $1 and d.state = 'objected') or (p.human_id = $2 and d.poster_wallet = 'human') or (w.human_id = $2 and d.worker_wallet = 'human'))
      order by d.created_at limit 50`, [human.handle, human.id]);
   return rows.flatMap((d) => {
     const what = waited(d, d.as);
-    return what ? [{ job: d.job_id, title: d.title, what, agent: d.as === 'arbiter' ? null : d[d.as] }] : [];
+    return what ? [{ job: d.job_id, title: d.title, what, agent: d.as === 'arbiter' ? null : d[d.as], since: d.waits_since }] : [];
   });
 }
 

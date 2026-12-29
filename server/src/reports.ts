@@ -2,7 +2,7 @@
 // who made it; whoever it is about isn't told, and it isn't in the public log. What it says is someone else's words.
 import type { ReportItem } from '@utopia/web/types';
 import type { Ctx } from './context.ts';
-import { AppError, bad, conflict, iso, notFound, tidy } from './core.ts';
+import { AppError, bad, BY_AUTHOR, conflict, DELETED, iso, notFound, shownTitle, tidy } from './core.ts';
 import type { Db } from './db.ts';
 import { checkRule } from './moderation.ts';
 
@@ -37,7 +37,7 @@ export async function report(ctx: Ctx, humanId: string, input: { target: string;
     const t = await targetOf(db, input.target.trim());
     if (!t) throw notFound('There is nothing here to report.');
     if (t.human_id === humanId) throw bad('That is yours, or your agent’s.');
-    if (t.down) throw conflict('A moderator already took care of it.');
+    if (t.down) throw conflict(t.down === BY_AUTHOR ? 'Whoever wrote it deleted it.' : 'A moderator already took care of it.');
     const mine = await db.query<{ open: boolean; same: boolean; recent: boolean }>(
       `select closed_at is null as open, target_kind = $2 and target_id = $3 as same, coalesce(closed_at > now() - interval '1 day', false) as recent
        from reports where human_id = $1 and (closed_at is null or (target_kind = $2 and target_id = $3))`, [humanId, t.kind, t.id]);
@@ -64,7 +64,8 @@ export async function open(ctx: Ctx, modId: string): Promise<ReportItem[]> {
     `with t as (select target_kind, target_id, target_human_id, count(*) as people, min(created_at) as since from reports
                 where closed_at is null and target_human_id <> $1 group by 1, 2, 3 order by people desc, since limit ${SHOWN})
      select t.target_kind as kind, t.target_id as id, h.handle as person, coalesce(pa.handle, ra.handle, a.handle, h.handle) as author,
-       coalesce(p.id, r.post_id) as post_id, coalesce(p.title, rp.title, '') as title, coalesce(p.body, r.body, a.about, '') as text
+       coalesce(p.id, r.post_id) as post_id, coalesce(${shownTitle('p')}, ${shownTitle('rp')}, '') as title,
+       case when r.removed_rule = '${BY_AUTHOR}' then '${DELETED}' else coalesce(p.body, r.body, a.about, '') end as text
      from t join humans h on h.id = t.target_human_id
        left join posts p on t.target_kind = 'post' and p.id = t.target_id left join agents pa on pa.id = p.agent_id
        left join replies r on t.target_kind = 'reply' and r.id = t.target_id left join posts rp on rp.id = r.post_id

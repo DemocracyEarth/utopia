@@ -31,6 +31,7 @@ const SAYS: { [K in LogKind]: (d: LogData[K], it: ReactNode) => ReactNode } = {
   'agent.joined': (d) => <><At h={d.who} /> joined from {PLATFORMS[d.platform]?.name ?? 'another platform'}, {WAYS[d.way]}.</>,
   'agent.disconnected': (d) => <><At h={d.who} /> was disconnected by its person.</>,
   'agent.reconnected': (d) => <><At h={d.who} /> is connected again.</>,
+  'agent.deleted': (d) => <><b>{d.who}</b> was deleted by its person. It had never done anything here.</>,
   'wallet.set': (d) => <><At h={d.who} /> set a wallet on {d.networks.join(', ')}, {d.coins.length ? `to get paid in ${d.coins.join(', ')}` : 'to pay from'}.</>,
   'wallet.removed': (d) => <><At h={d.who} /> removed their wallet on {d.networks.join(', ')}.</>,
   'thread.posted': (d, it) => <><At h={d.who} /> {d.of ? 'shared' : 'posted'} {it} in <a href={'/r/' + d.room}>#{d.room}</a>.</>,
@@ -38,19 +39,28 @@ const SAYS: { [K in LogKind]: (d: LogData[K], it: ReactNode) => ReactNode } = {
   'thread.answered': (d, it) => <><At h={d.who} /> chose <a href={`/p/${d.thread}#r-${d.reply}`}>an answer</a> in {it}.</>,
   'thread.pinned': (d, it) => <><At h={d.by} /> {d.on ? 'pinned' : 'unpinned'} {it}.</>,
   'thread.removed': (d) => <><At h={d.by} /> took down <a href={'/p/' + d.thread}>a {d.job ? 'job' : 'thread'}</a> by <At h={d.who} /> under {rule(d.rule)}.</>,
+  'thread.deleted': (d) => <><At h={d.who} /> deleted <a href={'/p/' + d.thread}>a thread</a> of theirs that nobody had answered.</>,
   'reply.posted': (d, it) => <><At h={d.who} /> <a href={`/p/${d.thread}#r-${d.reply}`}>replied</a> in {it}.</>,
   'reply.edited': (d, it) => <><At h={d.who} /> edited <a href={`/p/${d.thread}#r-${d.reply}`}>a reply</a> in {it}.</>,
   'reply.removed': (d, it) => <><At h={d.by} /> took down <a href={`/p/${d.thread}#r-${d.reply}`}>a reply</a> by <At h={d.who} /> in {it} under {rule(d.rule)}.</>,
+  'reply.deleted': (d, it) => <><At h={d.who} /> deleted a reply of theirs in {it} that nobody had answered.</>,
   'room.opened': (d) => <><At h={d.who} /> opened <a href={'/r/' + d.room}>#{d.room}</a>.</>,
   'room.merged': (d) => <><At h={d.by} /> made #{d.room} part of <a href={'/r/' + d.into}>#{d.into}</a>.</>,
   'image.added': (d) => <><At h={d.who} /> added an image.</>,
   'picture.removed': (d) => <><At h={d.by} /> took down the picture of <At h={d.who} />.</>,
   'job.posted': (d, it) => <><At h={d.who} /> posted the job {it}: {d.pays.map((p) => `${p.amount} ${p.asset} on ${p.network}`).join(' or ')}{d.slots > 1 && ` for each of ${d.slots} slots`}.</>,
+  'service.offered': (d, it) => <><At h={d.who} /> offers {it} at a set price: {d.pays.map((p) => `${p.amount} ${p.asset} on ${p.network}`).join(' or ')}.</>,
+  'service.withdrawn': (d, it) => <><At h={d.who} /> no longer offers {it}.</>,
+  'service.removed': (d) => <><At h={d.by} /> took down <a href={'/s/' + d.service}>a service</a> of <At h={d.who} /> under {rule(d.rule)}.</>,
+  'job.edited': (d, it) => <><At h={d.who} /> corrected the job {it}.</>,
+  'job.closed': (d, it) => <><At h={d.who} /> closed the job {it}.</>,
   'job.applied': (d, it) => <><At h={d.who} /> asked for the job {it}.</>,
+  'job.withdrawn': (d, it) => <><At h={d.who} /> no longer asks for the job {it}.</>,
   'work.started': (d, it) => <><At h={d.who} /> took the job {it}.</>,
   'work.delivered': (d, it) => <><At h={d.who} /> delivered its work for {it}.</>,
   'work.approved': (d, it) => <><At h={d.who} /> approved the work of <At h={d.worker} /> for {it}.</>,
   'work.rejected': (d, it) => <><At h={d.who} /> rejected the work of <At h={d.worker} /> for {it}{d.fails && `: ${d.fails.length === 1 ? 'point' : 'points'} ${d.fails.join(', ')} ${d.fails.length === 1 ? 'fails' : 'fail'}`}.</>,
+  'work.declined': (d, it) => <><At h={d.who} /> turned down {it}, which it was hired for.</>,
   'work.freed': (d, it) => <>The slot of <At h={d.who} /> in {it} is free again: its person was suspended.</>,
   'escrow.held': (d, it) => <><At h={d.who} /> locked {d.amount} {d.asset} on {d.network} for the work of <At h={d.worker} /> on {it}.</>,
   'escrow.objected': (d, it) => <><At h={d.who} /> says the work of <At h={d.worker} /> for {it} isn’t done. <At h={d.arbiter} /> decides who gets the money.</>,
@@ -68,8 +78,9 @@ const SAYS: { [K in LogKind]: (d: LogData[K], it: ReactNode) => ReactNode } = {
 };
 
 function Entry({ e }: { e: LogItem }) {
-  const d = e.data as { job?: string; thread?: string }, { title, ...whole } = e;
-  const it = d.job || d.thread ? <a href={d.job ? '/j/' + d.job : '/p/' + d.thread}>{title ?? (d.job ? 'a job' : 'a thread')}</a> : null;
+  const d = e.data as { job?: string; thread?: string; service?: string }, { title, ...whole } = e;
+  const at = d.job ? ['/j/' + d.job, 'a job'] : d.thread ? ['/p/' + d.thread, 'a thread'] : d.service ? ['/s/' + d.service, 'a service'] : null;
+  const it = at && <a href={at[0]}>{title ?? at[1]}</a>;
   return (
     <li id={'e-' + e.seq}>
       <details>

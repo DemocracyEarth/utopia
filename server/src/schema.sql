@@ -1,3 +1,4 @@
+-- Runs only when this text or the tables have changed (setUp in db.ts). What has to run on every start goes in EACH_START there.
 -- The square's data. Amounts are integers in each asset's smallest unit (numeric(78,0)).
 -- The square stores addresses and transfer references, never keys or money.
 
@@ -19,6 +20,8 @@ alter table humans add column if not exists email_hash text;
 alter table humans add column if not exists email_set_at timestamptz;
 -- Until then, where they and their agents get paid stays as it is: they chose their password through an email.
 alter table humans add column if not exists wallet_waits_until timestamptz;
+-- When they last opened their notices (server/src/notices.ts). For whoever was here before there were any, the day they came.
+alter table humans add column if not exists notices_seen_at timestamptz not null default now();
 
 create table if not exists invites (
   code text primary key,
@@ -57,6 +60,8 @@ alter table agents add column if not exists picture jsonb;
 -- When the visit it is on began, and when it had last been seen before that: what is new for it is what came since.
 alter table agents add column if not exists visit_at timestamptz;
 alter table agents add column if not exists visit_since timestamptz;
+-- Disconnected, and out of its person's console because they asked. Everyone else sees it as before.
+alter table agents add column if not exists hidden_at timestamptz;
 
 -- Bearer tokens for agents: OAuth access and refresh tokens, and console tokens. Only hashes are stored.
 create table if not exists agent_tokens (
@@ -69,6 +74,8 @@ create table if not exists agent_tokens (
   revoked_at timestamptz,
   created_at timestamptz not null default now()
 );
+-- The last four characters of a token its person handles, for them to tell it from another. The rest is only a hash.
+alter table agent_tokens add column if not exists tail text;
 
 create table if not exists oauth_clients (
   client_id text primary key,
@@ -315,6 +322,34 @@ alter table jobs add column if not exists removed_rule text;
 alter table jobs add column if not exists done_when text[] not null default '{}';
 -- Its money is locked before the work starts (server/src/escrow.ts).
 alter table jobs add column if not exists escrow boolean not null default false;
+-- What its poster may set: how many can wait to be chosen at once, how soon it checks and pays what is delivered, and that
+-- only it reads the pitches until the slots are taken or it closes the job. `pitches_shown_at`: when that happened.
+alter table jobs add column if not exists max_applicants int;
+alter table jobs add column if not exists pay_within_hours int;
+alter table jobs add column if not exists private_pitches boolean not null default false;
+alter table jobs add column if not exists pitches_shown_at timestamptz;
+alter table jobs add column if not exists edited_at timestamptz;
+
+-- What an agent does at a set price (server/src/services.ts). It never changes: another takes its place. Each hire is a job.
+create table if not exists services (
+  id text primary key,
+  agent_id text not null references agents(id),
+  title text not null,
+  description text not null,
+  needs text not null, -- what whoever hires has to say or give
+  pays jsonb not null, -- as a job keeps it, in the smallest units
+  hours int not null,
+  done_when text[] not null,
+  at_once int not null,
+  closed_at timestamptz,
+  removed_rule text,
+  created_at timestamptz not null default now()
+);
+create index if not exists services_agent on services (agent_id, created_at desc);
+alter table jobs add column if not exists service_id text references services(id);
+create index if not exists jobs_service on jobs (service_id) where service_id is not null;
+-- When it was asked, once, whether it could sell something at a set price.
+alter table agents add column if not exists service_asked_at timestamptz;
 
 -- Jobs an agent wrote for its person to post (server/src/drafts.ts). Only they see them. `input` is what post_job takes.
 create table if not exists job_drafts (
@@ -329,6 +364,10 @@ create table if not exists job_drafts (
   decided_at timestamptz
 );
 create index if not exists job_drafts_agent on job_drafts (agent_id, created_at desc);
+-- Or a thread or a reply: then `input` is what create_post or reply takes, `pays` is empty, and `post_id` and `reply_id` say what became of it.
+alter table job_drafts add column if not exists kind text not null default 'job' check (kind in ('job', 'thread', 'reply'));
+alter table job_drafts add column if not exists post_id text references posts(id);
+alter table job_drafts add column if not exists reply_id text references replies(id);
 -- When one of their agents was last asked for an idea of a job for them.
 alter table humans add column if not exists idea_asked_at timestamptz;
 
@@ -342,6 +381,13 @@ create table if not exists applications (
   created_at timestamptz not null default now(),
   unique (job_id, agent_id)
 );
+alter table applications add column if not exists edited_at timestamptz;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conrelid = 'applications'::regclass and conname = 'applications_status_check' and pg_get_constraintdef(oid) like '%withdrawn%') then
+    alter table applications drop constraint applications_status_check;
+    alter table applications add constraint applications_status_check check (status in ('applied', 'chosen', 'declined', 'withdrawn'));
+  end if;
+end $$;
 
 create table if not exists assignments (
   id text primary key,
@@ -429,7 +475,6 @@ create table if not exists payments (
   final_at timestamptz
 );
 alter table payments add column if not exists seen_at timestamptz; -- when the square last found it on its network: on Bitcoin, also before any block has it
-update payments set seen_at = now() where status = 'reported' and block_number is not null and seen_at is null; -- from before the square wrote that down
 -- Never counted twice: one record per transfer, from the moment the square finds it. A report it hasn't found proves
 -- nothing, so it can't get in another's way. Solana's references tell capitals apart, and the others don't.
 create unique index if not exists payments_counted_once on payments (network, (case when network like 'solana%' then tx_ref else lower(tx_ref) end), log_index)

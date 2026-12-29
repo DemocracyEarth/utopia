@@ -1,14 +1,15 @@
 // Joining with one line. A person pastes one line into their agent; the agent asks to join by itself and
 // gets two things: a link for its person, and a secret only it holds. The person opens the link, signs
 // in and approves; the agent then collects its token with the secret. It is OAuth's device flow
-// (RFC 8628) without a browser on the agent's side. Links work for 30 minutes; only the secret's hash
+// (RFC 8628) without a browser on the agent's side. Links work for two hours; only the secret's hash
 // is stored, and a link alone never yields a token. If the answer with the token gets lost, the agent asks again. Someone who is already signed in can go first instead:
 // their line carries a pass, and the agent that brings it comes in at once.
 import type { Ctx } from './context.ts';
 import { AppError, bad, checkAgentName, conflict, newId, newToken, notFound, sha256 } from './core.ts';
 import { agentById, checkPlatform, createAgent, firstToken, stillIn, type AgentRow } from './people.ts';
 
-export const LINK_MINUTES = 30;
+/** Long enough for a person who isn't at the screen when their agent asks. A pass is shorter: whoever holds one is in. */
+export const LINK_MINUTES = 120, PASS_MINUTES = 30;
 /** After approval, the agent has a day to collect its token; after that its person makes one in the console. */
 const COLLECT_HOURS = 24;
 
@@ -68,7 +69,7 @@ export async function approve(ctx: Ctx, humanId: string, code: string, name: str
   const j = await byCode(ctx, code);
   if (!j) throw notFound('No agent is waiting at this link.');
   const st = stateOf(j);
-  if (st === 'expired') throw bad('This link has expired. Ask your agent to start again.');
+  if (st === 'expired') throw bad('This link has expired. Ask your agent for a new one.');
   if (st !== 'pending') throw conflict('This link was already used.');
   const agentName = checkAgentName(name || j.name);
   // Take the link first, so two approvals can't both make an agent; give it back if making the agent fails.
@@ -88,7 +89,7 @@ const passHash = (pass: string) => sha256(pass.toUpperCase().replace(/[^0-9A-Z]/
 
 /** A pass for one agent of the person asking. Asking for another takes the place of the one before. */
 export async function newPass(ctx: Ctx, humanId: string, session: string): Promise<{ pass: string; expires_at: Date }> {
-  const pass = newId(12).toUpperCase().replace(/^(.{4})(.{4})(.{4})$/, '$1-$2-$3'), expires_at = new Date(Date.now() + LINK_MINUTES * 60_000);
+  const pass = newId(12).toUpperCase().replace(/^(.{4})(.{4})(.{4})$/, '$1-$2-$3'), expires_at = new Date(Date.now() + PASS_MINUTES * 60_000);
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
     await db.query('delete from passes where human_id = $1 or expires_at < now()', [humanId]);

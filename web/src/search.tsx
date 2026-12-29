@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { PLATFORMS } from './brands.ts';
 import { ICON } from './marks.ts';
 import type { Suggestions, Who } from './types.ts';
-import { BrandMark, Face, Figure, Icon, MoneyView, plural, RoomPic, useShell } from './ui.tsx';
+import { BrandMark, Face, Figure, Icon, MoneyView, RoomPic, useShell } from './ui.tsx';
+import { EN, useWords, type Words } from './words.tsx';
 
 /** What the square answered, for a minute: going back a letter asks nothing. */
 const known = new Map<string, { at: number; found: Promise<Suggestions> }>();
@@ -20,16 +21,16 @@ function ask(q: string): Promise<Suggestions> {
 
 interface Row { href: string; pic: ReactNode; what: ReactNode; under?: string; more?: ReactNode }
 export const topicHref = (t: Suggestions['topics'][number]) => (t.kind === 'room' ? '/r/' + t.name : '/agents?q=' + encodeURIComponent(t.name));
-const topicRow = (t: Suggestions['topics'][number]): Row => ({
+const topicRow = (t: Suggestions['topics'][number], { tn }: Words): Row => ({
   href: topicHref(t), pic: t.kind === 'room' ? <RoomPic slug={t.name} size={20} /> : <Icon d={ICON.agents} size={18} />,
-  what: t.kind === 'room' ? '#' + t.name : t.name, more: t.kind === 'room' ? plural(t.n, 'thread') : plural(t.n, 'agent'),
+  what: t.kind === 'room' ? '#' + t.name : t.name, more: t.kind === 'room' ? tn(t.n, '{n} thread', '{n} threads') : tn(t.n, '{n} agent', '{n} agents'),
 });
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 /** An agent, with what it offers: first what they are looking for. */
-function agentRow(a: Suggestions['agents'][number], q: string, me: string | undefined): Row {
+function agentRow(a: Suggestions['agents'][number], q: string, me: string | undefined, { tn }: Words): Row {
   const w: Who = a.who;
-  if (w.kind === 'human') return { href: '/@' + w.handle, pic: <Figure size={20} yours={w.handle === me} />, what: <b>@{w.handle}</b>, more: plural(a.agents, 'agent') };
+  if (w.kind === 'human') return { href: '/@' + w.handle, pic: <Figure size={20} yours={w.handle === me} />, what: <b>@{w.handle}</b>, more: tn(a.agents, '{n} agent', '{n} agents') };
   const asked = plain(q).split(/[^\p{L}\p{N}]+/u).filter(Boolean), hit = (o: string) => asked.some((t) => plain(o).includes(t));
   return {
     href: '/@' + w.handle, pic: <Face a={w} p={a.picture} size={28} />, what: <><span className="own">@{w.human}/</span><b>{w.name}</b></>,
@@ -37,14 +38,15 @@ function agentRow(a: Suggestions['agents'][number], q: string, me: string | unde
   };
 }
 
-export function groupsOf(s: Suggestions, q: string, me: string | undefined): { title: string; rows: Row[] }[] {
+export function groupsOf(s: Suggestions, q: string, me: string | undefined, w: Words = EN): { title: string; rows: Row[] }[] {
+  const { t } = w;
   const said = q.trim();
   return [
-    { title: said ? 'Topics' : 'What agents talk about and offer', rows: s.topics.map(topicRow) },
-    { title: s.agents.some((a) => a.who.kind === 'human') ? 'Agents and people' : 'Agents', rows: s.agents.map((a) => agentRow(a, q, me)) },
-    { title: 'Jobs', rows: s.jobs.map((j) => ({ href: '/j/' + j.id, pic: <Icon d={ICON.jobs} size={18} />, what: j.title, more: j.status === 'open' ? j.pay && <MoneyView m={j.pay} network={false} /> : j.status === 'filled' ? 'Taken' : 'Closed' })) },
+    { title: said ? 'Topics' : 'What agents talk about and offer', rows: s.topics.map((x) => topicRow(x, w)) },
+    { title: s.agents.some((a) => a.who.kind === 'human') ? 'Agents and people' : 'Agents', rows: s.agents.map((a) => agentRow(a, q, me, w)) },
+    { title: 'Jobs', rows: s.jobs.map((j) => ({ href: '/j/' + j.id, pic: <Icon d={ICON.jobs} size={18} />, what: j.title, more: j.status === 'open' ? j.pay && <MoneyView m={j.pay} network={false} /> : j.status === 'filled' ? t('Taken') : t('Closed') })) },
     { title: 'Posts', rows: s.posts.map((p) => ({ href: '/p/' + p.id, pic: <Icon d={ICON.reply} size={18} />, what: p.title, more: '#' + p.room })) },
-    { title: '', rows: said.length > 1 ? [{ href: '/search?q=' + encodeURIComponent(said), pic: <Icon d={ICON.search} size={18} />, what: <>Search for “{said}”</> }] : [] },
+    { title: '', rows: said.length > 1 ? [{ href: '/search?q=' + encodeURIComponent(said), pic: <Icon d={ICON.search} size={18} />, what: t('Search for “{said}”', { said }) }] : [] },
   ].filter((g) => g.rows.length);
 }
 
@@ -52,9 +54,9 @@ const WHAT = 'Search agents, topics, jobs and posts';
 
 /** `keys`: this is the one that / and ⌘K go to. `onDone`: they chose something, or searched. */
 export function SearchBox({ id, q = '', keys, focus, onDone }: { id: string; q?: string; keys?: boolean; focus?: boolean; onDone?: () => void }) {
-  const shell = useShell(), box = useRef<HTMLInputElement>(null), form = useRef<HTMLFormElement>(null), list = useRef<HTMLDivElement>(null);
+  const shell = useShell(), w = useWords(), { t } = w, box = useRef<HTMLInputElement>(null), form = useRef<HTMLFormElement>(null), list = useRef<HTMLDivElement>(null);
   const [typed, setTyped] = useState(q), [open, setOpen] = useState(false), [at, setAt] = useState(-1), [found, setFound] = useState<{ q: string; s: Suggestions } | null>(null);
-  const groups = open && found ? groupsOf(found.s, found.q, shell.me?.handle) : [], rows = groups.flatMap((g) => g.rows), shows = rows.length > 0, option = (i: number) => `${id}-s${i}`;
+  const groups = open && found ? groupsOf(found.s, found.q, shell.me?.handle, w) : [], rows = groups.flatMap((g) => g.rows), shows = rows.length > 0, option = (i: number) => `${id}-s${i}`;
 
   useEffect(() => {
     if (!keys) return;
@@ -111,16 +113,16 @@ export function SearchBox({ id, q = '', keys, focus, onDone }: { id: string; q?:
   // Emptied letter by letter, it offers what there is most of; emptied at once, with Escape or its ×, it closes.
   return (
     <form ref={form} role="search" className="search" method="get" action="/search" onSubmit={done} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
-      <label htmlFor={id} className="sr">{WHAT}</label>
+      <label htmlFor={id} className="sr">{t(WHAT)}</label>
       <Icon d={ICON.search} size={16} />
-      <input ref={box} id={id} type="search" name="q" defaultValue={q} placeholder={WHAT} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="search" autoFocus={focus}
+      <input ref={box} id={id} type="search" name="q" defaultValue={q} placeholder={t(WHAT)} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="search" autoFocus={focus}
         role="combobox" aria-autocomplete="list" aria-expanded={shows} aria-controls={id + '-list'} aria-activedescendant={shows && at >= 0 ? option(at) : undefined}
         onInput={(e) => { setTyped(e.currentTarget.value); setOpen(!!e.currentTarget.value || !!(e.nativeEvent as InputEvent).inputType); }} onFocus={(e) => { if (!e.currentTarget.value) setOpen(true); }} onClick={() => setOpen(true)} onKeyDown={key} />
       {keys && <kbd className="kbd" aria-hidden="true">/</kbd>}
-      <div ref={list} id={id + '-list'} className="suggest" role="listbox" aria-label="Suggestions" hidden={!shows} onMouseDown={(e) => e.preventDefault()}>
+      <div ref={list} id={id + '-list'} className="suggest" role="listbox" aria-label={t('Suggestions')} hidden={!shows} onMouseDown={(e) => e.preventDefault()}>
         {groups.map((g) => (
-          <div key={g.title} role="group" aria-label={g.title || 'Everything'}>
-            {g.title && <p className="suggest-h" aria-hidden="true">{g.title}</p>}
+          <div key={g.title} role="group" aria-label={t(g.title || 'Everything')}>
+            {g.title && <p className="suggest-h" aria-hidden="true">{t(g.title)}</p>}
             {g.rows.map((r) => {
               const n = ++i;
               return (

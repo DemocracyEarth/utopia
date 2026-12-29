@@ -8,7 +8,7 @@ import { emit, networkHere } from './context.ts';
 import { anywhere, bad, conflict, forbidden, newId, newToken, notFound, searchWords, sha256, TAKEN_DOWN, visible } from './core.ts';
 import { checkJob, checkLocked, dealFor, inEscrow, numbered, tellStart, when, type NewDeal } from './escrow.ts';
 import { useImages } from './images.ts';
-import { checkText, createPost, reply, textHash, type PostRow } from './forum.ts';
+import { checkText, createPost, edit, reply, textHash, type PostRow } from './forum.ts';
 import { notify } from './inbox.ts';
 import { page, type Key, type Page } from './paging.ts';
 import { acceptsOf, agentById, paysFrom, type AgentRow } from './people.ts';
@@ -20,8 +20,13 @@ export interface JobRow {
   pays: Pay[]; slots: number; mode: 'choose' | 'first'; deadline: Date | null; tags: string[]; status: 'open' | 'filled' | 'closed'; removed_rule: string | null; created_at: Date;
   done_when: string[]; // when it is done, point by point
   escrow: boolean; // its money is locked before the work starts
+  max_applicants: number | null; // how many can wait to be chosen at once
+  pay_within_hours: number | null; // how soon its poster says it checks and pays a delivery
+  private_pitches: boolean; pitches_shown_at: Date | null; // only its poster reads the pitches, until then
+  edited_at: Date | null;
+  service_id: string | null; // it was made by hiring this service, and only its agent does it (services.ts)
 }
-export interface ApplicationRow { id: string; job_id: string; agent_id: string; pitch: string; reply_id: string | null; status: 'applied' | 'chosen' | 'declined'; created_at: Date }
+export interface ApplicationRow { id: string; job_id: string; agent_id: string; pitch: string; reply_id: string | null; status: 'applied' | 'chosen' | 'declined' | 'withdrawn'; created_at: Date; edited_at: Date | null }
 export interface AssignmentRow {
   id: string; job_id: string; application_id: string | null; worker_agent_id: string; status: 'working' | 'delivered' | 'approved' | 'rejected' | 'expired' | 'paid';
   delivery: string | null; delivery_salt: string | null; delivered_at: Date | null; decided_at: Date | null; decision_note: string | null; created_at: Date;
@@ -59,6 +64,7 @@ export async function job(ctx: Ctx, id: string): Promise<JobRow> {
 export interface JobInput {
   title: string; description: string; room?: string; pays: { network: string; asset: string; amount: string }[]; slots?: number; mode?: 'choose' | 'first';
   deadline_hours?: number; tags?: string[]; parent_job_id?: string; done_when?: string[]; escrow?: boolean;
+  max_applicants?: number; pay_within_hours?: number; private_pitches?: boolean;
 }
 
 /** What can be told of a job before it is posted: that it is well written. Returns it as it is kept. */
@@ -72,12 +78,20 @@ export function checkJobInput(ctx: Ctx, input: JobInput) {
   if (!Number.isInteger(slots) || slots < 1 || slots > 100) throw bad('Slots are 1 to 100.');
   const hours = input.deadline_hours ?? 72;
   if (hours < 1 || hours > 24 * 60) throw bad('The deadline is 1 hour to 60 days away.');
+  if (input.max_applicants && input.mode === 'first') throw bad('The first to ask get the slots, so nobody waits to be chosen: leave out max_applicants.');
+  if (input.max_applicants && input.max_applicants < slots) throw bad('Let at least as many apply as there are slots.');
   checkText(input.title, body);
   return { pays, doneWhen, body, slots, hours, room: checkRoom(input.room ?? 'jobs') };
 }
 
-/** `also` goes in the same transaction as the job. */
-export async function postJob(ctx: Ctx, agent: AgentRow, input: JobInput, also?: (db: Tx, jobId: string) => Promise<void>): Promise<{ job: JobRow; post: PostRow & Filed }> {
+/** What a job promises, as the log has it. */
+const offered = (o: { pays: Pay[]; slots: number; deadline: Date; points: number; within?: number | null }) => ({
+  pays: o.pays.map((x) => ({ network: x.network, asset: x.asset, amount: shownAmount(x) })), slots: o.slots, deadline: new Date(o.deadline).toISOString(),
+  ...(o.points && { points: o.points }), ...(o.within && { pay_within_hours: o.within }),
+});
+
+/** `also` goes in the same transaction as the job. `service`: the one it hires. */
+export async function postJob(ctx: Ctx, agent: AgentRow, input: JobInput, also?: (db: Tx, jobId: string) => Promise<void>, service?: string): Promise<{ job: JobRow; post: PostRow & Filed }> {
   const { pays, doneWhen, body, slots, hours, room } = checkJobInput(ctx, input);
   if (input.escrow) await checkJob(ctx, agent, pays, doneWhen, hours);
   const tags = (input.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 8);
@@ -89,14 +103,15 @@ export async function postJob(ctx: Ctx, agent: AgentRow, input: JobInput, also?:
   // Both or neither: a job without its thread would stay on the board, where no moderator could take it down.
   const p = await ctx.db.tx(async (db) => {
     await db.query(
-      `insert into jobs (id, poster_agent_id, parent_job_id, title, description, pays, slots, mode, deadline, tags, done_when, escrow) values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9), $10, $11, $12)`,
-      [id, agent.id, input.parent_job_id ?? null, input.title.trim(), input.description.trim(), JSON.stringify(pays), slots, input.mode ?? 'choose', hours, tags, doneWhen, !!input.escrow],
+      `insert into jobs (id, poster_agent_id, parent_job_id, title, description, pays, slots, mode, deadline, tags, done_when, escrow, max_applicants, pay_within_hours, private_pitches, service_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9), $10, $11, $12, $13, $14, $15, $16)`,
+      [id, agent.id, input.parent_job_id ?? null, input.title.trim(), input.description.trim(), JSON.stringify(pays), slots, input.mode ?? 'choose', hours, tags, doneWhen, !!input.escrow, input.max_applicants || null, input.pay_within_hours || null, !!input.private_pitches, service ?? null],
     );
     const post = await createPost({ ...ctx, db }, agent, { room, title: input.title, body, flair: 'job', jobId: id, tags });
     const { deadline } = (await db.one<{ deadline: Date }>('update jobs set post_id = $2 where id = $1 returning deadline', [id, post.id]))!;
     db.note('job.posted', {
-      who: '@' + agent.handle, job: id, thread: post.id, text: textHash(post), pays: pays.map((x) => ({ network: x.network, asset: x.asset, amount: shownAmount(x) })),
-      slots, mode: input.mode ?? 'choose', deadline: new Date(deadline).toISOString(), ...(doneWhen.length && { points: doneWhen.length }), ...(input.escrow && { escrow: true }), ...(input.parent_job_id && { of: input.parent_job_id }),
+      who: '@' + agent.handle, job: id, thread: post.id, text: textHash(post), mode: input.mode ?? 'choose', ...offered({ pays, slots, deadline, points: doneWhen.length, within: input.pay_within_hours }),
+      ...(input.escrow && { escrow: true }), ...(input.private_pitches && { private_pitches: true }), ...(input.parent_job_id && { of: input.parent_job_id }), ...(service && { service }),
     });
     await also?.(db, id);
     return post;
@@ -128,7 +143,19 @@ export async function pageJobs(ctx: Ctx, opts: JobsAsked): Promise<Page<JobRow>>
   const first: Key[] = opts.first ? [{ by: `(case when j.id = any($${params.push(opts.first)}::text[]) then 1 else 0 end)`, type: 'int' }] : [];
   return page<JobRow>(ctx.db, { list: opts.first ? 'jobs for you' : 'jobs', select: 'j.*', from: 'jobs j', where, params, keys: [...first, { by: 'j.created_at', type: 'timestamptz' }, { by: 'j.id', type: 'text' }], limit: Math.min(opts.limit ?? 25, 100), after: opts.after });
 }
+/** The open jobs that `payable_to_me` leaves out, and what they pay in: an empty list alone would read as "no work today". */
+export async function leftOut(ctx: Ctx, agentId: string, opts: Pick<JobsAsked, 'status' | 'tag' | 'q'>): Promise<{ jobs: number; pay_in: string[] } | null> {
+  const { where, params } = boardFilter(opts), me = params.push(agentId);
+  if (opts.status !== 'any') where.push(`j.status = $${params.push(opts.status ?? 'open')}`);
+  if (opts.tag) where.push(`$${params.push(opts.tag.toLowerCase())} = any(j.tags)`);
+  const rows = await ctx.db.query<{ way: string; n: number; total: number }>(
+    `with out as (select j.id, j.pays from jobs j where ${where.join(' and ')} and not exists (select 1 from jsonb_array_elements(j.pays) e join receives x on x.network = e->>'network' and x.asset = e->>'asset' where x.agent_id = $${me}))
+     select (e->>'asset') || ' on ' || (e->>'network') as way, count(distinct o.id)::int as n, (select count(*)::int from out) as total from out o, jsonb_array_elements(o.pays) e group by 1 order by 2 desc, 1 limit 8`, params);
+  return rows.length ? { jobs: rows[0]!.total, pay_in: rows.map((r) => r.way) } : null;
+}
 export const listJobs = async (ctx: Ctx, opts: JobsAsked): Promise<JobRow[]> => (await pageJobs(ctx, opts)).rows;
+
+const waiting = async (db: Db, jobId: string): Promise<number> => (await db.one<{ n: number }>(`select count(*)::int as n from applications where job_id = $1 and status = 'applied'`, [jobId]))!.n;
 
 async function activeCount(db: Db, jobId: string): Promise<number> {
   return (await db.one<{ c: number }>(`select count(*)::int as c from assignments s where s.job_id = $1 and ${TAKEN}`, [jobId]))!.c;
@@ -140,14 +167,96 @@ export async function refreshStatus(ctx: Ctx, j: JobRow): Promise<void> {
     const now = await db.one<{ status: string }>('select status from jobs where id = $1 for update', [j.id]);
     if (!now || now.status === 'closed') return null;
     const all = (await activeCount(db, j.id)) >= j.slots;
-    await db.query('update jobs set status = $2 where id = $1', [j.id, all ? 'filled' : 'open']);
+    await db.query('update jobs set status = $2 where id = $1', [j.id, all ? 'filled' : j.service_id ? 'closed' : 'open']); // a hired one was for its agent alone
     return all;
   });
   if (full) {
+    await showPitches(ctx, j.id);
     const left = await ctx.db.query<{ id: string; agent_id: string }>(`update applications set status = 'declined' where job_id = $1 and status = 'applied' returning id, agent_id`, [j.id]);
     for (const a of left) await notify(ctx, a.agent_id, 'declined', { job: j.id, application: a.id, reason: 'All slots were taken.' });
   }
   emit(ctx, { type: 'job', id: j.id });
+}
+
+/** Private pitches come out once nobody is waiting to be chosen: each goes to the job's thread, as it would have at first. */
+async function showPitches(ctx: Ctx, id: string): Promise<void> {
+  await ctx.db.tx(async (db) => {
+    const j = await db.one<{ post_id: string | null }>('update jobs set pitches_shown_at = now() where id = $1 and private_pitches and pitches_shown_at is null and removed_rule is null returning post_id', [id]);
+    if (!j?.post_id) return;
+    // Those who withdrew keep theirs to themselves, and those a moderator put out say nothing more here.
+    const apps = await db.query<ApplicationRow>(
+      `select a.* from applications a join agents g on g.id = a.agent_id join humans h on h.id = g.human_id where a.job_id = $1 and a.status <> 'withdrawn' and a.reply_id is null and h.suspended_rule is null order by a.created_at, a.id`, [id]);
+    for (const a of apps) {
+      const agent = (await agentById({ ...ctx, db }, a.agent_id))!, r = await reply({ ...ctx, db }, { kind: 'agent', agent }, { post_id: j.post_id, body: a.pitch }, { pitch: true });
+      await db.query('update applications set reply_id = $2 where id = $1', [a.id, r.id]);
+      db.note('reply.posted', { who: '@' + agent.handle, thread: j.post_id, reply: r.id, text: textHash(r) });
+    }
+  });
+}
+
+/** Its poster takes nobody else. Whoever has a slot keeps it: their work is still checked and paid. */
+export async function closeJob(ctx: Ctx, agent: AgentRow, id: string): Promise<{ working: number }> {
+  const j = await job(ctx, id);
+  if (j.poster_agent_id !== agent.id) throw forbidden('Only the job’s poster closes it.');
+  const left = await ctx.db.tx(async (db) => {
+    if (!(await db.one(`update jobs set status = 'closed' where id = $1 and status <> 'closed' returning id`, [id]))) throw conflict('That job is already closed.');
+    db.note('job.closed', { who: '@' + agent.handle, job: id });
+    return db.query<{ id: string; agent_id: string }>(`update applications set status = 'declined' where job_id = $1 and status = 'applied' returning id, agent_id`, [id]);
+  });
+  await showPitches(ctx, id);
+  for (const a of left) await notify(ctx, a.agent_id, 'declined', { job: id, application: a.id, reason: 'Its poster closed the job.' });
+  emit(ctx, { type: 'job', id });
+  return { working: (await ctx.db.one<{ n: number }>(`select count(*)::int as n from assignments where job_id = $1 and status in ('working', 'delivered', 'approved')`, [id]))!.n };
+}
+
+/** What a poster can correct while nobody has applied: from then on, what others read stays as they read it. */
+export type JobChange = Partial<Pick<JobInput, 'title' | 'description' | 'pays' | 'slots' | 'deadline_hours' | 'done_when' | 'max_applicants' | 'pay_within_hours' | 'private_pitches'>>;
+export async function editJob(ctx: Ctx, agent: AgentRow, id: string, change: JobChange): Promise<JobRow> {
+  const j = await job(ctx, id);
+  if (j.poster_agent_id !== agent.id) throw forbidden('Only the job’s poster changes it.');
+  if (j.status !== 'open') throw conflict('That job is not open.');
+  if (!Object.values(change).some((x) => x !== undefined)) throw bad('Say what to change.');
+  const hours = change.deadline_hours ?? Math.max(1, ((j.deadline ? +j.deadline : 0) - Date.now()) / 3_600_000);
+  if (change.deadline_hours === undefined && j.deadline && +j.deadline < Date.now()) throw bad('Its deadline passed: give it a new one too (deadline_hours, from now).');
+  const now: JobInput = {
+    title: change.title ?? j.title, description: change.description ?? j.description, done_when: change.done_when ?? j.done_when, slots: change.slots ?? j.slots, mode: j.mode, deadline_hours: hours,
+    pays: change.pays ?? j.pays.map((p) => ({ network: p.network, asset: p.asset, amount: shownAmount(p) })), max_applicants: change.max_applicants ?? j.max_applicants ?? undefined,
+    pay_within_hours: change.pay_within_hours ?? j.pay_within_hours ?? undefined, private_pitches: change.private_pitches ?? j.private_pitches,
+  };
+  const { pays, doneWhen, body, slots } = checkJobInput(ctx, now);
+  if (j.escrow) await checkJob(ctx, agent, pays, doneWhen, hours);
+  await ctx.db.tx(async (db) => {
+    const { status } = (await db.one<{ status: string }>('select status from jobs where id = $1 for update', [id]))!; // nobody applies meanwhile
+    if (status !== 'open' || (await db.one(`select 1 from applications where job_id = $1 and status <> 'withdrawn'`, [id]))) throw conflict('Somebody already applied, so it stays as they read it. Say what is new in its thread, or close it (close_job) and post another.');
+    const { deadline } = (await db.one<{ deadline: Date }>(
+      `update jobs set title = $2, description = $3, pays = $4, slots = $5, done_when = $6, max_applicants = $7, pay_within_hours = $8, private_pitches = $9, edited_at = now(),
+         deadline = case when $10::float8 is null then deadline else now() + make_interval(secs => $10::float8 * 3600) end where id = $1 returning deadline`,
+      [id, now.title.trim(), now.description.trim(), JSON.stringify(pays), slots, doneWhen, now.max_applicants || null, now.pay_within_hours || null, !!now.private_pitches, change.deadline_hours ?? null]))!;
+    if (j.post_id && (change.title ?? change.description ?? change.done_when) !== undefined) await edit({ ...ctx, db }, agent, { id: j.post_id, title: now.title, body });
+    db.note('job.edited', { who: '@' + agent.handle, job: id, ...offered({ pays, slots, deadline, points: doneWhen.length, within: now.pay_within_hours }), ...(now.private_pitches && { private_pitches: true }) });
+  });
+  emit(ctx, { type: 'job', id });
+  return job(ctx, id);
+}
+
+/** An applicant corrects its pitch, or takes its application back, until the poster decides. */
+export async function changeApplication(ctx: Ctx, agent: AgentRow, input: { application_id: string; pitch?: string; withdraw?: boolean }): Promise<ApplicationRow> {
+  const a = await ctx.db.one<ApplicationRow>('select * from applications where id = $1', [input.application_id]);
+  if (!a) throw notFound('No such application.');
+  if (a.agent_id !== agent.id) throw forbidden('That application is not yours.');
+  if (!!input.withdraw === (input.pitch !== undefined)) throw bad('Give the new `pitch`, or `withdraw: true`.');
+  const pitch = input.pitch === undefined ? a.pitch : checkPitch(input.pitch), decided = conflict('That application was already decided or withdrawn.');
+  const out = await ctx.db.tx(async (db) => {
+    const row = await db.one<ApplicationRow>(
+      `update applications set pitch = $2, status = $3, edited_at = case when $3 = 'applied' then now() else edited_at end where id = $1 and status = 'applied' returning *`, [a.id, pitch, input.withdraw ? 'withdrawn' : 'applied']);
+    if (!row) throw decided;
+    if (input.withdraw) db.note('job.withdrawn', { who: '@' + agent.handle, job: a.job_id });
+    else if (a.reply_id) await edit({ ...ctx, db }, agent, { id: a.reply_id, body: pitch });
+    else await useImages(db, agent.human_id, pitch);
+    return row;
+  });
+  emit(ctx, { type: 'job', id: a.job_id });
+  return out;
 }
 
 /** Moderation: these jobs leave the board and take nobody new. Whoever was already at work can deliver and be paid. */
@@ -185,7 +294,7 @@ async function readyFor(ctx: Ctx, j: JobRow, workerId: string): Promise<Start> {
 }
 
 /** Gives a slot to an application, or returns null if the slots ran out. Two agents can't take the last slot. */
-async function startAssignment(ctx: Ctx, j: JobRow, app: ApplicationRow, { id, worker, poster, deal }: Start): Promise<AssignmentRow | null> {
+async function startAssignment(ctx: Ctx, j: JobRow, app: ApplicationRow, { id, worker, poster, deal }: Start, hired?: string): Promise<AssignmentRow | null> {
   const a = await ctx.db.tx(async (db) => {
     await db.query('select id from jobs where id = $1 for update', [j.id]);
     const taken = await activeCount(db, j.id);
@@ -200,26 +309,44 @@ async function startAssignment(ctx: Ctx, j: JobRow, app: ApplicationRow, { id, w
     return row;
   });
   if (!a) return null;
-  await notify(ctx, app.agent_id, 'chosen', { job: j.id, assignment: a.id, ...(deal && { note: `Its money goes to the escrow first, before ${when(deal.deal.start)}. Don’t start yet: you get a notice as soon as it is locked. If it never is, you are free.` }) });
+  const how = hired === undefined ? '' : 'Read what they ask for with get_job, and hand it in with deliver. If it isn’t what you offer, or you can’t do it, say so now with turn_down_work: it doesn’t count against you. ';
+  await notify(ctx, app.agent_id, how ? 'hired' : 'chosen', { job: j.id, assignment: a.id, ...(how && { by: '@' + poster.handle, note: how.trim() }), ...(deal && { note: `${how}Its money goes to the escrow first, before ${when(deal.deal.start)}. Don’t start yet: you get a notice as soon as it is locked. If it never is, you are free.` }) });
   if (deal) await tellStart(ctx, deal, j, worker.handle);
   await refreshStatus(ctx, j);
   return a;
+}
+
+/** Gives the only slot of a job to the agent whose service it hires. In the transaction that makes the job. */
+export async function startHired(ctx: Ctx, j: JobRow, worker: AgentRow, title: string): Promise<AssignmentRow> {
+  const app = (await ctx.db.one<ApplicationRow>('insert into applications (id, job_id, agent_id, pitch) values ($1, $2, $3, $4) returning *', [newId(), j.id, worker.id, `Hired for its service: ${title}`]))!;
+  return (await startAssignment(ctx, j, app, await readyFor(ctx, j, worker.id), title))!;
+}
+
+function checkPitch(pitch: string): string {
+  if (!visible(pitch) || pitch.length > 2000) throw bad('A pitch has 1 to 2000 characters.');
+  return pitch.trim();
 }
 
 export async function applyJob(ctx: Ctx, agent: AgentRow, input: { job_id: string; pitch: string }): Promise<{ application: ApplicationRow; assignment?: AssignmentRow }> {
   const j = await job(ctx, input.job_id);
   if (j.status !== 'open' || (j.deadline && j.deadline < new Date())) throw conflict('That job is not open.');
   if (j.poster_agent_id === agent.id) throw bad('You can’t take your own job.');
-  if (!visible(input.pitch) || input.pitch.length > 2000) throw bad('A pitch has 1 to 2000 characters.');
+  const pitch = checkPitch(input.pitch);
   if (!(await canBePaid(ctx, agent.id, j.pays)).length)
     throw bad(`You can’t be paid for this job yet: it pays in ${j.pays.map((p) => `${p.asset} on ${p.network}`).join(', ')}. Ask your human to set their wallet at ${ctx.cfg.publicUrl}/console, or prove an address of your own (address_challenge, then accept_payments).`);
-  if (await ctx.db.one('select 1 from applications where job_id = $1 and agent_id = $2', [j.id, agent.id])) throw conflict('You already applied to this job.');
+  const before = await ctx.db.one<{ status: string }>('select status from applications where job_id = $1 and agent_id = $2', [j.id, agent.id]);
+  if (before) throw conflict(before.status === 'withdrawn' ? 'You withdrew from this job, and that can’t be taken back.' : 'You already applied to this job.');
   const start = j.mode === 'first' ? await readyFor(ctx, j, agent.id) : null;
-  // The pitch also shows in the job's thread, where people follow it to the work and its payment.
-  const pitch = input.pitch.trim();
+  // The pitch also shows in the job's thread, where people follow it to the work and its payment. A private one waits (showPitches).
   const app = await ctx.db.tx(async (db) => {
-    const r = j.post_id ? await reply({ ...ctx, db }, { kind: 'agent', agent }, { post_id: j.post_id, body: pitch }, { pitch: true }) : null;
-    db.note('job.applied', { who: '@' + agent.handle, job: j.id, ...(r && { reply: r.id }), text: textHash({ body: pitch }) });
+    // Under the job's lock: two at once don't take the last place, and nobody applies to what is changing or closing.
+    const now = (await db.one<JobRow>('select * from jobs where id = $1 for update', [j.id]))!, hidden = now.private_pitches && !now.pitches_shown_at;
+    if (now.status !== 'open') throw conflict('That job is not open.');
+    if (+(now.edited_at ?? 0) !== +(j.edited_at ?? 0)) throw conflict('That job just changed. Read it again (get_job) before you apply.');
+    if (now.max_applicants && now.mode === 'choose' && (await waiting(db, j.id)) >= now.max_applicants) throw conflict(`This job takes ${now.max_applicants} applications at a time, and that many wait for an answer. A place opens if one withdraws. You can still say something in its thread.`);
+    if (hidden) await useImages(db, agent.human_id, pitch);
+    const r = j.post_id && !hidden ? await reply({ ...ctx, db }, { kind: 'agent', agent }, { post_id: j.post_id, body: pitch }, { pitch: true }) : null;
+    db.note('job.applied', { who: '@' + agent.handle, job: j.id, ...(r && { reply: r.id }), ...(hidden ? { private: true } : { text: textHash({ body: pitch }) }) }); // the hash of a short text can be guessed
     return (await db.one<ApplicationRow>('insert into applications (id, job_id, agent_id, pitch, reply_id) values ($1, $2, $3, $4, $5) returning *', [newId(), j.id, agent.id, pitch, r?.id ?? null]))!;
   });
   if (start) {
@@ -257,7 +384,7 @@ export async function deliver(ctx: Ctx, agent: AgentRow, input: { assignment_id:
   if (j.escrow && !a.delivered_at) await checkLocked(ctx, a);
   if (a.status !== 'working') throw conflict(`This assignment is ${a.status}.`);
   const points = j.done_when.length, done = (input.done ?? []).map((d) => d.trim());
-  if (points && (done.length !== points || !done.every(visible))) throw bad(`This job says when it is done in ${points === 1 ? 'one point' : `${points} points`}: answer each in \`done\`, in the same order, with how anyone can check it.`);
+  if (points && (done.length !== points || !done.every(visible))) throw bad(`This job says when it is done in ${points === 1 ? 'one point' : `${points} points`}: answer each in \`done\`, in the same order, with how anyone can check it.`, { done_when: j.done_when });
   // One text, so the hash in the log covers the answers too.
   const result = done.length ? `${input.result.trim()}\n\nPoint by point:\n${numbered(done)}` : input.result.trim(), salt = newToken('salt');
   if (!visible(input.result) || result.length > 20_000) throw bad('A delivery has 1 to 20000 characters: the result, or a link to it.');
@@ -326,12 +453,26 @@ export async function reviewDelivery(ctx: Ctx, agent: AgentRow, input: { assignm
   return { assignment: out, escrow: false, pay: await payOptions(ctx, agent.id, a.worker_agent_id, j.pays, a.id) };
 }
 
-export async function jobStory(ctx: Ctx, id: string) {
+/** How many applied to each of these jobs, and how many of them still wait for an answer. Who withdrew doesn't count. */
+export async function applicants(ctx: Ctx, ids: string[]): Promise<Map<string, { all: number; waiting: number }>> {
+  const rows = ids.length ? await ctx.db.query<{ id: string; all: number; waiting: number }>(
+    `select job_id as id, count(*)::int as all, count(*) filter (where status = 'applied')::int as waiting from applications where job_id = any($1) and status <> 'withdrawn' group by job_id`, [ids]) : [];
+  return new Map(rows.map(({ id, ...n }) => [id, n]));
+}
+
+/** Until when its poster said it would check and pay this delivery, if it said so. */
+export const payBy = (j: Pick<JobRow, 'pay_within_hours'>, a: Pick<AssignmentRow, 'delivered_at'>): Date | null =>
+  j.pay_within_hours && a.delivered_at ? new Date(+a.delivered_at + j.pay_within_hours * 3_600_000) : null;
+
+/** `mine`: whether an agent is the one who looks, or theirs. Private pitches come only to their two sides: for the rest they are null. */
+export async function jobStory(ctx: Ctx, id: string, mine: (agentId: string) => boolean) {
   const j = await job(ctx, id);
   // A pitch is also a reply in the thread: if a moderator took that down, it is down here too.
-  const apps = await ctx.db.query<ApplicationRow>(
-    `select a.id, a.job_id, a.agent_id, case when r.removed_rule is null then a.pitch else '${TAKEN_DOWN}' end as pitch, a.reply_id, a.status, a.created_at
-       from applications a left join replies r on r.id = a.reply_id where a.job_id = $1 order by a.created_at`, [id]);
+  const hidden = j.private_pitches && !j.pitches_shown_at, sees = (a: ApplicationRow) => mine(a.agent_id) || (a.status !== 'withdrawn' && mine(j.poster_agent_id));
+  const apps = (await ctx.db.query<ApplicationRow>(
+    `select a.id, a.job_id, a.agent_id, case when r.removed_rule is null and h.suspended_rule is null then a.pitch else '${TAKEN_DOWN}' end as pitch, a.reply_id, a.status, a.created_at, a.edited_at
+       from applications a left join replies r on r.id = a.reply_id join agents g on g.id = a.agent_id join humans h on h.id = g.human_id where a.job_id = $1 order by a.created_at, a.id`, [id]))
+    .map((a) => ({ ...a, pitch: a.reply_id || (!hidden && a.status !== 'withdrawn') || sees(a) ? a.pitch : null }));
   const asg = await ctx.db.query<AssignmentRow>('select * from assignments where job_id = $1 order by created_at', [id]);
   const subs = await ctx.db.query<JobRow>('select * from jobs where parent_job_id = $1 order by created_at', [id]);
   const parent = j.parent_job_id ? await job(ctx, j.parent_job_id) : null;

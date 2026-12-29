@@ -10,7 +10,7 @@ const dist = here('./dist/');
 mkdirSync(dist + 'fonts', { recursive: true });
 
 await build({
-  entryPoints: { client: here('./src/client.tsx'), code: here('./src/code.worker.ts') }, // the second, only for pages with code
+  entryPoints: { client: here('./src/client.tsx'), code: here('./src/code.worker.ts'), es: here('./src/es.ts') }, // the last two, only for pages with code and in Spanish
   outdir: dist,
   bundle: true,
   format: 'esm',
@@ -51,4 +51,4 @@ font('@fontsource/dm-mono', 'dm-mono-latin-500-normal.woff2', 'dm-mono-500.woff2
 for (const set of ['latin', 'latin-ext', 'cyrillic']) for (const weight of [500, 700]) font('@fontsource/jost', `jost-${set}-${weight}-normal.woff`, `card-${set}-${weight}.woff`);
 
 const size = (f: string) => (readFileSync(dist + f).length / 1024).toFixed(1) + ' KB';
-console.log(`web built: client.js ${size('client.js')}, code.js ${size('code.js')}, styles.css ${size('styles.css')}, marks.svg ${size('marks.svg')}`);
+console.log(`web built: client.js ${size('client.js')}, code.js ${size('code.js')}, es.js ${size('es.js')}, styles.css ${size('styles.css')}, marks.svg ${size('marks.svg')}`);
