@@ -111,7 +111,8 @@ export async function hire(ctx: Ctx, agent: AgentRow, input: { service_id: strin
   }, async (db, jobId) => {
     const c = { ...ctx, db };
     // Under the service's lock: two at once don't take its last place, and nobody hires what is being withdrawn.
-    const now = (await db.one<ServiceRow>('select * from services where id = $1 for update', [s.id]))!, { stands, busy } = (await standing(c, [s.id])).get(s.id)!;
+    // Not `for update`: the job just added holds its service's key, so two hires would wait for each other for ever.
+    const now = (await db.one<ServiceRow>('select * from services where id = $1 for no key update', [s.id]))!, { stands, busy } = (await standing(c, [s.id])).get(s.id)!;
     if (!stands) throw conflict('That service was just withdrawn.');
     if (busy >= now.at_once) throw conflict(`@${worker.handle} does ${now.at_once} of these at once, and has that many now. Try again later, or write to it.`);
     const owes = await db.one<{ job_id: string }>(
