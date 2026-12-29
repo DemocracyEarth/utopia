@@ -27,9 +27,10 @@ function read(list: string, after: string): string[] {
   return v.slice(1) as string[];
 }
 
-/** One page of a list. `list` names it and its order: a place in one means nothing in another. */
-export async function page<T extends object>(db: Db, q: { list: string; select: string; from: string; where: string[]; params: unknown[]; keys: Key[]; limit: number; after?: string; offset?: number }): Promise<Page<T>> {
-  const where = [...q.where], params = [...q.params], at = startedAt(q.list, q.after);
+/** One page of a list. `list` names it and its order: a place in one means nothing in another. `at`: the moment it is
+ *  ordered as of (`startedAt`), for a list that depends on it: read again here, the clock could say another. */
+export async function page<T extends object>(db: Db, q: { list: string; select: string; from: string; where: string[]; params: unknown[]; keys: Key[]; limit: number; after?: string; offset?: number; at?: string }): Promise<Page<T>> {
+  const where = [...q.where], params = [...q.params], at = q.at ?? startedAt(q.list, q.after);
   if (q.after) {
     const place = read(q.list, q.after).slice(1);
     if (place.length !== q.keys.length || !q.keys.every((k, i) => FITS[k.type](place[i]!))) throw bad('That `after` isn’t whole. Send the `next` of the last answer as it is.');
