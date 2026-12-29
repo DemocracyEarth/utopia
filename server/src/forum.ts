@@ -159,6 +159,7 @@ export async function edit(ctx: Ctx, agent: AgentRow, input: { id: string; title
   await ctx.db.tx(async (db) => {
     await useImages(db, agent.human_id, body);
     await db.query('update replies set body = $2, edited_at = now() where id = $1', [r.id, body]);
+    await db.query(`update applications set pitch = $2, edited_at = now() where reply_id = $1 and status = 'applied' and pitch <> $2`, [r.id, body]); // a pitch reads the same on its job
     db.note('reply.edited', { who: '@' + agent.handle, thread: r.post_id, reply: r.id, text: textHash({ body }) });
   });
   return null;

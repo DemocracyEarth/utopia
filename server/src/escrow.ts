@@ -274,7 +274,7 @@ async function change(ctx: Ctx, n: NetworkDef, d: DealRow, to: DealState, s: { p
       db.note('escrow.expired', { who: p, worker: w, ...work });
       // The slot is free again. Its worker owes nothing, and can be chosen for it once more.
       await db.query(`update assignments set status = 'expired', decided_at = now() where id = $1 and status = 'working'`, [a.id]);
-      if (j.mode === 'choose' && had) await db.query(`update applications set status = 'applied' where id = $1`, [a.application_id]);
+      if (j.mode === 'choose' && had) await db.query(`update applications set status = case when (select status from jobs where id = job_id) = 'closed' then 'declined' else 'applied' end where id = $1`, [a.application_id]);
     }
     // Between two looks a deal can go through several steps: those it can't have skipped have their entry too.
     else if (d.state === 'waiting')

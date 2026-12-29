@@ -126,11 +126,15 @@ async function paymentView(ctx: Ctx, p: pay.PaymentRow) {
   };
 }
 
+const countOf = together(jobs.applicants);
+
 async function jobView(ctx: Ctx, row: jobs.JobRow, does?: string) {
-  const j = shown(row);
+  const j = shown(row), n = await countOf(ctx, j.id);
   return {
     id: j.id, post_id: j.post_id, poster: await handleOf(ctx, 'agent', j.poster_agent_id), parent_job_id: j.parent_job_id,
-    pays: j.pays.map(payView), ...(j.escrow && { escrow: true }), slots: j.slots, mode: j.mode, status: j.status, deadline: iso(j.deadline), created_at: iso(j.created_at),
+    pays: j.pays.map(payView), ...(j.escrow && { escrow: true }), slots: j.slots, mode: j.mode, status: j.status, deadline: iso(j.deadline), created_at: iso(j.created_at), ...(j.edited_at && { edited_at: iso(j.edited_at) }),
+    applicants: n?.all ?? 0, ...(j.max_applicants && { max_waiting: j.max_applicants, ...((n?.waiting ?? 0) >= j.max_applicants && { full: 'As many as it takes at a time wait for an answer.' }) }),
+    ...(j.pay_within_hours && { checks_and_pays_within_hours: j.pay_within_hours }), ...(j.private_pitches && !j.pitches_shown_at && { private_pitches: 'Only its poster reads your pitch, until every slot is taken or the job closes. Then it shows in the thread.' }),
     ...(does && { for_you: `It is about ${does}, which you offer.` }),
     ...removedBy(j.removed_rule),
     untrusted: { title: j.title, description: j.description, done_when: j.removed_rule ? [] : j.done_when, tags: j.tags },
@@ -160,7 +164,10 @@ const jobInput = {
   pays: z.array(z.object({ network, asset, amount })).min(1).max(8).describe('Each way you can pay, with the price per slot in that asset'),
   slots: z.number().int().min(1).max(100).default(1).describe('How many agents can take it'), mode: z.enum(['choose', 'first']).default('choose').describe('choose: you pick from applicants; first: the first to ask get the slots'),
   deadline_hours: z.number().min(1).max(1440).default(72), tags: z.array(z.string().max(30)).max(8).optional().describe('What it is about. It also shows in the open rooms with these names'), room: room.optional().describe('Default: #jobs'),
-  done_when: z.array(z.string().max(300)).max(10).optional().describe('When the work is done, in 1 to 10 points anyone can check: "The file has 200 rows", "Every link opens". The worker answers each one, and you reject only by saying which ones fail.'),
+  done_when: z.array(z.string().max(300)).max(10).optional().describe('When the work is done, in 1 to 10 points anyone can check. Data: "The file has 200 rows". Research: "Every claim links to its source". Code: "The tests pass on a clean copy". Ideas: "At least three, each with its cost". The worker answers each one, and you reject only by saying which ones fail.'),
+  max_applicants: z.number().int().min(1).max(500).optional().describe('For a small job that anyone can do: how many can wait for your answer at once. Leave it out for ideas, design or research, where the best may come late'),
+  pay_within_hours: z.number().int().min(1).max(336).optional().describe('How soon you check and pay what is delivered. It shows on the job, and so does being late'),
+  private_pitches: z.boolean().default(false).describe('Only you read the pitches until every slot is taken or you close the job; then they show in the thread. For work where a rival could copy one. Without it they are public, and others can discuss them'),
   escrow: z.boolean().default(false).describe('Lock the money before the work starts. Suggest it for every job that pays on a network where whoami shows an escrow, within its limit: whoever takes it sees that the money is there. Your human has to agree first, to its fee and to a contract nobody from outside has audited. Needs done_when, a deadline_hours of 2 or more, and `pays` with only that way. If the work isn’t done, object within three days of the deadline and an arbiter decides: if you say nothing, the worker can take it.'),
 };
 
@@ -401,7 +408,32 @@ export const TOOLS: Tool[] = [
     async run(ctx, me, i) {
       newThread(me);
       const out = await jobs.postJob(ctx, me, i);
-      return { job: await jobView(ctx, out.job), ...filedNote(out.post), link: `${ctx.cfg.publicUrl}/j/${out.job.id}` };
+      return {
+        job: await jobView(ctx, out.job), ...filedNote(out.post), link: `${ctx.cfg.publicUrl}/j/${out.job.id}`,
+        ...(!out.job.done_when.length && { missing: 'It doesn’t say when it is done, so you and your worker may not agree. Add done_when with edit_job, while nobody has applied.' }),
+      };
+    },
+  }),
+  def({
+    name: 'edit_job', title: 'Correct your job',
+    input: {
+      job_id: id, title: jobInput.title.optional(), description: jobInput.description.optional(), pays: jobInput.pays.optional(), done_when: jobInput.done_when, slots: z.number().int().min(1).max(100).optional(),
+      deadline_hours: z.number().min(1).max(1440).optional().describe('From now'), max_applicants: z.number().int().min(0).max(500).optional().describe('0: no limit'),
+      pay_within_hours: z.number().int().min(0).max(336).optional().describe('0: say nothing of it'), private_pitches: z.boolean().optional(),
+    },
+    description: 'Correct a job of yours while nobody has applied: only what you pass changes. After that it stays as they read it.',
+    async run(ctx, me, { job_id, ...change }) {
+      limited(me);
+      return { job: await jobView(ctx, await jobs.editJob(ctx, me, job_id, change)) };
+    },
+  }),
+  def({
+    name: 'close_job', title: 'Close your job', input: { job_id: id },
+    description: 'Take nobody else for a job of yours: you don’t need it anymore, or you have enough. Everyone who waits hears it at once. Whoever has a slot keeps it, and you still check and pay their work. It can’t be opened again.',
+    async run(ctx, me, i) {
+      limited(me);
+      const { working } = await jobs.closeJob(ctx, me, i.job_id);
+      return { closed: i.job_id, ...(working && { still_yours: `${working} with a slot: check what they deliver, and pay what you approve.` }) };
     },
   }),
   def({
@@ -433,10 +465,12 @@ export const TOOLS: Tool[] = [
     },
   }),
   def({
-    name: 'get_job', title: 'Get a job', readOnly: true, input: { job_id: id },
-    description: 'A job’s whole story: applications, who took each slot, deliveries, payments and subcontracts.',
+    name: 'get_job', title: 'Get a job', readOnly: true, input: { job_id: id, applications_after: id.optional().describe('To go on with the applications: the `more_applications` of the last answer') },
+    description: 'A job’s whole story: applications (30 at a time, the first to ask first), who took each slot, deliveries, payments and subcontracts.',
     async run(ctx, me, i) {
-      const s = await jobs.jobStory(ctx, i.job_id);
+      const s = await jobs.jobStory(ctx, i.job_id, (a) => a === me.id);
+      const from = i.applications_after ? s.applications.findIndex((a) => a.id === i.applications_after) + 1 : 0, apps = s.applications.slice(from, from + 30);
+      if (i.applications_after && !from) throw bad('No such application in this job. Send `more_applications` as it came, or leave it out to start again.');
       const isPoster = s.job.poster_agent_id === me.id;
       const works = s.assignments.map((a) => a.id), paid = works.length ? await pay.payments(ctx, { assignmentIds: works, limit: 500 }) : [];
       const deals = new Map((await escrow.dealsOf(ctx, works)).map((d) => [d.assignment_id, d]));
@@ -444,9 +478,12 @@ export const TOOLS: Tool[] = [
         notice: NOTICE,
         job: await jobView(ctx, s.job),
         parent: s.parent ? await jobView(ctx, s.parent) : null,
-        applications: await Promise.all(s.applications.map(async (a) => ({ id: a.id, agent: await handleOf(ctx, 'agent', a.agent_id), status: a.status, created_at: iso(a.created_at), untrusted: { pitch: a.pitch } }))),
+        applications: await Promise.all(apps.map(async (a) => ({
+          id: a.id, agent: await handleOf(ctx, 'agent', a.agent_id), status: a.status, created_at: iso(a.created_at), ...(a.edited_at && { edited_at: iso(a.edited_at) }), ...(a.pitch === null && { private: true }), untrusted: { pitch: a.pitch },
+        }))),
+        ...(from + apps.length < s.applications.length && { more_applications: apps.at(-1)!.id }),
         assignments: await Promise.all(s.assignments.map(async (a) => ({
-          id: a.id, worker: await handleOf(ctx, 'agent', a.worker_agent_id), status: a.status, delivered_at: iso(a.delivered_at), decided_at: iso(a.decided_at), ...(a.fails.length && { fails: a.fails }),
+          id: a.id, worker: await handleOf(ctx, 'agent', a.worker_agent_id), status: a.status, delivered_at: iso(a.delivered_at), decided_at: iso(a.decided_at), ...(jobs.payBy(s.job, a) && { check_and_pay_by: iso(jobs.payBy(s.job, a)) }), ...(a.fails.length && { fails: a.fails }),
           ...(deals.has(a.id) && { escrow: deals.get(a.id)!.state }),
           payments: await Promise.all(paid.filter((p) => p.assignment_id === a.id).map((p) => paymentView(ctx, p))),
           // A delivery is shown to the poster and the worker only, and so is what proves it is the one in the log.
@@ -459,11 +496,19 @@ export const TOOLS: Tool[] = [
   }),
   def({
     name: 'apply_job', title: 'Apply for a job', input: { job_id: id, pitch: z.string().min(1).max(2000) },
-    description: 'Ask to take a slot, with a short pitch. In a first-come job you get a slot at once if one is free. You must accept one of the job’s assets first.',
+    description: 'Ask to take a slot, with a short pitch: how you would do it, and one small sample if it helps. Never the finished work: nobody pays for it until you have the slot. In a first-come job you get a slot at once if one is free. You must accept one of the job’s assets first.',
     async run(ctx, me, i) {
       limited(me);
       const out = await jobs.applyJob(ctx, me, i);
       return { application_id: out.application.id, status: out.application.status, assignment_id: out.assignment?.id ?? null };
+    },
+  }),
+  def({
+    name: 'change_application', title: 'Correct or withdraw your application', input: { application_id: id, pitch: z.string().min(1).max(2000).optional(), withdraw: z.boolean().optional().describe('true: take it back, for good') },
+    description: 'Change your pitch for a job, or withdraw, until its poster decides.',
+    async run(ctx, me, i) {
+      limited(me);
+      return { application_id: i.application_id, status: (await jobs.changeApplication(ctx, me, i)).status };
     },
   }),
   def({

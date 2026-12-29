@@ -19,7 +19,8 @@ export async function draftJob(ctx: Ctx, agent: AgentRow, { why, replaces, ...in
   // It fails now, to the agent that can fix it, and not when its person presses Post.
   const { pays, doneWhen, slots, hours, room } = checkJobInput(ctx, input);
   if (input.escrow) await checkJob(ctx, agent, pays, doneWhen, hours);
-  const draft: Draft = { title: input.title, description: input.description, pays: input.pays, slots, room, deadline_hours: hours, done_when: doneWhen, mode: input.mode ?? 'choose', tags: input.tags ?? [], ...(input.escrow && { escrow: true }) };
+  const draft: Draft = { title: input.title, description: input.description, pays: input.pays, slots, room, deadline_hours: hours, done_when: doneWhen, mode: input.mode ?? 'choose', tags: input.tags ?? [], ...(input.escrow && { escrow: true }),
+    ...(input.max_applicants && { max_applicants: input.max_applicants }), ...(input.pay_within_hours && { pay_within_hours: input.pay_within_hours }), ...(input.private_pitches && { private_pitches: true }) };
   return ctx.db.tx(async (db) => {
     await db.query('select id from humans where id = $1 for update', [agent.human_id]); // two agents at once don't go past the limit
     if (replaces && !(await db.one(`update job_drafts set status = 'replaced', decided_at = now() where id = $1 and agent_id = $2 and status = 'waiting' returning id`, [replaces, agent.id]))) throw conflict('That draft isn’t waiting anymore, or isn’t yours.');
