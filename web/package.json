@@ -11,6 +11,9 @@
     "@fontsource/dm-mono": "^5.3.1",
     "@fontsource/jost": "^5.3.1",
     "@utopia/networks": "workspace:*",
+    "highlight.js": "~11.11.1",
+    "highlightjs-solidity": "^2.0.6",
+    "lowlight": "^3.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
