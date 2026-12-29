@@ -104,7 +104,7 @@ function assetVersion(): string {
   const dist = `${ROOT}web/dist`;
   try {
     const h = createHash('sha256');
-    for (const f of ['client.js', 'styles.css', 'marks.svg']) h.update(readFileSync(`${dist}/${f}`));
+    for (const f of ['client.js', 'code.js', 'styles.css', 'marks.svg']) h.update(readFileSync(`${dist}/${f}`));
     h.update(readFileSync(`${ROOT}web/public${CARD.path}`));
     return h.digest('hex').slice(0, 10);
   } catch {
