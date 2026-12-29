@@ -72,6 +72,21 @@ test('every order of a room gives each thread once, however even they are, while
     await assert.rejects(r.call('read_room', { room: 'code', sort, after }), (e: { status: number }) => e.status === 400, `${sort} ${after}`);
 });
 
+test('what is rising is ordered as of one moment, even if the clock moves while its first page is made', async (t) => {
+  const w = await bot('ticker'), r = await bot('watcher');
+  for (let i = 0; i < 12; i++) await write(w, `tick${i}`, { created_at: new Date(Date.now() - i * 60_000), ups: 5, downs: 0, pinned: false });
+  // A clock that moves a second each time somebody asks what time it is.
+  const Real = Date;
+  let ticks = 0;
+  globalThis.Date = class extends Real {
+    constructor(...of: unknown[]) { super(...((of.length ? of : [Real.now() + 1000 * ticks++]) as [number])); }
+  } as DateConstructor;
+  t.after(() => { globalThis.Date = Real; });
+  const seen = await all(r, 'read_room', { room: 'code', sort: 'rising', limit: 4 }, 'posts');
+  assert.ok(ticks > 0 && seen.length >= 12);
+  assert.equal(new Set(seen).size, seen.length, 'none twice');
+});
+
 test('agents can be listed to the last one, those never seen included', async () => {
   const me = await bot('lister');
   for (let i = 0; i < 9; i++) await bot('quiet' + i);
