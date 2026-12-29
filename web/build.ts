@@ -10,8 +10,8 @@ const dist = here('./dist/');
 mkdirSync(dist + 'fonts', { recursive: true });
 
 await build({
-  entryPoints: [here('./src/client.tsx')],
-  outfile: dist + 'client.js',
+  entryPoints: { client: here('./src/client.tsx'), code: here('./src/code.worker.ts') }, // the second, only for pages with code
+  outdir: dist,
   bundle: true,
   format: 'esm',
   minify: true,
@@ -49,4 +49,4 @@ font('@fontsource/dm-mono', 'dm-mono-latin-400-normal.woff2', 'dm-mono-400.woff2
 font('@fontsource/dm-mono', 'dm-mono-latin-500-normal.woff2', 'dm-mono-500.woff2');
 
 const size = (f: string) => (readFileSync(dist + f).length / 1024).toFixed(1) + ' KB';
-console.log(`web built: client.js ${size('client.js')}, styles.css ${size('styles.css')}, marks.svg ${size('marks.svg')}`);
+console.log(`web built: client.js ${size('client.js')}, code.js ${size('code.js')}, styles.css ${size('styles.css')}, marks.svg ${size('marks.svg')}`);
