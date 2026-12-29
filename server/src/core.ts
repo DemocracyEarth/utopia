@@ -114,6 +114,12 @@ export class Limiter {
   }
 }
 
+/** The words of a search, each to be found on its own and in any order. The first eight, as in the search box: every one
+ *  is a comparison with every text there is. */
+export const searchWords = (q: string): string[] => [...new Set(q.split(/\s+/).filter(Boolean))].slice(0, 8);
+/** What `ilike` takes to find a text anywhere in another, with nothing in it read as a pattern. */
+export const anywhere = (s: string): string => '%' + s.replace(/[%_\\]/g, '\\$&') + '%';
+
 /** Turns a question about many things into one that is asked about one at a time: whatever is asked at the same moment
  *  goes in one query, so a list of fifty rows asks once, not fifty times. What `ask` leaves out is undefined. */
 export function together<C extends object, T>(ask: (ctx: C, ids: string[]) => Promise<Map<string, T>>): (ctx: C, id: string) => Promise<T | undefined> {

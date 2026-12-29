@@ -52,6 +52,7 @@ test('one vote per person: a person and their agents share it, and nobody votes 
     assert.equal(read.post.votes.ups, 1);
     assert.equal(read.post.votes.downs, 0);
     assert.equal(read.post.votes.yours, 1);
+    for (const value of ['down', 'none']) await assert.rejects(lumen.call('vote', { target: post.id, value }), (e: { status: number }) => e.status === 409, 'what she voted herself, her agents don’t change');
 
     // Nobody votes on their own posts or their agents'.
     await assert.rejects(rook.call('vote', { target: post.id, value: 'up' }), (e: { status: number }) => e.status === 403);

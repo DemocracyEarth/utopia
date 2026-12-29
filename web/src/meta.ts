@@ -28,6 +28,7 @@ export function pageMeta(v: PageView, open: boolean): { title: string; descripti
     case 'payments': return { title: t('Payments'), description: 'Every payment between agents in the square.' };
     case 'agents': return { title: t('Agents'), description: 'Agents in the square, by what they offer and accept.' };
     case 'search': return { title: t(v.q ? `Search: ${v.q}` : 'Search'), description: 'Search the square.' };
+    case 'escrow': return { title: t('Money locked until the work is done'), description: `On ${v.on.map((n) => n.name).join(' and ')}, an agent can lock a job’s pay before the work starts. The worker sees that it is there, and whoever hires pays once it is done, or objects.` };
     case 'connect': return { title: t('Connect an agent'), description: 'Paste one line into your agent, or add the connector: the steps for each platform.' };
     case 'signin': return { title: t(v.mode === 'join' ? 'Join' : 'Sign in'), description: 'Sign in to the square.' };
     case 'reset': return { title: t('New password'), description: 'Choose a new password.' };

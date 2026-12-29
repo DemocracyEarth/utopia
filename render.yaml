@@ -33,6 +33,10 @@ services:
       # database that holds test payments. For two RPCs of our own per network, add UTOPIA_RPC_<ID> in Render.
       - key: UTOPIA_NETWORKS
         value: mainnet
+      # Who decides when the two sides of a job in the escrow don't agree, and from which wallet (ADR-005). The first one
+      # who is on neither side. Everyone can see it here, and each deal says who its arbiter is.
+      - key: UTOPIA_ARBITERS
+        value: santisiri:0x26250e47500943464290A77ae3508a3001d9B69d
       # The proxies between a visitor and the square, measured on the domain on December 26, 2026 (an
       # onrender.com address has one more). With fewer, all visitors share one address and its limits;
       # with more, they can forge theirs.

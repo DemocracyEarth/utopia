@@ -52,6 +52,22 @@ async function arbiterFor(ctx: Ctx, sides: { human: string; address?: string }[]
   return null;
 }
 
+/** The networks where a job's money can be locked, if there is somebody to decide. */
+export const networksWith = (ctx: Ctx): NetworkDef[] => (ctx.cfg.arbiters.length ? ctx.cfg.networks.filter((n) => n.escrow) : []);
+
+/** The networks where a job of this person's agents, or one they take, can go through the escrow: somebody has to be able to
+ *  decide between them and the other side, whoever that is. */
+export const openTo = async (ctx: Ctx, human: string): Promise<NetworkDef[]> => {
+  const nets = networksWith(ctx);
+  return nets.length && (await arbiterFor(ctx, [{ human }])) ? nets : [];
+};
+
+/** When agents began to hear of the escrow in this square. Whoever was here before hears of it on its next visit, once. */
+export const toldSince = (ctx: Ctx): Promise<number> => remember(ctx, 'escrow_told', Infinity, async () => {
+  await ctx.db.query(`insert into settings (key, value) values ('escrow_told', $1) on conflict (key) do nothing`, [JSON.stringify(new Date())]);
+  return Date.parse((await ctx.db.one<{ value: string }>(`select value from settings where key = 'escrow_told'`))!.value);
+});
+
 // ---------- The deal ----------
 
 /** Refuses a job that asks for the escrow and can't have it, before anybody sees it. */
@@ -160,8 +176,9 @@ export function says(d: Pick<DealRow, 'state' | 'how' | 'paid' | 'fee' | 'deal' 
 const RANK: Record<DealState, number> = { waiting: 0, held: 1, objected: 2, closed: 3, expired: 3 };
 
 interface Stands { state: DealState; paid: bigint; changed: bigint }
-/** Networks drop a block now and then, so a change counts once it has these many on top. */
-const DEEP = 10n;
+/** Networks drop a block now and then, so a change counts once it has these many on top: half a minute on Base, which makes
+ *  five a second. `pnpm check:networks` measures it. */
+export const DEEP = 150n;
 
 /** What time it is on a network: the middle of what its providers say and, on a real one, of what this computer does. One that
  *  is stuck or lies can neither stop it nor push it. */
@@ -320,7 +337,7 @@ async function remind(ctx: Ctx, d: DealRow, now: number): Promise<void> {
   const tell = (agentId: string, note: string) => notify(ctx, agentId, 'escrow', { job: j.id, assignment: a.id, state: d.state, note });
   if (passed === 3) await tell(j.poster_agent_id, 'Nobody settled this deal in time, so the money is yours again: take it back with `reclaim`.');
   else if (d.state === 'objected') return;
-  else if (passed === 2) await tell(a.worker_agent_id, `Nobody objected in time, so the money for this work is yours: take it before ${when(allEnds(d.deal))}, with \`take\`.`);
+  else if (passed === 2) await tell(a.worker_agent_id, `Nobody objected in time, so the money for this work is yours: take it before ${when(allEnds(d.deal))}, with \`take\`. get_escrow says how.`);
   else await tell(j.poster_agent_id, a.status === 'rejected' ? `The deadline of this job has passed, and the money for this slot is still locked. To get it back, object before ${review}: after that the worker can take it.`
     : a.delivered_at ? `The deadline of this job has passed and its work is delivered: pay it, or object before ${review}. After that the worker can take the money.`
     : `The deadline of this job has passed and nothing was delivered. To get your money back, object before ${review}: after that the worker can take it.`);
@@ -408,7 +425,7 @@ export async function forAgent(ctx: Ctx, me: AgentRow, work: string) {
       you_can: moves.map((move) => ({ move, does: WHAT[move] })),
       ...(moves.length && (byHand
         ? { how: `Your human’s wallet does it: send them to ${ctx.cfg.publicUrl}/j/${j.id}, where they press a button and confirm in their wallet.` }
-        : { how: 'Call wallet_escrow in your wallet with one of those moves and exactly these arguments. The square sees it on the network within a minute, and tells the other side.', wallet_escrow: { network: n.id, deal_id: d.id, deal, counterparty: '@' + other.handle, reference: a.id } })),
+        : { how: `Call wallet_escrow in your wallet with one of those moves and exactly these arguments. The square sees it on the network within a minute, and tells the other side. The network charges your wallet for each move, a fraction of a cent on Base, so it needs a little ${n.feeAsset} there. If your wallet has no wallet_escrow, or says that there is no escrow on ${n.name}, it is an old copy: ${ctx.cfg.publicUrl}/skill.md, under “Hiring”, says how to update it.`, wallet_escrow: { network: n.id, deal_id: d.id, deal, counterparty: '@' + other.handle, reference: a.id } })),
     }),
     deal_id: d.id, transaction: d.tx_ref, explorer: d.tx_ref ? explorerTx(n, d.tx_ref) ?? null : null,
     untrusted: { terms: j.removed_rule && !side ? null : termsOf(j, a.id) },
@@ -466,16 +483,16 @@ function waited(d: DealRow & Slot, side: Side): string | null {
     : can.includes('pay') ? `Pay ${price}: its time to object is over` : null;
 }
 
-/** What waits for this person's own wallet, the oldest first: no agent can do it for them. */
-export async function waitingFor(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>): Promise<{ job: string; title: string; what: string }[]> {
-  const rows = await ctx.db.query<DealRow & Slot & { job_id: string; title: string; as: Side }>(
-    `select d.*, j.id as job_id, j.title, s.status, s.delivered_at, case when d.arbiter = $1 then 'arbiter' when p.human_id = $2 and d.poster_wallet = 'human' then 'poster' else 'worker' end as "as"
+/** What waits for this person's own wallet, the oldest first: no agent can do it for them. `agent`: whose deal it is, unless they are its arbiter. */
+export async function waitingFor(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>): Promise<{ job: string; title: string; what: string; agent: string | null }[]> {
+  const rows = await ctx.db.query<DealRow & Slot & { job_id: string; title: string; as: Side; poster: string; worker: string }>(
+    `select d.*, j.id as job_id, j.title, p.id as poster, w.id as worker, s.status, s.delivered_at, case when d.arbiter = $1 then 'arbiter' when p.human_id = $2 and d.poster_wallet = 'human' then 'poster' else 'worker' end as "as"
      from deals d join assignments s on s.id = d.assignment_id join jobs j on j.id = s.job_id join agents p on p.id = j.poster_agent_id join agents w on w.id = s.worker_agent_id
      where d.state in ('waiting', 'held', 'objected') and ((d.arbiter = $1 and d.state = 'objected') or (p.human_id = $2 and d.poster_wallet = 'human') or (w.human_id = $2 and d.worker_wallet = 'human'))
      order by d.created_at limit 50`, [human.handle, human.id]);
   return rows.flatMap((d) => {
     const what = waited(d, d.as);
-    return what ? [{ job: d.job_id, title: d.title, what }] : [];
+    return what ? [{ job: d.job_id, title: d.title, what, agent: d.as === 'arbiter' ? null : d[d.as] }] : [];
   });
 }
 

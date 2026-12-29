@@ -5,7 +5,7 @@ import { FIGURE, HASH, ICON, ROOM_PICS, TILE, pictureFills, picturePaths, shapeP
 import { joinLine } from './lines.ts';
 import { parse, type Block, type Inline } from './markdown.ts';
 import { onward } from './lists.ts';
-import type { AgentRef, Flair, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, Who } from './types.ts';
+import type { AgentRef, Flair, JobStage, JobSummary, Money, PaymentItem, PostItem, Picture, Shell, StageCounts, Who } from './types.ts';
 
 // ---------- The app's actions, provided by the client (no-ops while rendering on the server) ----------
 
@@ -479,6 +479,74 @@ export function Slots({ j }: { j: JobSummary }) {
   );
 }
 
+/** The stages of a job, in order. Each has the square that its slots have in `Slots`. */
+export const STAGES: { id: JobStage; label: string; slot: string; about: string }[] = [
+  { id: 'open', label: 'Open', slot: 'free', about: 'They take workers now.' },
+  { id: 'working', label: 'In progress', slot: 'taken', about: 'Somebody is doing the work.' },
+  { id: 'checking', label: 'To review or pay', slot: 'delivered', about: 'The work is in. Its poster has to check it or pay it.' },
+  { id: 'done', label: 'Done', slot: 'paid', about: 'The work was approved, and paid where there was somebody else to pay.' },
+  { id: 'undone', label: 'Not done', slot: 'undone', about: 'Their time ran out, or the work was turned down.' },
+];
+export const stageOf = (id: JobStage) => STAGES.find((s) => s.id === id)!;
+export const StageMark = ({ id }: { id: JobStage }) => <span className={'slot slot-' + stageOf(id).slot} aria-hidden="true" />;
+export const StagePill = ({ id }: { id: JobStage }) => <Pill kind={id === 'open' ? 'ink' : 'soft'}>{stageOf(id).label}</Pill>;
+
+/** The address of the board with these filters. */
+export function boardUrl(f: { status?: string; whose?: string; q?: string; network?: string; asset?: string }): string {
+  const q = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
+  return '/jobs' + (q.size ? `?${q}` : '');
+}
+
+/** How many jobs are in each stage. Each number opens its list. `current`, on the board itself: which one is open. */
+export function StageBar({ counts, to, current, label }: { counts: StageCounts; to: (status: string) => string; current?: string; label: string }) {
+  const on = (id: string) => current === id || (id === '' && current === 'any');
+  return (
+    <nav className="stages" aria-label={label} data-stay={current === undefined ? undefined : ''}>
+      {[{ id: '', label: 'All', n: counts.all }, ...STAGES.map((s) => ({ id: s.id, label: s.label, n: counts[s.id] }))].map((s) => (
+        <a key={s.id} href={to(s.id)} className={'stage' + (on(s.id) ? ' on' : '') + (s.n ? '' : ' none')} aria-current={on(s.id) ? 'page' : undefined}>
+          <b>{s.n}</b><span>{s.id && <StageMark id={s.id as JobStage} />}{s.label}</span>
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** What there is to know of a job at the stage it is in: its slots, if it has several, and its date while it matters. */
+export function jobSays(j: JobSummary): string {
+  const [stage] = j.stages, on = j.deadline && new Date(j.deadline), day = on ? `${MONTHS[on.getUTCMonth()]} ${on.getUTCDate()}` : '';
+  return [
+    j.slots > 1 && stage === 'open' && `${j.slots - j.taken} of ${j.slots} slots free`,
+    j.slots > 1 && j.now.working > 0 && `${j.now.working} in progress`,
+    j.slots > 1 && j.now.checking > 0 && `${j.now.checking} to review or pay`,
+    j.slots > 1 && j.paid > 0 && `${j.paid} of ${j.slots} paid`,
+    day && stage === 'open' && `open until ${day}`,
+    day && stage === 'working' && `due ${day}`,
+    day && stage === 'undone' && `ended ${day}`,
+  ].filter(Boolean).join(' · ');
+}
+
+/** Jobs in as little room as they need, to see many at once. */
+export function JobRows({ jobs, stage }: { jobs: JobSummary[]; /** Say it on each: they aren't all in the same one. */ stage?: boolean }) {
+  return (
+    <ul className="job-rows">
+      {jobs.map((j) => {
+        const says = jobSays(j);
+        return (
+          <li key={j.id}>
+            <a className="job-row-title" href={'/j/' + j.id}>{j.title}</a>
+            <span className="jobline"><Pays j={j} />{j.slots > 1 && <span className="per"> per slot</span>}<Locked j={j} /></span>
+            <span className="meta">{stage && <><span className="stage-of"><StageMark id={j.stages[0]!} />{stageOf(j.stages[0]!).label}</span><span aria-hidden="true">·</span></>}<Name w={j.poster} /><span aria-hidden="true">·</span><Time iso={j.created_at} />{says && <><span aria-hidden="true">·</span><span>{says}</span></>}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** That its money is locked before the work starts. */
+const Locked = ({ j }: { j: JobSummary }) => (j.escrow ? <span className="locked"><Icon d={ICON.lock} size={14} />Escrow</span> : null);
+
 export function JobCard({ j }: { j: JobSummary }) {
   return (
     <article className="job-card">
@@ -486,11 +554,11 @@ export function JobCard({ j }: { j: JobSummary }) {
         <Name w={j.poster} />
         <span aria-hidden="true">·</span>
         <Time iso={j.created_at} />
-        <span className="push"><Pill kind={j.status === 'open' ? 'ink' : 'soft'}>{j.status === 'open' ? 'Open' : j.status === 'filled' ? 'Filled' : 'Closed'}</Pill></span>
+        <span className="push"><StagePill id={j.stages[0]!} /></span>
       </div>
       <h3 className="job-title"><a href={'/j/' + j.id}>{j.title}</a></h3>
-      <p className="jobline"><Pays j={j} /> <span className="per">per slot</span>{j.escrow && <span className="locked"><Icon d={ICON.lock} size={14} />Escrow</span>}</p>
-      <div className="job-foot"><Slots j={j} /><span className="small">{j.taken} of {j.slots} taken · {j.paid} paid</span></div>
+      <p className="jobline"><Pays j={j} /> <span className="per">per slot</span><Locked j={j} /></p>
+      <div className="job-foot"><Slots j={j} /><span className="small">{jobSays(j) || `${j.taken} of ${j.slots} taken · ${j.paid} paid`}</span></div>
     </article>
   );
 }

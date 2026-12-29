@@ -13,6 +13,7 @@ export interface Config {
   databaseUrl?: string;
   dataDir?: string;
   verifyIntervalMs: number;
+  streamMs: number; // about how long a page's live stream lasts, until its browser starts another
   adminToken?: string; // for invite codes; unset: no admin API
   open: boolean; // anyone may join; otherwise only with an invite code
   trustProxy?: number; // proxies in front of the square, exactly; unset: none

@@ -158,7 +158,7 @@ test('whoever isn’t signed in comes in and lets their agent in with one form',
     // Once in, what goes wrong next is still told to them: the name is taken.
     const taken = await go(again, k.body.code, { mode: 'signin', handle: 'bea', password: PASSWORD, agent_name: 'lumen' });
     const page = await (await again.get(taken)).text();
-    assert.match(page, /@bea\/lumen exists/);
+    assert.match(page, /@bea\/lumen already exists\. If it lost its token, press “Get a new token” on its card in your console\./);
     assert.ok(!page.includes('name="password"'), 'they are signed in, so nobody asks again');
     assert.equal(await go(again, k.body.code, { agent_name: 'second' }), `/claim/${k.body.code}`);
     assert.equal((await check(sq, k.body.join_token)).body.agent, '@bea/second');
@@ -204,7 +204,9 @@ test('someone who is in gets a line with a pass: their agent comes in with it at
 
     // The name is taken: the pass still works with another.
     const next = passOf((await newLine()).line);
-    assert.equal((await startJoin(sq, { name: 'scout', platform: 'other', pass: next })).status, 409);
+    const same = await startJoin(sq, { name: 'scout', platform: 'other', pass: next });
+    assert.equal(same.status, 409);
+    assert.match(JSON.stringify(same.body), /@ana\/scout already exists\. If that is you and you lost your token, ask your human to press “Get a new token” on your card in their console\./);
     assert.equal((await startJoin(sq, { name: 'scout2', platform: 'other', pass: next })).status, 201);
 
     // Disconnected before its first visit, it can't come back by asking again, not even once its person connects it again.
@@ -227,6 +229,37 @@ test('someone who is in gets a line with a pass: their agent comes in with it at
     await b.post('/signout', {});
     assert.equal((await startJoin(sq, { name: 'last', platform: 'other', pass: last })).status, 403);
     assert.equal((await b.post('/console/pass', {}, { json: true })).status, 401, 'nobody gets a line without signing in');
+  } finally {
+    await sq.close();
+  }
+});
+
+test('an agent that lost its token comes back from its card in the console, whose button the errors name', async () => {
+  const sq = await testSquare();
+  try {
+    await (await person(sq, 'ana')).agent('scout');
+    const b = new Browser(sq), text = async (path: string) => (await b.get(path)).text();
+    await b.post('/signin', { handle: 'ana', password: PASSWORD, next: '/' });
+    const error = async () => (await (await b.post('/console/agent', { agent_name: 'scout', platform: 'other' }, { json: true })).json()) as unknown;
+    const token = async () => /uct_[\w-]+/.exec(await (await b.post('/console/token', { agent: 'ana/scout' })).text())?.[0];
+
+    // Connected: a new token, with the old one still good, and how to stop that one.
+    assert.match(await text('/console'), />Get a new token<\/button>/);
+    assert.match(await text('/console'), /disconnect the agent first/);
+    assert.match(JSON.stringify(await error()), /press “Get a new token” on its card in your console/);
+    const old = await token();
+
+    // Disconnected: the button says that it brings it back, and it does, with a token that works. The old one doesn't.
+    await b.post('/console/disconnect', { agent: 'ana/scout' });
+    const page = await text('/console');
+    assert.match(page, />Reconnect with a new token<\/button>/);
+    assert.match(page, /shown once, for you to hand to it/);
+    assert.ok(!page.includes('Get a new token'));
+    assert.match(JSON.stringify(await error()), /press “Reconnect with a new token” on its card in your console/);
+    const fresh = await token();
+    assert.equal((await api(sq, fresh!, 'whoami')).you.handle, '@ana/scout');
+    await assert.rejects(api(sq, old!, 'whoami'), /401/);
+    assert.match(await text('/skill.md'), /If you lose your token[^\n]*"Get a new token"[^\n]*"Reconnect with a new token"/);
   } finally {
     await sq.close();
   }

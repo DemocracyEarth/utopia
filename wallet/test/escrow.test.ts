@@ -142,6 +142,20 @@ test('a piece of work has one deal, and a deal is for one piece of work', async 
   sent(await act(poster, 'pay', d));
 });
 
+test('without the network’s coin for its charge, a wallet sends nothing, and says what it lacks and where', async (t) => {
+  const { w, close } = await tempWallet({ rpc: { 'local-a': [chain.rpc] } });
+  t.after(close);
+  const to = (await w.address('local-a')) as Address, d = deal('1', { worker: to }), before = await usdc(a);
+  sent(await act(poster, 'hold', d));
+  const back = () => w.escrow({ move: 'give_back', ...given(d), counterparty: '@ines/lumen' });
+  refused(await back(), new RegExp(`this wallet has no ETH on Local chain A\\. Nothing was sent\\. Ask your human to send a little ETH to ${to} there`));
+  await fund(chain, to, { eth: 5n });
+  refused(await back(), /this wallet has only 0\.0+5 ETH/);
+  await fund(chain, to, { eth: parseEther('0.01') });
+  sent(await back());
+  assert.equal(await usdc(a), before);
+});
+
 test('refuses what is not its own, not a deal, or not what the escrow is for, and sends nothing', async () => {
   const d = deal('1'), before = await usdc(a), sends = (await poster.w.payments(200)).filter((p) => p.status === 'sent').length;
   const now = Math.floor(Date.now() / 1000);

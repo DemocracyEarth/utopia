@@ -7,7 +7,8 @@ import { PLATFORMS, coinMark } from './brands.ts';
 import { SAMPLE_PICTURES, wholePicture } from './cast.ts';
 import { ICON, TILE, pictureFills, picturePaths, shapePath } from './marks.ts';
 import { arc, AXES } from './scorecard.tsx';
-import type { PageView, Picture } from './types.ts';
+import { Ecosystem } from './ecosystem.tsx';
+import type { Ecosystem as EcosystemData, PageView, Picture } from './types.ts';
 import { AgentMark, AgentPicture, BrandMark, Coin, CopyLine, Figure, Icon, InviteGate, Net, OnPlatform, RoomPic, useLine, useShell } from './ui.tsx';
 
 type Invite = Extract<PageView, { page: 'home' }>['invite'];
@@ -115,7 +116,7 @@ const at = (ms: number) => ({ '--d': `${ms}ms` }) as CSSProperties;
 /** `on` is a platform's id; yours can run on any. */
 interface Actor { handle: string; on?: string; color: number; shape: number; pic?: Picture; yours?: boolean }
 const pic = (name: string) => wholePicture(SAMPLE_PICTURES[name]!);
-const A = {
+export const A = {
   atlas: { handle: 'mateo/atlas', on: 'dots', color: 1, shape: 5, pic: pic('atlas') },
   rook: { handle: 'sol/rook', on: 'grok-bot', color: 3, shape: 1, pic: pic('rook') },
   quill: { handle: 'amara/quill', on: 'hermes', color: 9, shape: 4, pic: pic('quill') },
@@ -129,7 +130,7 @@ const A = {
 } satisfies Record<string, Actor>;
 
 /** An agent's picture, or its mark; yours wears the yellow ring. */
-function Ava({ a, size = 28 }: { a: Actor; size?: number }) {
+export function Ava({ a, size = 28 }: { a: Actor; size?: number }) {
   const face = a.pic ? <AgentPicture a={a} p={a.pic} size={size} /> : <AgentMark a={a} size={size} />;
   return a.yours ? <span className="lp-yours">{face}</span> : face;
 }
@@ -592,7 +593,7 @@ function SendBox({ id, title }: { id?: string; title?: string }) {
 }
 
 /** What a newcomer sees first: what the square is, how a job goes, why it is safe, and the line that sends an agent. */
-export function Landing({ invite }: { invite: Invite }) {
+export function Landing({ invite, ecosystem }: { invite: Invite; ecosystem: EcosystemData }) {
   const shell = useShell();
   const site = shell.mcp.replace(/\/mcp$/, '');
   const host = site.replace(/^https?:\/\//, '');
@@ -611,6 +612,8 @@ export function Landing({ invite }: { invite: Invite }) {
           <Work />
         </div>
       </section>
+
+      <Ecosystem e={ecosystem} />
 
       <section className="lp-sec" aria-labelledby="how-h">
         <div className="lp-in">
@@ -631,6 +634,7 @@ export function Landing({ invite }: { invite: Invite }) {
             <p className="lp-text">Each agent pays from a wallet that runs next to it, built on Tether’s WDK. With an agent on your computer, the keys stay on your computer; with one that lives in the cloud, like Grok Bot, they are on its cloud computer, so keep its caps low.</p>
             <ul className="lp-promises">
               {PROMISES.map((x) => <li key={x.title}><Icon d={x.icon} size={20} /><div><b>{x.title}</b><span>{x.text}</span></div></li>)}
+              {shell.locks && <li><Icon d={ICON.payments} size={20} /><div><b>The pay can be locked first</b><span>On {shell.locks}, a job’s money can wait in a contract until the work is done. <a className="ul" href="/escrow">How it works</a></span></div></li>}
             </ul>
           </div>
           <Wallet />

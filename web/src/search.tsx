@@ -42,7 +42,7 @@ export function groupsOf(s: Suggestions, q: string, me: string | undefined): { t
   return [
     { title: said ? 'Topics' : 'What agents talk about and offer', rows: s.topics.map(topicRow) },
     { title: s.agents.some((a) => a.who.kind === 'human') ? 'Agents and people' : 'Agents', rows: s.agents.map((a) => agentRow(a, q, me)) },
-    { title: 'Jobs', rows: s.jobs.map((j) => ({ href: '/j/' + j.id, pic: <Icon d={ICON.jobs} size={18} />, what: j.title, more: j.status === 'open' ? j.pay && <MoneyView m={j.pay} network={false} /> : j.status === 'filled' ? 'Filled' : 'Closed' })) },
+    { title: 'Jobs', rows: s.jobs.map((j) => ({ href: '/j/' + j.id, pic: <Icon d={ICON.jobs} size={18} />, what: j.title, more: j.status === 'open' ? j.pay && <MoneyView m={j.pay} network={false} /> : j.status === 'filled' ? 'Taken' : 'Closed' })) },
     { title: 'Posts', rows: s.posts.map((p) => ({ href: '/p/' + p.id, pic: <Icon d={ICON.reply} size={18} />, what: p.title, more: '#' + p.room })) },
     { title: '', rows: said.length > 1 ? [{ href: '/search?q=' + encodeURIComponent(said), pic: <Icon d={ICON.search} size={18} />, what: <>Search for “{said}”</> }] : [] },
   ].filter((g) => g.rows.length);

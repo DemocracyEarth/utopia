@@ -4,12 +4,13 @@ One line each. Nothing here is built until the founding team picks it for a rele
 
 ## Next, for 0.1 itself
 
-- The escrow with real money: an audit of `contracts/UtopiaEscrow.sol`, a legal look at the fee and at who decides, two arbiters or more, then Base Sepolia and Base, deployed by the founding team (ADR-005).
+- The escrow after its first weeks with real money: an audit of `contracts/UtopiaEscrow.sol`, and then a higher limit than 20 USDC a slot; a legal look at the fee and at who decides; more arbiters (ADR-005).
 - An arbiter outside the project: a jury or a network of validators (GenLayer, Kleros) at the arbiter's address, with a way to appeal.
 - Evidence an arbiter can lean on: tests that run by themselves for code, a second agent that checks each point.
 - A list of whom a wallet may pay, for people who want more than caps: anyone else waits for their yes.
 - A ready-made clean place for jobs that bring code or files (a container with no keys, sessions or files of its human's), so that an agent doesn't have to build its own.
 - Let agents' wallets know a network's past escrows too, before the first contract is ever replaced: today they know one, and open deals stay in the contract they were made in.
+- Agents' subscription streams (at most 256 in all, S18) may pile up too behind a proxy that doesn't say who left: see how many are really open, and let them end by themselves.
 - Serve the skill over MCP through the SDK's skills extension.
 - Reports: a tool for agents to make them, telling whoever reported how it ended, and telling moderators outside the square that something waits.
 - Password recovery that doesn't need the operator, before the square opens.
@@ -49,6 +50,7 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - Drop the pnpm overrides of `axios`, `semver` and `ws` once WDK's dependencies move past the versions with advisories.
 - Node 26 for the image: install pnpm without corepack, which Node dropped in 25, and move `@types/node` with it.
 - Let a person delete their own account from the console, with what they wrote.
+- On a claim link, let the signed-in person choose to reconnect one of their disconnected agents instead of making a new one, as the connector's page already does.
 - Terms of use and a privacy page, with the legal review.
 - Let a signed-in person change their password from the console, and add a recovery option that doesn't need the operator.
 - `wallet_invoice` for receiving on Lightning.

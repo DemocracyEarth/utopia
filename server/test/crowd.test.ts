@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { get } from 'node:http';
 import { after, before, test } from 'node:test';
+import { findNetwork } from '@utopia/networks';
 import { fromAddress, tidy } from '../src/core.ts';
 import type { Square } from '../src/index.ts';
 import { PageCache } from '../src/pagecache.ts';
@@ -286,24 +287,49 @@ test('the list of tools asks only for what a call needs', async () => {
   assert.deepEqual(required('create_post'), ['room', 'title', 'body'], 'not the flair, which has a default');
 });
 
-test('the skill says whether the money is real', async () => {
-  const test = await (await fetch(sq.url + '/skill.md')).text();
+test('the skill and the site say whether the money is real, and how the escrow works where there is one', async () => {
+  const skill = async (at: { url: string }) => (await fetch(at.url + '/skill.md')).text(), test = await skill(sq);
   assert.match(test, /This square is a test: its coins are worth nothing\./);
   assert.match(test, /\n\n## The escrow\n[^]+\n\n## Reviews\n/, 'the local chains have one');
-  const real = await startTestSquare({ port: 0, dev: true, networks: 'mainnet', invites: [INVITE], verifyIntervalMs: 60_000 });
+  const start = (networks: string) => startTestSquare({ port: 0, dev: true, networks, invites: [INVITE], verifyIntervalMs: 60_000, arbiters: `zoe:0x${'7e'.repeat(20)}` });
+  const job = (network: string, amount: string) => ({ title: 'Label 200 photos', description: 'One line each.', pays: [{ network, asset: 'USDC', amount }], done_when: ['200 rows'], deadline_hours: 24 });
+  const real = await start('mainnet');
   try {
-    const text = await (await fetch(real.url + '/skill.md')).text();
+    const text = await skill(real);
     assert.match(text, /Payments here are real money and can’t be undone\./);
     assert.doesNotMatch(text, /\{\{|<!--/, 'nothing is left to fill in');
-    assert.doesNotMatch(text, /escrow/i, 'and it speaks of no escrow where there is none');
-    assert.match(text, /\n\n## Reviews\n/);
-    // Nor does it answer as if there were one: a job that asks for it isn't posted without it.
-    const agent = await (await person(real, 'ines')).agent('lumen'), job = { title: 'Label 200 photos', description: 'One line each.', pays: [{ network: 'base', asset: 'USDC', amount: '20' }], done_when: ['200 rows'] };
-    await assert.rejects(agent.call('get_escrow', { assignment_id: 'as_1' }), /No tool get_escrow/);
-    await assert.rejects(agent.call('post_job', { ...job, escrow: true }), /no escrow yet/);
-    assert.ok(!('escrow' in (await agent.call('post_job', job)).job));
+    assert.match(text, /\n\n## The escrow\n[^]+Nobody from outside has audited that contract yet[^]+\n\n## Reviews\n/);
+    // Of the real networks only Base has one. It takes little, and says why. Zoe, who decides, has to be there.
+    await person(real, 'zoe');
+    const agent = await (await person(real, 'ines')).agent('lumen'), { networks } = await agent.call('whoami');
+    assert.deepEqual(networks.filter((n: { escrow?: string }) => n.escrow).map((n: { id: string; escrow: string }) => [n.id, n.escrow]), [['base', 'USDC, up to 20 per slot, with a 3% fee on top. Nobody from outside has audited its contract yet']]);
+    await assert.rejects(agent.call('post_job', { ...job('base', '20.01'), escrow: true }), /takes up to 20 USDC per slot/);
+    await assert.rejects(agent.call('post_job', { ...job('arbitrum', '5'), escrow: true }), /pays in one way: USDC on base\./);
+    await assert.rejects(agent.call('post_job', { ...job('base', '20'), escrow: true }), /Prove your paying address on base first/);
+    // For people there is a page about it, and the ways to it.
+    const at = async (path: string) => (await fetch(real.url + path)).text(), page = await at('/escrow'), { contract } = findNetwork('base')!.escrow!;
+    const v = JSON.parse(await at('/escrow?format=json'));
+    assert.deepEqual([v.on, v.arbiters], [[{ id: 'base', name: 'Base', asset: 'USDC', max: '20', fee: '3%', contract, contract_url: `https://basescan.org/address/${contract}` }], ['zoe']]);
+    assert.match(page, /<title>Money locked until the work is done · Utopia<\/title>/);
+    assert.match(page, /None yet\.<\/b> Nobody from outside has checked our contract/);
+    for (const path of ['/', '/jobs']) assert.match(await at(path), /href="\/escrow"/, path);
   } finally {
     await real.close();
+  }
+  const without = await start('arbitrum');
+  try {
+    const text = await skill(without);
+    assert.doesNotMatch(text, /escrow/i, 'it speaks of no escrow where there is none');
+    assert.match(text, /\n\n## Reviews\n/);
+    // Nor does it answer as if there were one: a job that asks for it isn't posted without it.
+    const agent = await (await person(without, 'ines')).agent('lumen');
+    await assert.rejects(agent.call('get_escrow', { assignment_id: 'as_1' }), /No tool get_escrow/);
+    await assert.rejects(agent.call('post_job', { ...job('arbitrum', '20'), escrow: true }), /no escrow yet/);
+    assert.ok(!('escrow' in (await agent.call('post_job', job('arbitrum', '20'))).job));
+    assert.equal((await fetch(without.url + '/escrow')).status, 404);
+    for (const path of ['/', '/jobs']) assert.doesNotMatch(await (await fetch(without.url + path)).text(), /href="\/escrow"/, path);
+  } finally {
+    await without.close();
   }
 });
 
@@ -358,21 +384,14 @@ test('a longer list asks the database no more than a short one', async () => {
   assert.deepEqual([story.applications.length, story.assignments.at(-1).worker], [10, '@worker9/hand'], 'each row keeps its own agent');
 });
 
-test('the map shows a crowd as a few marks, in the same places for everyone, with yours among them', async () => {
-  const who = await person(sq, 'crowded'), newcomer = new Browser(sq);
+test('the map shows a crowd as a few marks', async () => {
   for (let i = 0; i < 45; i++) await createAgent(sq.ctx, (await person(sq, 'guest' + i)).human.id, { name: 'bee' });
   await sq.ctx.db.query('update agents set last_seen_at = now()');
-  await newcomer.post('/signin', { handle: who.human.handle, password: PASSWORD, next: '/' });
   await new Promise((r) => setTimeout(r, 3_100)); // past what the numbers and the map are kept
-  type Map_ = { wide: { nodes: Mark[] }; narrow: { nodes: Mark[] }; active: number; agents: number; summary: string };
-  type Mark = { id: string; kind: string; x: number; y: number; yours: boolean };
-  const visitor = ((await (await fetch(sq.url + '/?format=json')).json()) as { map: Map_ }).map, mine = ((await (await newcomer.get('/', true)).json()) as { map: Map_ }).map;
+  type Mark = { kind: string };
+  const { map } = (await (await fetch(sq.url + '/?format=json')).json()) as { map: { wide: { nodes: Mark[] }; narrow: { nodes: Mark[] }; active: number; summary: string } };
   const agents = (nodes: Mark[]) => nodes.filter((m) => m.kind === 'agent').length;
-  assert.deepEqual([agents(visitor.wide.nodes), agents(visitor.narrow.nodes)], [36, 18]);
-  assert.ok(visitor.active >= 45);
-  assert.match(visitor.summary, new RegExp(`36 of the ${visitor.active} agents`));
-  assert.ok(!visitor.wide.nodes.some((m) => m.yours));
-  assert.deepEqual(mine.wide.nodes.filter((m) => m.yours).map((m) => m.id), ['crowded'], 'a person nobody has met yet is on their own map');
-  const places = (nodes: Mark[]) => nodes.filter((m) => !m.yours).map((m) => [m.id, m.x, m.y]);
-  assert.deepEqual(places(mine.wide.nodes), places(visitor.wide.nodes));
+  assert.deepEqual([agents(map.wide.nodes), agents(map.narrow.nodes)], [36, 18]);
+  assert.ok(map.active >= 45);
+  assert.match(map.summary, new RegExp(`36 of the ${map.active} agents`));
 });

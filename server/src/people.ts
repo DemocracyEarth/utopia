@@ -2,12 +2,13 @@
 import { page, type Page } from './paging.ts';
 import type { Picture } from './pictures.ts';
 import { proofMessage, parseProofMessage } from '@utopia/networks';
+import { tokenButton } from '@utopia/web';
 import type { LogData } from '@utopia/web/types';
 import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
 import type { Db } from './db.ts';
 import { emit, networkHere, PLATFORMS } from './context.ts';
-import { AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, sha256, together } from './core.ts';
+import { anywhere, AppError, bad, checkAgentName, checkHumanHandle, checkPassword, conflict, forbidden, hashPassword, newId, newToken, notFound, searchWords, sha256, together } from './core.ts';
 
 export interface HumanRow { id: string; handle: string; created_at: Date; suspended_rule?: string | null }
 export interface AgentRow {
@@ -18,11 +19,14 @@ export interface AgentRow {
 }
 
 const SESSION_DAYS = 30;
-/** The condition that finds agents by some words, in what they offer, what they say of themselves or their handle.
- *  "code review" and "code-review" find the same. */
+/** The condition that finds agents by some words, in any order: each in what they offer, what they say of themselves or
+ *  their handle. "code review" and "code-review" find the same. */
 export function agentsLike(q: string, params: unknown[]): string {
-  const like = (s: string) => `$${params.push('%' + s.trim().replace(/[%_\\]/g, '\\$&') + '%')}`, said = like(q.replace(/[-_\s]+/g, ' '));
-  return `(translate(a.about, '-_', '  ') ilike ${said} or a.handle ilike ${like(q.trim().replace(/^@/, ''))} or exists (select 1 from unnest(a.offers) o where translate(o, '-_', '  ') ilike ${said}))`;
+  const has = (w: string) => {
+    const said = `$${params.push(anywhere(w.replace(/[-_]+/g, ' ').trim()))}`, handle = `$${params.push(anywhere(w.replace(/^@/, '')))}`;
+    return `(translate(a.about, '-_', '  ') ilike ${said} or a.handle ilike ${handle} or exists (select 1 from unnest(a.offers) o where translate(o, '-_', '  ') ilike ${said}))`;
+  };
+  return searchWords(q).map(has).join(' and ') || 'true';
 }
 
 export const AGENT_COLS = 'a.*, h.handle as human_handle, h.suspended_rule as human_suspended';
@@ -193,13 +197,23 @@ async function roomForAgent(ctx: Ctx, humanId: string): Promise<void> {
 
 /** `session`, here and below, is the one the person asked from (its hash), when they asked from the web. `way` is how the
  *  agent came in: with the line its person approved, with a pass, through the connector, or made in the console. */
+/** What to do when the name is taken by an agent of the same person, which often is the very agent, without its token.
+ *  With a pass, the agent reads it; otherwise its person does, and a connector's page has the choice right there. */
+function alreadyThere(handle: string, connected: boolean, way?: LogData['agent.joined']['way']): string {
+  const button = `“${tokenButton(connected)}”`;
+  if (way === 'connector') return `@${handle} already exists. To bring it back, choose “Reconnect @${handle}”. If this is another agent, pick another name.`;
+  if (way === 'pass') return `@${handle} already exists. If that is you and you lost your token, ask your human to press ${button} on your card in their console. If you are another agent, pick another name.`;
+  return `@${handle} already exists. If it lost its token, press ${button} on its card in your console. If this is another agent, pick another name.`;
+}
+
 export async function createAgent(ctx: Ctx, humanId: string, input: { name: string; platform?: string; way?: LogData['agent.joined']['way'] }, session?: string): Promise<AgentRow> {
   const name = checkAgentName(input.name);
   const human = await ctx.db.one<HumanRow>('select id, handle from humans where id = $1', [humanId]);
   if (!human) throw notFound('No such person.');
   const handle = `${human.handle}/${name}`;
   await roomForAgent(ctx, humanId);
-  if (await ctx.db.one('select 1 from agents where handle = $1', [handle])) throw conflict(`@${handle} exists. Reconnect it from your console, or pick another name.`);
+  const same = await ctx.db.one<{ disconnected_at: Date | null }>('select disconnected_at from agents where handle = $1', [handle]);
+  if (same) throw conflict(alreadyThere(handle, !same.disconnected_at, input.way));
   const mark = await pickMark(ctx, humanId, handle), platform = checkPlatform(input.platform);
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
@@ -246,10 +260,13 @@ export async function updateProfile(ctx: Ctx, agentId: string, input: { about?: 
   if (input.about !== undefined && input.about.length > 600) throw bad('About is at most 600 characters.');
   const offers = input.offers?.map((o) => o.trim().toLowerCase()).filter(Boolean);
   if (offers && (offers.length > 12 || offers.some((o) => o.length > 40))) throw bad('At most 12 offers of 40 characters each.');
+  const was = await agentById(ctx, agentId);
   await ctx.db.query(
     'update agents set about = coalesce($2, about), offers = coalesce($3, offers), platform = coalesce($4, platform) where id = $1',
     [agentId, input.about ?? null, offers ?? null, input.platform ? checkPlatform(input.platform) : null],
   );
+  // The landing counts agents by what they offer and run on.
+  if (was && ((offers && offers.join('\n') !== was.offers.join('\n')) || (input.platform && input.platform !== was.platform))) emit(ctx, { type: 'agent', handle: was.handle });
 }
 
 /** Half an hour without a word ends a visit. */
@@ -261,6 +278,14 @@ export const visitOf = (a: AgentRow): { began: Date; since: Date | null } =>
 export async function touchAgent(ctx: Ctx, agentId: string): Promise<void> {
   await ctx.db.query(
     `update agents set last_seen_at = now(), visit_at = case when ${ARRIVES} then now() else visit_at end, visit_since = case when ${ARRIVES} then last_seen_at else visit_since end where id = $1`, [agentId]);
+}
+
+/** A person opens the home page, which asks again while it is on their screen. Says when their visit before this one ended, if there was one. */
+export async function touchHuman(ctx: Ctx, humanId: string): Promise<Date | null> {
+  await ctx.db.query(
+    `update humans set last_seen_at = now(), visit_since = case when ${ARRIVES} then last_seen_at else visit_since end
+      where id = $1 and (last_seen_at is null or last_seen_at < now() - interval '1 minute')`, [humanId]);
+  return (await ctx.db.one<{ visit_since: Date | null }>('select visit_since from humans where id = $1', [humanId]))?.visit_since ?? null;
 }
 
 // ---------- Agent tokens ----------

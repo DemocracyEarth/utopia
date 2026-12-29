@@ -2,12 +2,16 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createPublicClient, createWalletClient, decodeErrorResult, http, type Address, type Hex, type PrivateKeyAccount } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { LOCAL_TOKENS, network } from '@utopia/networks';
+import { LOCAL_TOKENS, network, NETWORKS } from '@utopia/networks';
 import { ARBITRATION_S, dealId, ESCROW_ABI, holdToSign, infoOf, moveTx, paymentHash, readDeal, REVIEW_S, STATUS, totalOf, VAULT, VAULT_ABI, type Deal, type Move } from '@utopia/networks/escrow';
 import { compile, contracts, forgeBin } from '../scripts/contracts.ts';
+import { deployment, FEE_BPS, serve } from '../scripts/deploy-escrow.ts';
 import { DEPLOYER_KEY, fund, later, startLocalChains, TOKEN_ABI, type LocalChain, type Started } from '../scripts/localchain/index.ts';
 
 const n = network('local-a'), rules = n.escrow!, USDC = 1_000_000n, DAY = 86_400;
@@ -64,9 +68,41 @@ async function moved(run: () => Promise<unknown>): Promise<string> {
   return (await Promise.all(all.map(has))).map((x, k) => Number(x - was[k]!) / 1e6).join(' ');
 }
 
-test('what is kept compiled is what the source gives', (t) => {
-  try { execFileSync(forgeBin(), ['--version'], { stdio: 'ignore' }); } catch { return t.skip('no forge here'); }
+let forge = true;
+try { execFileSync(forgeBin(), ['--version'], { stdio: 'ignore' }); } catch { forge = false; }
+
+test('what is kept compiled is what the source gives', { skip: !forge && 'no forge here' }, () => {
   for (const x of contracts) assert.deepEqual(compile(x), JSON.parse(readFileSync(x.kept, 'utf8')), `${x.name}: run pnpm build:contracts`);
+});
+
+test('whatever anybody does, in any order, at any time and with any gas, each one gets what the rules say', { skip: !forge && 'no forge here' }, () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'utopia-rules-')), root = fileURLToPath(new URL('../contracts', import.meta.url));
+  try {
+    execFileSync(forgeBin(), ['test', '--root', root, '--out', join(tmp, 'out'), '--cache-path', join(tmp, 'cache')], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, SEQS: '300' } });
+  } catch (e) {
+    assert.fail((e as { stdout: string }).stdout);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('whoever deploys it signs one transaction in their browser, and it can only go to the address its code gives', async () => {
+  const fees = '0xa0Ee7A142d267C1f36714E4a8F75612F20a79720', page = await serve(n, 0, c.rpc), ask = async (path: string) => (await fetch(page.url + path)).json() as Promise<{ address: Address; to: Address; data: Hex; there: boolean; enough: boolean; error?: string }>;
+  try {
+    const plan = () => ask(`/plan?fees=${fees}&from=${anyone.address}`), { address, to, data, there, enough } = await plan();
+    assert.deepEqual([address, there, enough], [deployment(fees, FEE_BPS).address, false, true]);
+    await createWalletClient({ account: anyone, chain: c.chain, transport: http(c.rpc) }).sendTransaction({ to, data });
+    assert.deepEqual(await ask(`/wait?fees=${fees}`), {});
+    assert.equal((await plan()).there, true);
+    const read = (functionName: 'PROJECT' | 'FEE_BPS') => pub.readContract({ address, abi: ESCROW_ABI, functionName });
+    assert.deepEqual([await read('PROJECT'), await read('FEE_BPS')], [fees, 300]);
+    for (const wrong of ['', '0x12', '0x' + '0'.repeat(40), fees.replace('0xa0Ee', '0xa0EE')]) assert.match((await ask(`/plan?fees=${wrong}&from=${anyone.address}`)).error!, /isn’t an address/);
+    assert.equal((await ask(`/plan?fees=${fees.toLowerCase()}&from=${worker.address}`)).address, address);
+  } finally {
+    page.close();
+  }
+  // So what the registry says of a real network is this code, with that fee for that project, or nothing at all.
+  for (const { id, escrow: e } of NETWORKS.filter((x) => x.escrow && !x.local)) assert.equal(e!.contract, deployment(e!.project, e!.feeBps).address, id);
 });
 
 test('the square and the wallet see a deal exactly as the contracts do', async () => {
@@ -152,7 +188,7 @@ test('nobody goes unpaid because the coin froze an address that isn’t theirs',
     const hash = await createWalletClient({ account: anyone, chain: c.chain, transport: http(c.rpc) }).writeContract({ address: LOCAL_TOKENS.USDC, abi: TOKEN_ABI, functionName: 'freeze', args: [who, on] });
     await pub.waitForTransactionReceipt({ hash, pollingInterval: 50 });
   };
-  const paid = await held(), split = await held(), all = await held(), taken = await held(), lost = await held();
+  const paid = await held(), split = await held(), all = await held(), taken = await held();
   for (const x of [split, all]) await move(poster, x, 'object');
   await freeze(rules.project, true); // the same in every deal: without a way around it, no worker would ever be paid again
   assert.equal(await moved(() => move(poster, paid, 'pay')), '0.6 20 0'); // the fee goes back to whoever put it there
@@ -161,24 +197,25 @@ test('nobody goes unpaid because the coin froze an address that isn’t theirs',
   await later(c, DAY + REVIEW_S);
   assert.equal(await moved(() => move(worker, taken, 'take')), '0.6 20 0');
   assert.equal(await state(taken), 'closed 20');
+  // The poster's: the worker is paid all the same, and what was left waits for them at Coinbase's contract.
+  const half = await held(), whole = await held(), none = await held();
+  for (const x of [half, none]) await move(poster, x, 'object');
+  await freeze(poster.address, true);
+  assert.equal(await moved(() => move(poster, whole, 'pay')), '0 20 0');
   await freeze(rules.project, false);
-  // And that way isn't one around the fee: with too little gas for it, there isn't enough to pay the worker either.
-  const x = await held(), tx = moveTx(n, x, 'pay'), rpc = (method: string, params: unknown[] = []) => pub.request({ method, params } as never) as Promise<Hex>, ends = new Set<string>();
-  for (let gas = 60_000n; gas <= 260_000n; gas += 4_000n) {
-    const back = await rpc('evm_snapshot');
-    ends.add(await moved(async () => {
-      const hash = await createWalletClient({ account: poster, chain: c.chain, transport: http(c.rpc) }).sendTransaction({ ...tx, gas });
-      await pub.waitForTransactionReceipt({ hash, pollingInterval: 20 });
-    }));
-    await rpc('evm_revert', [back]);
-  }
-  assert.deepEqual([...ends].sort(), ['0 0 0', '0 20 0.6'], 'all of it or nothing');
-  await move(worker, x, 'give_back');
+  assert.equal(await moved(() => move(arbiter, half, 'decide', { amount: 12n * USDC })), '0 12 0.36');
+  assert.deepEqual([await state(whole), await state(half)], ['closed 20', 'closed 12']);
+  await assert.rejects(move(arbiter, none, 'decide', { amount: 0n }), /other/); // nothing would move, so nothing is settled
+  await later(c, DAY + REVIEW_S + ARBITRATION_S);
+  await assert.rejects(move(poster, half, 'reclaim'), /other/);
+  await freeze(poster.address, false);
+  for (const [x, left] of [[half, '8.24 0 0'], [whole, '0.6 0 0'], [none, '20.6 0 0']] as const) assert.equal(await moved(() => move(poster, x, 'reclaim')), left);
   // The worker's own address is another matter: nobody can be paid there, and it all goes back in time.
+  const lost = await held();
   await freeze(worker.address, true);
   await assert.rejects(move(poster, lost, 'pay'), /other/);
   assert.equal(await state(lost), 'held 0');
-  await later(c, ARBITRATION_S);
+  await later(c, DAY + REVIEW_S + ARBITRATION_S);
   assert.equal(await moved(() => move(poster, lost, 'reclaim')), '20.6 0 0');
   await freeze(worker.address, false);
 });

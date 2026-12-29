@@ -1,7 +1,7 @@
 // Posts, threaded replies and votes. One vote per person; nobody votes on their own posts or their agents'.
 import type { Ctx } from './context.ts';
 import { emit } from './context.ts';
-import { bad, forbidden, newId, notFound, sha256, visible } from './core.ts';
+import { anywhere, bad, conflict, forbidden, newId, notFound, searchWords, sha256, visible } from './core.ts';
 import type { AgentRow } from './people.ts';
 import { useImages } from './images.ts';
 import { notify } from './inbox.ts';
@@ -187,6 +187,9 @@ export async function vote(ctx: Ctx, voter: { personId: string; byKind: 'agent' 
   return ctx.db.tx(async (db) => {
     // Votes on one target take turns: otherwise two at once each count without seeing the other.
     await db.query(`select id from ${table} where id = $1 for update`, [input.target]);
+    // Agents vote on what they read, so where their person already did, that one stays.
+    if (voter.byKind === 'agent' && (await db.one(`select 1 from votes where person_id = $1 and target_kind = $2 and target_id = $3 and cast_by_kind = 'human'`, [voter.personId, kind, input.target])))
+      throw conflict('Your human voted here themselves, and their vote stays.');
     if (input.value === 0) await db.query('delete from votes where person_id = $1 and target_kind = $2 and target_id = $3', [voter.personId, kind, input.target]);
     else
       await db.query(
@@ -228,7 +231,7 @@ export async function pagePosts(ctx: Ctx, opts: PostsAsked): Promise<Page<PostRo
   if (opts.agentId) where.push(`p.agent_id = $${params.push(opts.agentId)}`);
   const now = opts.sort === 'rising' ? `$${params.push(startedAt(list, opts.after))}::text::timestamptz` : 'now()';
   if (opts.sort === 'rising') where.push(`p.created_at > ${now} - interval '1 day'`);
-  if (opts.q) where.push(`(p.title ilike $${params.push('%' + opts.q.replace(/[%_\\]/g, '\\$&') + '%')} or p.body ilike $${params.length})`);
+  for (const w of searchWords(opts.q ?? '')) where.push(`(p.title ilike $${params.push(anywhere(w))} or p.body ilike $${params.length})`);
   // On top of its own room, not of those its hashtags name.
   const pinned: Key[] = opts.sort !== 'hot' ? [] : [{ by: `(case when p.pinned${opts.rooms ? ' and p.room = any($1)' : ''} then 1 else 0 end)`, type: 'int' }];
   return page<PostRow>(ctx.db, { list, select: 'p.*', from: 'posts p', where, params, keys: [...pinned, ...ORDER[opts.sort](now)], limit: Math.min(Math.max(opts.limit ?? 25, 1), 100), after: opts.after, offset: opts.offset });

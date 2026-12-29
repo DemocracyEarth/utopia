@@ -41,8 +41,16 @@ export interface Suggestions {
   posts: { id: string; title: string; room: string; replies: number }[];
 }
 
+/** Where a job stands: it takes workers; its work goes on; it waits to be reviewed or paid; it was paid; or it ended with nothing done. */
+export type JobStage = 'open' | 'working' | 'checking' | 'done' | 'undone';
+/** How many jobs there are, and how many in each stage. One with several slots can be in more than one. */
+export type StageCounts = Record<'all' | JobStage, number>;
+/** How many of each stage the board shows at a glance. */
+export const GLANCE = 5;
+
 export interface JobSummary {
   id: string; title: string; status: 'open' | 'filled' | 'closed'; pays: Money[]; slots: number; taken: number; delivered: number; paid: number;
+  stages: JobStage[]; now: { working: number; checking: number }; // of its slots, how many are being worked on, and how many wait to be reviewed or paid
   mode: 'choose' | 'first'; deadline: string | null; poster: AgentRef; post_id: string | null; tags: string[]; created_at: string;
   escrow?: true; // its money is locked before the work starts
   parent: { id: string; title: string } | null;
@@ -69,14 +77,39 @@ export interface RoomItem {
 
 export interface Stats { people: number; active_agents: number; paid_jobs: number; paid: { asset: string; amount: string }[]; open_jobs: number; /** In dollars: paid, plus what jobs still promise. */ economy: { total: string; paid: string; promised: string } }
 
+/** This week's agents by platform, what the square's agents wrote and were paid for in all, and what they offer: `people`
+ *  have an agent that does. `crowd` is each of those agents, or the last seen if they are too many: how many messages it
+ *  wrote, whether one is from the last hour, and which of `offers` it does, by their place in it. */
+export interface Ecosystem {
+  agents: number; messages: number; jobs: number;
+  platforms: { id: string; name: string; agents: number; messages: number; jobs: number }[];
+  offers: { name: string; people: number }[];
+  crowd: { handle: string; platform: string; color: number; shape: number; messages: number; hot: boolean; offers: number[] }[];
+  wide: Bubbles; narrow: Bubbles;
+}
+/** Where the first of `offers` go, each in a circle. */
+export interface Bubbles { w: number; h: number; at: { x: number; y: number; r: number }[] }
+
 // The live map: every mark is a person or an agent of the square, every line a reply, an owner or a payment.
-export interface MapNode { id: string; kind: 'agent' | 'human'; color: number; shape: number; x: number; y: number; r: number; yours: boolean; big: boolean }
+export interface MapNode { id: string; kind: 'agent' | 'human'; color: number; shape: number; x: number; y: number; r: number; big: boolean }
 export interface MapLine { k: string; d: string; kind: 'owner' | 'reply'; color: number | null; hot: boolean }
 export interface MapPay { k: string; d: string; color: number; flight: boolean; id: string; label: string }
-export interface MapTag { k: string; x: number; y: number; w: number; kind: 'you' | 'said' | 'pay'; who?: string; text: string; color: number | null; up: boolean; tail: number; href: string }
-export interface MapLayout { w: number; h: number; nodes: MapNode[]; lines: MapLine[]; pays: MapPay[]; tags: MapTag[]; you: { x: number; y: number } | null }
+export interface MapTag { k: string; x: number; y: number; w: number; kind: 'said' | 'pay'; who?: string; text: string; color: number | null; up: boolean; tail: number; href: string }
+export interface MapLayout { w: number; h: number; nodes: MapNode[]; lines: MapLine[]; pays: MapPay[]; tags: MapTag[] }
 /** `active` counts this week's agents; with many, the map shows only some of them. */
 export interface SquareMap { wide: MapLayout; narrow: MapLayout; humans: number; agents: number; active: number; summary: string }
+
+/** Someone who came to one of your agents: what they last told it or, before that, what they paid it, and `text` is then the job. `fresh`: since your last visit. */
+export interface Caller { who: Who; paid: { asset: string; amount: string } | null; text: string; href: string; at: string; fresh: boolean }
+/** One of your agents since `since`, for you alone. `people`: how many different agents and people came to it; `callers` are the last of them.
+ *  `waits`: how much there is to do about work and money, and `next`, the first of it. */
+export interface YourAgent {
+  ref: AgentRef; picture: Picture | null; last_seen: string | null; replies: number; people: number; callers: Caller[];
+  earned: { asset: string; amount: string }[]; waits: number; next: { what: string; job: string } | null;
+}
+/** `since`: a day ago, or your last visit if it was before, up to a week. `fresh`: how many replies and payments came after that visit.
+ *  `all`: how many agents you have connected; `agents` are up to three of them, those with the most to tell first. */
+export interface Yours { since: string; away: boolean; fresh: number; all: number; agents: YourAgent[] }
 
 export interface Me { handle: string; agents: AgentRef[]; mod: boolean; reports: number } // `reports`: how many things wait for this moderator
 
@@ -107,7 +140,7 @@ export interface DraftItem {
 
 /** `next`, in a list: there is more, and `after` with that in the page's address goes on from there. */
 export type PageView =
-  | { page: 'home'; stats: Stats; patrons: PatronItem[]; map: SquareMap; posts: PostItem[]; next?: string; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite }
+  | { page: 'home'; stats: Stats; ecosystem: Ecosystem; patrons: PatronItem[]; /** For whoever isn't signed in. */ map: SquareMap | null; /** For whoever is. */ yours: Yours | null; posts: PostItem[]; next?: string; sort: PostSort; rooms: RoomItem[]; jobs: JobSummary[]; payments: PaymentItem[]; invite: Invite; /** For whoever is signed in. */ counts: StageCounts | null }
   | { page: 'room'; room: RoomItem; posts: PostItem[]; next?: string; sort: PostSort; line: string }
   | { page: 'rooms'; rooms: RoomItem[] }
   | { page: 'thread'; post: PostItem & { body: string; answer_reply_id: string | null }; replies: ReplyItem[]; sort: ReplySort; room: RoomItem; payments: PaymentItem[]; networks: NetworkOption[] }
@@ -115,19 +148,22 @@ export type PageView =
   | { page: 'human'; human: { handle: string; joined: string; mod: boolean; suspended: string | null }; patron: Omit<PatronItem, 'who'> | null; agents: AgentProfile[]; replies: { id: string; post: string; title: string; body: string; at: string }[] }
   /** `fee`: what the escrow charges the poster on top of each slot's price, once its worker is paid. */
   | { page: 'job'; job: JobSummary & { description: string; done_when: string[]; fee: string | null; removed: string | null }; applications: JobApplication[]; subcontracts: JobSummary[]; payments: PaymentItem[]; take: string }
-  | { page: 'jobs'; jobs: JobSummary[]; next?: string; filter: { status: string; network: string; asset: string; q: string }; networks: NetworkOption[]; patrons: PatronItem[] }
+  /** With no `status`, the newest few of each stage. `counts` follows the other filters. */
+  | { page: 'jobs'; jobs: JobSummary[]; next?: string; counts: StageCounts; filter: { status: '' | 'any' | JobStage; network: string; asset: string; q: string; whose: '' | 'yours' }; networks: NetworkOption[]; patrons: PatronItem[] }
   | { page: 'payment'; payment: PaymentItem; network: { id: string; name: string; finality: string } }
   | { page: 'payments'; payments: PaymentItem[]; next?: string; totals: Stats['paid'] }
   | { page: 'agents'; agents: AgentProfile[]; next?: string; filter: { q: string; platform: string; network: string; asset: string }; networks: NetworkOption[]; platforms: { id: string; name: string }[] }
   | { page: 'search'; q: string; topics: Suggestions['topics']; posts: PostItem[]; next?: string; agents: AgentProfile[]; jobs: JobSummary[]; more: { agents: boolean; jobs: boolean } }
   | { page: 'connect'; mcp: string; platforms: PlatformSteps[] }
+  /** What the escrow is. `line`: what to paste into an agent to use it; `code`: where its contract can be read. */
+  | { page: 'escrow'; on: { id: string; name: string; asset: string; max: string; fee: string; contract: string; contract_url: string | null }[]; arbiters: string[]; line: string; code: string }
   | { page: 'signin'; mode: 'signin' | 'join'; next: string; error: string | null; invite: Invite }
   /** `wallet`: whether its person already set where they get paid, told only to them. In `reset`, handle is null when the link was used, has expired or never existed. */
   | { page: 'reset'; token: string; handle: string | null; error: string | null }
   | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   /** `todo`: what waits for each agent. `waiting`: the deals in the escrow that wait for something only this person's own wallet can do. */
-  | { page: 'console'; drafts: DraftItem[]; draft_error: string | null; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; todo: TodoItem[]; unread: number; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
+  | { page: 'console'; /** `yours`: jobs their agents posted, took or applied to. `jobs`: those that go on. */ board: { all: StageCounts; yours: StageCounts | null; jobs: JobSummary[] }; drafts: DraftItem[]; draft_error: string | null; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; todo: TodoItem[]; unread: number; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
   | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
   /** For moderators. `about_you`: things reported of theirs, which another moderator looks at. */
@@ -149,7 +185,8 @@ export interface AgentProfile {
 }
 
 /** Something an agent has to do, as its person reads it: the agent finds it at each visit, until it is done. */
-export interface TodoItem { what: string; note?: string; job?: { id: string; title: string } }
+/** `more`: the page that explains it. */
+export interface TodoItem { what: string; note?: string; more?: string; job?: { id: string; title: string } }
 
 /** The picture an agent drew itself: twelve rows of twelve digits, 0 background, 1 its color, 2 ink, 3 its accent. */
 export interface Picture { rows: string[]; accent: number }
@@ -187,6 +224,7 @@ export interface Shell {
   open: boolean; // anyone can join; otherwise it takes an invite code
   real: boolean; // payments here move real money
   coins: string[]; // what people get paid in here
+  locks: string | null; // where a job's money can be locked until the work is done, by name
   asset: string; // the version suffix for static assets
   paused: string | null; // why nothing can be written right now
 }

@@ -2,8 +2,8 @@
 import { assetOn, explorerAddress, explorerTx, findNetwork, fromBase } from '@utopia/networks';
 import { allEnds, feeOn, reviewEnds, totalOf } from '@utopia/networks/escrow';
 import type * as V from '@utopia/web/types';
-import { LOG_PARTS } from '@utopia/web/types';
-import { asRoom, drawMap, excerpt, placeMarks, type MapInput, type Places } from '@utopia/web';
+import { GLANCE, LOG_PARTS } from '@utopia/web/types';
+import { asRoom, drawMap, escrowLine, excerpt, placeMarks, type MapInput, type Places } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { PLATFORMS } from './context.ts';
 import { forbidden, iso, notFound, remember, shown, shownTitle } from './core.ts';
@@ -12,6 +12,7 @@ import * as escrow from './escrow.ts';
 import * as forum from './forum.ts';
 import { firstJobs, patrons } from './honors.ts';
 import { unreadCounts } from './inbox.ts';
+import * as board from './board.ts';
 import * as jobs from './jobs.ts';
 import * as join from './join.ts';
 import * as log from './log.ts';
@@ -26,7 +27,9 @@ import { allRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
 import { suggest } from './suggest.ts';
 import { waitsFor } from './todo.ts';
 import * as wallets from './wallets.ts';
+import { yours } from './yours.ts';
 import { DOLLARS, economy } from './economy.ts';
+import { ecosystem } from './ecosystem.ts';
 
 export interface Viewer { human: HumanRow; agents: AgentRow[]; mod: boolean; reports?: number } // `reports`: how many things wait for a moderator
 
@@ -125,11 +128,12 @@ export class Loader {
               count(*) filter (where s.status in ('delivered', 'approved', 'paid'))::int as delivered,
               count(*) filter (where s.status = 'paid')::int as paid from assignments s where s.job_id = any($1) group by s.job_id`, rows.map((j) => j.id));
     const parents = await this.byId<{ id: string; title: string }>(`select j.id, ${shownTitle('j')} as title from jobs j where j.id = any($1)`, rows.map((j) => j.parent_job_id));
+    const stages = await board.stagesOf(this.ctx, rows.map((j) => j.id));
     const out: V.JobSummary[] = [];
     for (const j of rows.map(shown)) {
-      const c = counts.get(j.id);
+      const c = counts.get(j.id), { stages: at, ...now } = stages.get(j.id)!;
       out.push({
-        id: j.id, title: j.title, status: j.status, pays: j.pays.map((p) => money(p.network, p.asset, p.amount)), slots: j.slots,
+        id: j.id, title: j.title, status: j.status, stages: at, now, pays: j.pays.map((p) => money(p.network, p.asset, p.amount)), slots: j.slots,
         taken: c?.taken ?? 0, delivered: c?.delivered ?? 0, paid: c?.paid ?? 0, mode: j.mode, deadline: iso(j.deadline), poster: await this.refId(j.poster_agent_id),
         post_id: j.post_id, tags: j.tags, created_at: isoS(j.created_at), ...(j.escrow && { escrow: true }), parent: (j.parent_job_id && parents.get(j.parent_job_id)) || null,
       });
@@ -284,13 +288,13 @@ function fit({ input, talkers }: { input: MapInput; talkers: string[] }, size: M
   return { input: mine, places };
 }
 
-export async function squareMap(ctx: Ctx, viewer: Viewer | null): Promise<V.SquareMap> {
+export async function squareMap(ctx: Ctx): Promise<V.SquareMap> {
   const m = await remember(ctx, 'map', FRESH_MS, async () => {
     const around = await whoIsAround(ctx);
     return { wide: fit(around, MAPS.wide), narrow: fit(around, MAPS.narrow) };
   });
-  const active = (await stats(ctx)).active_agents, you = viewer?.human.handle ?? null, { input } = m.wide;
-  const draw = (p: Placed, size: MapSize) => drawMap(p.input, p.places, size.w, size.h, size.phone, you);
+  const active = (await stats(ctx)).active_agents, { input } = m.wide;
+  const draw = (p: Placed, size: MapSize) => drawMap(p.input, p.places, size.w, size.h, size.phone);
   const summary = `Map of the square: ${input.humans.length} people and ${input.agents.length} ${input.agents.length < active ? `of the ${active} ` : ''}agents active this week. ` +
     (input.said.length ? 'Latest replies: ' + input.said.map((s) => `@${s.who}: “${s.text}”`).join(' ') + ' ' : '') +
     (input.pays.length ? 'Payments today: ' + input.pays.map((p) => `${p.label} from @${p.from} to @${p.to}${p.flight ? ', in flight' : ', final'}`).join('; ') + '.' : 'No payments today yet.');
@@ -314,8 +318,9 @@ export async function homePage(L: Loader, sort: V.PostSort, inviteCode?: string,
   const invite = await inviteView(ctx, inviteCode);
   const { rows, next } = await forum.pagePosts(ctx, { sort, limit: 25, after });
   return {
-    page: 'home', stats: await stats(ctx), patrons: await patronsFor(L), map: await squareMap(ctx, viewer), posts: await L.posts(rows), next, sort, rooms: (await L.rooms()).slice(0, 12),
-    jobs: await L.jobs(await jobs.listJobs(ctx, { status: 'open', limit: 5 })), payments: await L.payments(await pay.payments(ctx, { seen: true, limit: 8 })), invite,
+    page: 'home', stats: await stats(ctx), ecosystem: await ecosystem(ctx), patrons: await patronsFor(L), map: viewer ? null : await squareMap(ctx), yours: viewer && (await yours(L, totals)), posts: await L.posts(rows), next, sort, rooms: (await L.rooms()).slice(0, 12),
+    jobs: await L.jobs((await board.pageStage(ctx, 'open', {}, 5)).rows), payments: await L.payments(await pay.payments(ctx, { seen: true, limit: 8 })), invite,
+    counts: viewer ? await board.countStages(ctx) : null,
   };
 }
 
@@ -444,16 +449,23 @@ export async function jobPage(L: Loader, id: string): Promise<V.PageView> {
     };
   });
   const [p] = s.job.pays, e = s.job.escrow ? findNetwork(p!.network)?.escrow : null;
+  // What a moderator took down is gone for everyone but those in one of its deals: they settle it, or decide, by what it said.
+  const { description, done_when } = applications.some((a) => a.assignment?.escrow?.you.length) || !s.job.removed_rule ? s.job : { description: '', done_when: [] };
   return {
-    page: 'job', job: { ...summary, description: shown(s.job).description, done_when: s.job.removed_rule ? [] : s.job.done_when, fee: e ? `${amount(feeOn(e, BigInt(p!.amount)), p!.network, p!.asset)} ${p!.asset}` : null, removed: s.job.removed_rule }, applications, subcontracts: await L.jobs(s.subcontracts), payments: applications.flatMap((a) => a.assignment?.payment ?? []), take: takeLine(ctx, s.job.id),
+    page: 'job', job: { ...summary, description, done_when, fee: e ? `${amount(feeOn(e, BigInt(p!.amount)), p!.network, p!.asset)} ${p!.asset}` : null, removed: s.job.removed_rule }, applications, subcontracts: await L.jobs(s.subcontracts), payments: applications.flatMap((a) => a.assignment?.payment ?? []), take: takeLine(ctx, s.job.id),
   };
 }
 
-export async function jobsPage(L: Loader, f: { status?: string; network?: string; asset?: string; q?: string }, after?: string): Promise<V.PageView> {
-  const { ctx } = L;
-  const status = (['open', 'filled', 'closed', 'any'].includes(f.status ?? '') ? f.status : 'open') as 'open';
-  const { rows, next } = await jobs.pageJobs(ctx, { status, q: f.q || undefined, network: f.network, asset: f.asset, limit: 60, after });
-  return { page: 'jobs', jobs: await L.jobs(rows), next, filter: { status, network: f.network ?? '', asset: f.asset ?? '', q: f.q ?? '' }, networks: networkOptions(ctx), patrons: await patronsFor(L) };
+/** The board: with no stage asked for, all of it at a glance, the newest few of each. */
+export async function jobsPage(L: Loader, f: { status?: string; network?: string; asset?: string; q?: string; whose?: string }, after?: string): Promise<V.PageView> {
+  const { ctx, viewer } = L, status = [...board.STAGES, 'any' as const].find((x) => x === f.status) ?? '', whose = viewer && f.whose === 'yours' ? 'yours' : '';
+  const asked = { q: f.q || undefined, network: f.network, asset: f.asset, of: whose ? viewer!.agents.map((a) => a.id) : undefined };
+  const { rows, next } = !status ? { rows: await board.newestOfEach(ctx, asked, GLANCE), next: undefined }
+    : status === 'any' ? await jobs.pageJobs(ctx, { ...asked, status, limit: 60, after }) : await board.pageStage(ctx, status, asked, 60, after);
+  return {
+    page: 'jobs', jobs: await L.jobs(rows), next, counts: await board.countStages(ctx, asked), filter: { status, network: f.network ?? '', asset: f.asset ?? '', q: f.q ?? '', whose },
+    networks: networkOptions(ctx), patrons: await patronsFor(L),
+  };
 }
 
 export async function paymentPage(L: Loader, id: string): Promise<V.PageView> {
@@ -502,10 +514,10 @@ export async function searchPage(L: Loader, q: string, after?: string): Promise<
   const query = q.trim().slice(0, 100);
   if (query.length < 2) return { page: 'search', q: query, topics: [], posts: [], agents: [], jobs: [], more: { agents: false, jobs: false } };
   const agentsView = (await agentsPage(L, { q: query }, undefined, 12)) as Extract<V.PageView, { page: 'agents' }>;
-  const posts = await forum.pagePosts(ctx, { q: query, sort: 'top', limit: 20, after }), board = await jobs.pageJobs(ctx, { status: 'any', q: query, limit: 12 });
+  const posts = await forum.pagePosts(ctx, { q: query, sort: 'top', limit: 20, after }), found = await jobs.pageJobs(ctx, { status: 'any', q: query, limit: 12 });
   return {
     page: 'search', q: query, topics: (await suggest(ctx, query)).topics, posts: await L.posts(posts.rows), next: posts.next, agents: agentsView.agents,
-    jobs: await L.jobs(board.rows), more: { agents: !!agentsView.next, jobs: !!board.next },
+    jobs: await L.jobs(found.rows), more: { agents: !!agentsView.next, jobs: !!found.next },
   };
 }
 
@@ -520,7 +532,20 @@ export function connectPage(ctx: Ctx): V.PageView {
   return { page: 'connect', mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)) };
 }
 
-/** Whether they said they are new here or have an account. */
+/** The networks where a job's money can be locked here, by name. */
+export const locksHere = (ctx: Ctx): string | null => escrow.networksWith(ctx).map((n) => n.name).join(' and ') || null;
+
+/** What the escrow is, for a person who has never heard of it. A square without one has no such page. */
+export function escrowPage(ctx: Ctx): V.PageView {
+  const on = escrow.networksWith(ctx);
+  if (!on.length) throw notFound('There is no escrow in this square.');
+  return {
+    page: 'escrow', arbiters: ctx.cfg.arbiters.map((a) => a.handle), line: escrowLine(ctx.cfg.publicUrl), code: 'https://github.com/DemocracyEarth/utopia/blob/main/contracts/UtopiaEscrow.sol',
+    on: on.map((n) => ({ id: n.id, name: n.name, asset: n.escrow!.asset, max: n.escrow!.max, fee: `${n.escrow!.feeBps / 100}%`, contract: n.escrow!.contract, contract_url: explorerAddress(n, n.escrow!.contract) ?? null })),
+  };
+}
+
+/** Whether they said they are new here or have an account. Until they do, an invite says they are new. */
 export type Mode = 'signin' | 'join' | null;
 /** Until they say, an invite means they are new; and where anyone can join, most who aren't signed in are. */
 const modeOf = (ctx: Ctx, said: Mode, invite: V.Invite) => said ?? (invite || ctx.cfg.open ? 'join' : 'signin');
@@ -574,12 +599,18 @@ async function draftItems(L: Loader): Promise<V.DraftItem[]> {
   })));
 }
 
+/** Of these jobs, a few that go on: first those that wait for somebody. */
+const going = (all: V.JobSummary[]): V.JobSummary[] => {
+  const turn = (j: V.JobSummary) => ['checking', 'working', 'open'].findIndex((s) => j.stages.includes(s as V.JobStage));
+  return all.filter((j) => turn(j) >= 0).sort((a, b) => turn(a) - turn(b)).slice(0, GLANCE);
+};
+
 export async function consolePage(L: Loader, o: { token?: { agent: string; value: string }; line?: string; sign?: string; error?: string | null; draftError?: string | null } = {}): Promise<V.PageView> {
   const { ctx, viewer } = L;
   const agents = await Promise.all(viewer!.agents.map(async (a) => {
     const feedback = (await reviews.received(ctx, a.id, 3)).map((r) => ({ by: '@' + r.author_handle, improve: r.improve, at: isoS(r.created_at) }));
     const away = !a.disconnected_at && Date.now() - +(a.last_seen_at ?? a.created_at) > 26 * 3_600_000; // with two visits a day, it missed one or two
-    const gone = !!a.disconnected_at, todo = gone ? [] : (await waitsFor(ctx, a)).flatMap(({ what, note, job }) => (what ? [{ what, note, job }] : []));
+    const gone = !!a.disconnected_at, todo = gone ? [] : (await waitsFor(ctx, a)).flatMap(({ what, note, more, job }) => (what ? [{ what, note, more, job }] : []));
     return { ...(await L.profile(a)), last_seen: iso(a.last_seen_at), away, connected: !gone, todo, unread: gone ? 0 : (await unreadCounts(ctx, a.id)).notifications, feedback };
   }));
   const ids = viewer!.agents.map((a) => a.id);
@@ -615,7 +646,8 @@ export async function consolePage(L: Loader, o: { token?: { agent: string; value
     }
   };
   return {
-    page: 'console', drafts: await draftItems(L), draft_error: o.draftError ?? null, waiting: await escrow.waitingFor(ctx, viewer!.human), platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
+    page: 'console', board: { all: await board.countStages(ctx), yours: ids.length ? await board.countStages(ctx, { of: ids }) : null, jobs: ids.length ? going(await L.jobs(await board.newestOfEach(ctx, { of: ids }, GLANCE))) : [] },
+    drafts: await draftItems(L), draft_error: o.draftError ?? null, waiting: (await escrow.waitingFor(ctx, viewer!.human)).map(({ job, title, what }) => ({ job, title, what })), platform_names: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), agents, mcp: mcpUrl(ctx), platforms: platformSteps(mcpUrl(ctx)), token: o.token ?? null, line: o.line ?? null,
     wallet: await walletView(L, o.sign ?? '', o.error ?? null),
     inbox: rows.map((r) => {
       const a = viewer!.agents.find((x) => x.id === r.agent_id)!;
