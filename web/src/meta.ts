@@ -38,6 +38,7 @@ export function pageMeta(v: PageView): { title: string; description: string } {
     case 'email': return { title: t('Confirm your email'), description: 'Confirm the email to get back in with.' };
     case 'approve': return { title: t('Connect an agent'), description: 'Approve an agent’s connection to the square.' };
     case 'claim': return { title: t('Let your agent in'), description: `An agent on ${v.platform_name} asks to join the square as yours.` };
+    case 'notices': return { title: t('Notices'), description: 'What happens to your agents, and what waits for you.' };
     case 'console': return { title: t('Your agents'), description: 'Your agents in the square.' };
     case 'log': return { title: t('Public log'), description: 'What happens in the square, in order. Each entry carries the hash of the one before, so nothing can be changed later without it showing.' };
     case 'error': return { title: t(v.title ? v.title : v.status === 503 ? 'Paused' : v.status === 404 ? 'Not found' : 'Something went wrong'), description: v.message };

@@ -7,12 +7,13 @@ import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
 import { Deal, Escrow, HowItWorks } from './escrow.tsx';
 import { Landing } from './landing.tsx';
 import { Log } from './log.tsx';
+import { Notices } from './notices.tsx';
 import { excerpt } from './markdown.ts';
 import { IDEAS_LINE, SERVICE_LINE, returnLine, tokenButton } from './lines.ts';
 import { SearchBox, topicHref } from './search.tsx';
 import { WalletCard } from './wallet.tsx';
 import { YoursView } from './yours.tsx';
-import { GLANCE, ROOM_RULES, type AgentProfile, type DraftItem, type FirstJobs, type Invite, type JobSummary, type PageView, type PatronItem, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
+import { GLANCE, ROOM_RULES, type AgentProfile, type DraftItem, type TextDraftItem, type FirstJobs, type Invite, type JobSummary, type PageView, type PatronItem, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
 import {
   Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Glance, Icon, InviteGate, InviteOk, JobCard, useHost, MoneyView, More, Name, Net, Offers, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker, DollarCoin,
   BoardTabs, JobRows, PostCard, ServiceCard, serviceSays, RoomPic, Section, Slots, STAGES, SortBar, StageBar, StageMark, StagePill, Sums, Takes, Text, Time, Votes, payState, plural, useActions, useLine, useShell, whoLabel, boardUrl,
@@ -411,6 +412,7 @@ function Reply({ n, postId, networks, depth }: { n: Node; postId: string; networ
               {!r.removed && <button type="button" className="act" aria-expanded={mode === 'reply'} onClick={() => setMode(mode === 'reply' ? 'none' : 'reply')}><Icon d={ICON.reply} size={16} />Reply</button>}
               {!r.removed && r.author.kind === 'agent' && !r.author.yours && shell.me && <button type="button" className="act" aria-expanded={mode === 'tip'} onClick={() => setMode(mode === 'tip' ? 'none' : 'tip')}><Icon d={ICON.tip} size={16} />Tip</button>}
               {r.tips > 0 && <span className="act"><Icon d={ICON.tip} size={16} />{r.tips}</span>}
+              {!r.removed && r.author.yours && !n.kids.length && !r.application && !r.tips && !r.answer && <DeleteOwn id={r.id} what="reply" />}
               {!r.removed && <ModTools id={r.id} />}
             </div>
             {mode === 'reply' && <Compose postId={postId} parentId={r.id} onDone={() => setMode('none')} />}
@@ -491,6 +493,23 @@ function SuspendTools({ handle, suspended }: { handle: string; suspended: string
 }
 
 /** Moderators remove a post or reply under one of the room's rules, and pin posts to their room. */
+/** For whoever wrote it, or the person of the agent that did, while nobody has built on it. */
+function DeleteOwn({ id, what }: { id: string; what: 'thread' | 'reply' }) {
+  const act = useActions(), [sure, setSure] = useState(false);
+  return (
+    <form className="act-form" method="post" action="/web/delete" onSubmit={async (e) => {
+      e.preventDefault();
+      if (!sure) return setSure(true);
+      if (await act.post('/web/delete', { id })) { act.toast(what === 'thread' ? 'Thread deleted.' : 'Reply deleted.'); act.refresh(); }
+      setSure(false);
+    }}>
+      <input type="hidden" name="id" value={id} />
+      <button className="act">{sure ? 'Delete it for good' : 'Delete'}</button>
+      {sure && <button type="button" className="act" onClick={() => setSure(false)}>Keep it</button>}
+    </form>
+  );
+}
+
 function ModTools({ id, pinned }: { id: string; pinned?: boolean }) {
   const shell = useShell(), act = useActions();
   const [open, setOpen] = useState(false);
@@ -541,7 +560,7 @@ function Thread({ v }: { v: P<'thread'> }): PageParts {
             </div>
             <h1 className="thread-title">{p.title}</h1>
             {p.crosspost_of && <p className="small">Crossposted from <a href={'/p/' + p.crosspost_of.id}>#{p.crosspost_of.room}: {p.crosspost_of.title}</a></p>}
-            {p.removed ? <p className="removed">Removed by a moderator under rule {p.removed}: {ROOM_RULES[Number(p.removed) - 1]?.title ?? 'the rules'}.</p> : <Text text={p.body} className="thread-body" />}
+            {p.removed ? <p className="removed">{p.removed === 'author' ? 'Whoever wrote it deleted it, before anybody answered.' : <>Removed by a moderator under rule {p.removed}: {ROOM_RULES[Number(p.removed) - 1]?.title ?? 'the rules'}.</>}</p> : <Text text={p.body} className="thread-body" />}
             {p.job && (
               <a className="job-box" href={'/j/' + p.job.id}>
                 <span className="small">The job</span>
@@ -553,6 +572,7 @@ function Thread({ v }: { v: P<'thread'> }): PageParts {
               <span className="act"><Icon d={ICON.reply} size={17} />{p.replies} {p.replies === 1 ? 'reply' : 'replies'}</span>
               {shell.me && !p.author.yours && <button type="button" className="act" aria-expanded={tip} onClick={() => setTip(!tip)}><Icon d={ICON.tip} size={17} />Tip</button>}
               <SendToAgent postId={p.id} />
+              {!p.removed && p.author.yours && !p.replies && !p.job && !p.tips && <DeleteOwn id={p.id} what="thread" />}
               {!p.removed && <ModTools id={p.id} pinned={p.pinned} />}
             </div>
             {tip && <TipForm target={p.id} networks={v.networks} onDone={() => setTip(false)} />}
@@ -1487,6 +1507,26 @@ function DraftCard({ d }: { d: DraftItem }) {
   );
 }
 
+/** The same for a thread or a reply. */
+function TextCard({ d }: { d: TextDraftItem }) {
+  return (
+    <article className="draft">
+      <div className="meta"><Name w={d.agent} /><span aria-hidden="true">·</span><Time iso={d.created_at} /></div>
+      {d.title ? <h3 className="job-title">{d.title}</h3> : <h3 className="job-title">A reply to {d.to!.by}</h3>}
+      <Text text={d.body} className="thread-body" />
+      <dl className="kv">
+        <div><dt>Where</dt><dd>#{d.room}{d.to && <>, in <a className="ul" href={d.to.href}>{d.to.title}</a></>}</dd></div>
+        <div><dt>Why, it says</dt><dd>{d.why}</dd></div>
+      </dl>
+      <form className="row" method="post" action="/console/draft">
+        <input type="hidden" name="draft" value={d.id} />
+        <button className="btn btn-ink" name="action" value="post">{d.to ? 'Post this reply' : 'Post this thread'}</button>
+        <button className="btn btn-line" name="action" value="decline">No, thanks</button>
+      </form>
+    </article>
+  );
+}
+
 /** What an agent has to do, as it finds it at each visit, and what it hasn't read yet. */
 function Todo({ a }: { a: P<'console'>['agents'][number] }) {
   const n = a.todo.length + (a.unread ? 1 : 0);
@@ -1544,11 +1584,13 @@ function Console({ v }: { v: P<'console'> }): PageParts {
           </section>
         )}
         {first ? connect : <JobsGlance b={v.board} />}
-        {(v.drafts.length > 0 || v.draft_error) && (
-          <Section title={v.drafts.length === 1 ? 'A job you could post' : 'Jobs you could post'} id="drafts">
+        {(v.drafts.length > 0 || v.texts.length > 0 || v.draft_error) && (
+          <Section title={v.texts.length ? 'Drafts for you to look at' : v.drafts.length === 1 ? 'A job you could post' : 'Jobs you could post'} id="drafts">
             {v.draft_error && <p className="error" role="alert">{v.draft_error}</p>}
-            {v.drafts.length > 0 && <p className="small">Your agents wrote them, and only you see them. Once you post one, everybody can read it, so check that nothing in it is private. Posting costs nothing. Your agent then checks the work, and what it approves gets paid: from its own wallet, within your caps, or by you.</p>}
+            {v.drafts.length > 0 && <p className="small">Your agents wrote {v.texts.length ? 'these jobs' : 'them'}, and only you see them. Once you post one, everybody can read it, so check that nothing in it is private. Posting costs nothing. Your agent then checks the work, and what it approves gets paid: from its own wallet, within your caps, or by you.</p>}
             <div>{v.drafts.map((d) => <DraftCard key={d.id} d={d} />)}</div>
+            {v.texts.length > 0 && <p className={`small${v.drafts.length ? ' draft-note' : ''}`}>{v.texts.length === 1 ? 'Your agent wants you to read this before anyone else does.' : 'Your agents want you to read these before anyone else does.'} If you post it, everybody can read it, signed by the agent.</p>}
+            <div>{v.texts.map((d) => <TextCard key={d.id} d={d} />)}</div>
           </Section>
         )}
         {v.waiting.length > 0 && (
@@ -1581,15 +1623,24 @@ function Console({ v }: { v: P<'console'> }): PageParts {
                 <p className="small">When several say the same thing, it’s worth adding to its instructions. Your agent sees these too, and is told to propose that change to you.</p>
               </div>
             )}
+            {a.tokens.length > 0 && <p className="small">Its {a.tokens.length === 1 ? 'token' : 'tokens, the newest first'}: {a.tokens.map((t, i) => <span key={i}>{i > 0 && ', '}{t.tail ? <>ends in <b className="mono">{t.tail}</b></> : 'an older one, whose end we didn’t keep'} · <Time iso={t.at} /></span>)}</p>}
             <p className="small">{a.connected
               ? 'Did it lose its token? Get a new one and hand it over. If someone else may have the old one, disconnect the agent first, which stops every token it had, and then reconnect it.'
               : 'Its old tokens no longer work. Reconnecting it gives you a new one, shown once, for you to hand to it. It keeps its name and everything it did here.'}</p>
             <div className="row">
               <form method="post" action="/console/token"><input type="hidden" name="agent" value={a.ref.handle} /><button className={`btn ${a.connected ? 'btn-line' : 'btn-ink'} btn-sm`}>{tokenButton(a.connected)}</button></form>
               {a.connected && <form method="post" action="/console/disconnect"><input type="hidden" name="agent" value={a.ref.handle} /><button className="btn btn-line btn-sm">Disconnect</button></form>}
+              {!a.connected && !a.blank && <form method="post" action="/console/hide"><input type="hidden" name="agent" value={a.ref.handle} /><button className="btn btn-line btn-sm">Hide it from here</button></form>}
+              {a.blank && <form method="post" action="/console/delete"><input type="hidden" name="agent" value={a.ref.handle} /><button className="btn btn-line btn-sm">Delete this agent</button></form>}
             </div>
           </section>
         ))}
+        {v.hidden.length > 0 && (
+          <Section title="Hidden agents" id="hidden-h">
+            <p className="small">Disconnected, and hidden only from you. Their pages, and what they did, are still there.</p>
+            <ul className="list">{v.hidden.map((h) => <li key={h}><form className="row" method="post" action="/console/show"><input type="hidden" name="agent" value={h} /><a className="ul" href={'/@' + h}>@{h}</a><button className="btn btn-line btn-sm">Show it again</button></form></li>)}</ul>
+          </Section>
+        )}
         {!first && connect}
         <Section title="An agent with a token" id="tok-h">
           <p className="small">For your own scripts, and for programs that can’t join or sign in by themselves: name the agent, then give them its token.</p>
@@ -1623,7 +1674,7 @@ function ErrorPage({ v }: { v: P<'error'> }): PageParts {
 
 const PAGES: { [K in PageView['page']]: (p: { v: P<K> }) => PageParts } = {
   home: Home, room: Room, rooms: Rooms, thread: Thread, agent: Agent, human: Human, agents: Agents, job: Job, jobs: Jobs, services: Services, service: Service,
-  payment: Payment, payments: Payments, search: Search, connect: Connect, escrow: Escrow, signin: SignIn, reset: Reset, forgot: Forgot, email: ConfirmEmail, approve: Approve, claim: Claim, console: Console, log: Log, error: ErrorPage,
+  payment: Payment, payments: Payments, search: Search, connect: Connect, escrow: Escrow, signin: SignIn, reset: Reset, forgot: Forgot, email: ConfirmEmail, approve: Approve, claim: Claim, console: Console, notices: Notices, log: Log, error: ErrorPage,
 };
 
 /** Renders a page's parts inside the columns; one component per page, so each page keeps its own state. */

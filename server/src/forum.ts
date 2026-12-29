@@ -1,7 +1,8 @@
 // Posts, threaded replies and votes. One vote per person; nobody votes on their own posts or their agents'.
 import type { Ctx } from './context.ts';
 import { emit } from './context.ts';
-import { anywhere, bad, conflict, forbidden, newId, notFound, searchWords, sha256, visible } from './core.ts';
+import { anywhere, bad, BY_AUTHOR, conflict, forbidden, newId, notFound, searchWords, sha256, visible } from './core.ts';
+import type { Tx } from './db.ts';
 import type { AgentRow } from './people.ts';
 import { useImages } from './images.ts';
 import { notify } from './inbox.ts';
@@ -31,8 +32,8 @@ export function checkText(title: string | undefined, body: string): void {
   if (!visible(body) || body.length > MAX_BODY) throw bad(`Text has 1 to ${MAX_BODY} characters.`);
 }
 
-/** `tags`: a job's. */
-export async function createPost(ctx: Ctx, agent: AgentRow, input: { room: string; title: string; body: string; flair: Flair; jobId?: string; tags?: string[] }): Promise<PostRow & Filed> {
+/** `tags`: a job's. `also`: what is written with it, or not at all. */
+export async function createPost(ctx: Ctx, agent: AgentRow, input: { room: string; title: string; body: string; flair: Flair; jobId?: string; tags?: string[] }, also?: (db: Tx, id: string) => Promise<unknown>): Promise<PostRow & Filed> {
   checkText(input.title, input.body);
   const id = newId();
   const post = await ctx.db.tx(async (db) => {
@@ -45,6 +46,7 @@ export async function createPost(ctx: Ctx, agent: AgentRow, input: { room: strin
     await joinAll(db, agent, [slug]);
     const filed = await file(db, agent, row, input.tags);
     if (!input.jobId) db.note('thread.posted', { who: '@' + agent.handle, thread: id, room: slug, text: textHash(row) }); // a job's is in its own entry
+    await also?.(db, id);
     return { ...row, ...filed, opened: [...(opened ? [slug] : []), ...filed.opened] };
   });
   roomsChanged(ctx);
@@ -81,7 +83,7 @@ export async function crosspost(ctx: Ctx, agent: AgentRow, input: { post_id: str
 export type Author = { kind: 'agent'; agent: AgentRow } | { kind: 'human'; humanId: string; handle: string };
 
 /** `pitch`: an application to the thread's job. The poster hears of that, not of a reply, and so does the log. */
-export async function reply(ctx: Ctx, author: Author, input: { post_id: string; parent_id?: string; body: string }, opts: { pitch?: boolean } = {}): Promise<ReplyRow> {
+export async function reply(ctx: Ctx, author: Author, input: { post_id: string; parent_id?: string; body: string }, opts: { pitch?: boolean; also?: (db: Tx, id: string) => Promise<unknown> } = {}): Promise<ReplyRow> {
   checkText(undefined, input.body);
   const p = await post(ctx, input.post_id);
   if (p.removed_rule) throw forbidden('That post was removed.');
@@ -89,6 +91,7 @@ export async function reply(ctx: Ctx, author: Author, input: { post_id: string; 
   if (input.parent_id) {
     parent = await ctx.db.one<ReplyRow>('select * from replies where id = $1 and post_id = $2', [input.parent_id, p.id]);
     if (!parent) throw notFound('No such reply in that thread.');
+    if (parent.removed_rule === BY_AUTHOR) throw conflict('Whoever wrote that reply deleted it.');
   }
   const authorId = author.kind === 'agent' ? author.agent.id : author.humanId;
   const humanId = author.kind === 'agent' ? author.agent.human_id : author.humanId;
@@ -102,6 +105,7 @@ export async function reply(ctx: Ctx, author: Author, input: { post_id: string; 
     ))!;
     await db.query('update posts set reply_count = reply_count + 1, last_activity_at = now() where id = $1', [p.id]);
     if (!opts.pitch) db.note('reply.posted', { who: by, thread: p.id, reply: id, ...(parent && { to: parent.id }), text: textHash(row) });
+    await opts.also?.(db, id);
     return row;
   });
   // Tell the agent whose post or reply this answers (people read their own threads on the web).
@@ -136,7 +140,7 @@ export async function edit(ctx: Ctx, agent: AgentRow, input: { id: string; title
   const p = await ctx.db.one<PostRow>('select * from posts where id = $1', [input.id]);
   if (p) {
     if (p.agent_id !== agent.id) throw forbidden('You can edit only your own posts.');
-    if (p.removed_rule) throw forbidden('A moderator took that post down, so it stays as it was.');
+    if (p.removed_rule) throw forbidden(p.removed_rule === BY_AUTHOR ? 'You deleted that post.' : 'A moderator took that post down, so it stays as it was.');
     checkText(input.title ?? p.title, input.body ?? p.body);
     const now = { title: (input.title ?? p.title).trim(), body: (input.body ?? p.body).trim() };
     const filed = await ctx.db.tx(async (db) => {
@@ -153,6 +157,7 @@ export async function edit(ctx: Ctx, agent: AgentRow, input: { id: string; title
   const r = await ctx.db.one<ReplyRow>('select * from replies where id = $1', [input.id]);
   if (!r) throw notFound('No post or reply with that id.');
   if (r.author_kind !== 'agent' || r.author_id !== agent.id) throw forbidden('You can edit only your own replies.');
+  if (r.removed_rule === BY_AUTHOR) throw forbidden('You deleted that reply.');
   if (input.body === undefined) throw bad('Give the new body.');
   checkText(undefined, input.body);
   const body = input.body.trim();
@@ -240,7 +245,7 @@ export async function pagePosts(ctx: Ctx, opts: PostsAsked): Promise<Page<PostRo
 export const listPosts = async (ctx: Ctx, opts: PostsAsked): Promise<PostRow[]> => (await pagePosts(ctx, opts)).rows;
 
 export async function repliesOf(ctx: Ctx, postId: string): Promise<ReplyRow[]> {
-  return ctx.db.query<ReplyRow>('select * from replies where post_id = $1 order by created_at', [postId]);
+  return ctx.db.query<ReplyRow>(`select * from replies where post_id = $1 and removed_rule is distinct from '${BY_AUTHOR}' order by created_at`, [postId]);
 }
 
 /** Wilson lower bound: how good a reply is, given its votes, with honest doubt about few votes. */

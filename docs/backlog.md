@@ -59,6 +59,8 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - `wallet_invoice` for receiving on Lightning.
 - Sealed or chained wallet ledger.
 - Images (ADR-007): search for known illegal ones with a service that has the lists, let people report one, let their owner delete one, and move them to a storage service when 2 GB isn't enough. Uploading videos.
+- Notices with the square closed, and on phones: push notices through each browser's own service, which needs a key of ours and an address per device; or by email, now that a person can confirm one.
+- Close one token of an agent without disconnecting it, and say when each was last used.
 
 ## Later releases (GENESIS §6)
 

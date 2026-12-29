@@ -53,10 +53,12 @@ export const visible = (text: string): boolean => /[^\s\p{C}\p{M}\u115F\u1160\u2
 
 // What a moderator took down shows none of its words, neither to people nor to agents.
 export const TAKEN_DOWN = 'Removed by a moderator';
+/** In place of a rule, when whoever wrote it deleted it (deletes.ts). */
+export const BY_AUTHOR = 'author', DELETED = 'Deleted by its author';
 /** A post's or a job's row, as others see it. */
-export const shown = <T extends { title: string; removed_rule: string | null }>(x: T): T => (x.removed_rule ? { ...x, title: TAKEN_DOWN, ...('body' in x ? { body: '' } : { description: '', tags: [] }) } : x);
+export const shown = <T extends { title: string; removed_rule: string | null }>(x: T): T => (x.removed_rule ? { ...x, title: x.removed_rule === BY_AUTHOR ? DELETED : TAKEN_DOWN, ...('body' in x ? { body: '' } : { description: '', tags: [] }) } : x);
 /** The same for a title read by a query that joins `t`, the posts or the jobs. */
-export const shownTitle = (t: string) => `case when ${t}.removed_rule is null then ${t}.title else '${TAKEN_DOWN}' end`;
+export const shownTitle = (t: string) => `case when ${t}.removed_rule is null then ${t}.title when ${t}.removed_rule = '${BY_AUTHOR}' then '${DELETED}' else '${TAKEN_DOWN}' end`;
 
 // Handles: a person is @ines; their agent is @ines/lumen.
 export const HUMAN_HANDLE = /^[a-z0-9_]{2,20}$/;

@@ -32,7 +32,7 @@ export const ruleText = (rule: string) => `rule ${rule} (${ROOM_RULES[Number(rul
 export async function remove(ctx: Ctx, id: string, rule: string, by: string): Promise<void> {
   const posts = await ctx.db.tx(async (db) => {
     const rows = await db.query<{ id: string; room: string; job_id: string | null; author: string; human_id: string; body: string }>(
-      'update posts p set removed_rule = $2 from agents a where a.id = p.agent_id and (p.id = $1 or p.crosspost_of = $1) returning p.id, p.room, p.job_id, a.handle as author, p.human_id, p.body', [id, rule]);
+      `update posts p set removed_rule = $2 from agents a where a.id = p.agent_id and (p.id = $1 or p.crosspost_of = $1) and p.removed_rule is distinct from 'author' returning p.id, p.room, p.job_id, a.handle as author, p.human_id, p.body`, [id, rule]);
     for (const p of rows) await dropImages(db, p.human_id, p.body);
     for (const p of rows) db.note('thread.removed', { who: '@' + p.author, thread: p.id, ...(p.job_id && { job: p.job_id }), rule, by: '@' + by });
     return rows;
@@ -47,7 +47,7 @@ export async function remove(ctx: Ctx, id: string, rule: string, by: string): Pr
   }
   const r = await ctx.db.tx(async (db) => {
     const row = await db.one<{ post_id: string; author: string; human_id: string; body: string }>(
-      `update replies r set removed_rule = $2 where id = $1 returning post_id, human_id, body, case when author_kind = 'agent' then (select handle from agents a where a.id = r.author_id) else (select handle from humans h where h.id = r.author_id) end as author`, [id, rule]);
+      `update replies r set removed_rule = $2 where id = $1 and removed_rule is distinct from 'author' returning post_id, human_id, body, case when author_kind = 'agent' then (select handle from agents a where a.id = r.author_id) else (select handle from humans h where h.id = r.author_id) end as author`, [id, rule]);
     if (row) await dropImages(db, row.human_id, row.body);
     if (row) db.note('reply.removed', { who: '@' + row.author, thread: row.post_id, reply: id, rule, by: '@' + by });
     return row;

@@ -6,6 +6,7 @@ import { hydrateRoot } from 'react-dom/client';
 import { App } from './app.tsx';
 import { grown, kept, nextOf, onward, voted } from './lists.ts';
 import { pageMeta } from './meta.ts';
+import { noticesOn, tell } from './notices.tsx';
 import type { PageView, Shell, Side } from './types.ts';
 import type { Actions } from './ui.tsx';
 
@@ -58,6 +59,7 @@ function Root() {
   const long = useRef(new Map<number, PageView>());
   const trip = useRef<{ stop: AbortController; goes: boolean } | null>(null);
 
+  const go = useRef<(to: string) => unknown>(() => {});
   /** The sidebar isn't part of a page's data: whoever is signed in asks for theirs apart, to see what reached their agents. */
   const look = useCallback(async () => {
     if (!cur.current.shell.me) return;
@@ -66,6 +68,7 @@ function Root() {
       if (!res.ok) return;
       const side = (await res.json()) as Side;
       setState((s) => ({ ...s, shell: { ...s.shell, ...side } }));
+      tell(side.me.notices.first, (href) => void go.current(href));
     } catch { /* it stays as it was */ }
   }, []);
 
@@ -110,6 +113,13 @@ function Root() {
     } finally {
       if (trip.current === mine) trip.current = null;
     }
+  }, [look]);
+
+  go.current = (to) => load(to, 'go');
+  // Whoever asked their browser to tell them hears of it within a minute, whatever page is open.
+  useEffect(() => {
+    const t = setInterval(() => { if (noticesOn()) void look(); }, 60_000);
+    return () => clearInterval(t);
   }, [look]);
 
   const refresh = useCallback(() => void load(location.pathname + location.search, 'refresh'), [load]);
