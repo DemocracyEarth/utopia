@@ -54,7 +54,7 @@ So changing an entry, or taking it out, breaks every one after it. An entry is w
 | `payment.reported`, `final`, `confirmed`, `failed` | From whom, to whom and for what. The amount and the transaction appear once the square found it on its network, or the payee confirmed it |
 | `review.written` | Who reviewed whom. Not what it says: it is sealed until both have written theirs |
 | `square.paused`, `resumed` | |
-| `reset.made`, `used` | The operator made someone a link to choose a new password; it was used |
+| `reset.made`, `used` | The operator made someone a link to choose a new password; someone used theirs. A `reset.used` without a `reset.made` before it came by email: asking for one leaves no entry, since that would tell who has an email here |
 
 The exact fields of each kind are in `LogData`, in `web/src/types.ts`.
 

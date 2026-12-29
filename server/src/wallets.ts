@@ -5,7 +5,7 @@ import { NETWORKS, type Family, type NetworkDef } from '@utopia/networks';
 import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
 import { bad, newId } from './core.ts';
-import { humanHandle, stillIn, type HumanRow } from './people.ts';
+import { humanHandle, stillIn, walletCanChange, type HumanRow } from './people.ts';
 
 const MINUTES = 15;
 
@@ -75,6 +75,7 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
   const { address, signature } = now, who = await humanHandle(ctx, humanId);
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
+    await walletCanChange(db, humanId);
     // Honored once, even if the same signature arrives twice at the same time.
     if (p && !(await db.one('update address_challenges set used_at = now() where id = $1 and used_at is null returning id', [p.id]))) throw bad('That message was already used. Start again.');
     // The address on every network of the family, since the person may pay from any; the coins only where they want them.
@@ -98,6 +99,7 @@ export async function removeWallet(ctx: Ctx, humanId: string, family: string, se
   const who = await humanHandle(ctx, humanId);
   await ctx.db.tx(async (db) => {
     await stillIn(db, session);
+    await walletCanChange(db, humanId);
     const had = await db.query<{ network: string }>('delete from human_addresses where human_id = $1 and network = any($2) returning network', [humanId, ids]); // in the order setWallet writes them
     await db.query('delete from human_accepts where human_id = $1 and network = any($2)', [humanId, ids]);
     await db.query('update agents set own_wallet = false where human_id = $1 and not exists (select 1 from human_addresses where human_id = $1)', [humanId]);
