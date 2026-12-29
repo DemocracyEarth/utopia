@@ -5,6 +5,10 @@ import { CARD, ownCard } from './card.ts';
 import { pageMeta } from './meta.ts';
 import type { PageView, Shell } from './types.ts';
 import type { Actions } from './ui.tsx';
+import * as spanish from './es.ts';
+import { langOf, learn, wordsIn } from './words.tsx';
+
+learn(spanish);
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const inert: Actions = { vote: async () => null, post: async () => null, addImage: async () => null, refresh: () => {}, more: async () => false, toast: () => {} };
@@ -13,7 +17,7 @@ const inert: Actions = { vote: async () => null, post: async () => null, addImag
 export const safeJson = (x: unknown) => JSON.stringify(x).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
 export function renderPage(view: PageView, base: Omit<Shell, 'title' | 'description'>): string {
-  const meta = pageMeta(view);
+  const meta = pageMeta(view, wordsIn(langOf(view.page, base.lang)));
   const shell: Shell = { ...base, ...meta };
   const body = renderToString(<App view={view} shell={shell} actions={inert} />);
   const site = shell.mcp.replace(/\/mcp$/, '');
@@ -21,7 +25,7 @@ export function renderPage(view: PageView, base: Omit<Shell, 'title' | 'descript
   const own = ownCard(view), card = own ? { path: own.path, alt: own.alt, v: `${v}-${own.v}` } : { ...CARD, v };
   const json = shell.url + (shell.url.includes('?') ? '&' : '?') + 'format=json';
   return `<!doctype html>
-<html lang="en">
+<html lang="${base.lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">

@@ -241,6 +241,7 @@ export type Invite = { code: string; ok: boolean } | null;
 
 export interface Shell {
   url: string; // the path and query of this page
+  lang: 'en' | 'es'; // the reader's: the frame's, and that of the pages that are translated (words.tsx)
   title: string;
   description: string;
   me: Me | null;

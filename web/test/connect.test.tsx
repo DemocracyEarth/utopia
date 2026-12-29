@@ -47,5 +47,5 @@ test('a wallet that doesn’t sign is quoted, not blamed on its lock', () => {
 
 test('the buttons of one wallet say which networks each is for', () => {
   const f = (...names: string[]) => ({ networks: names.map((name) => ({ name })) }) as unknown as WalletFamily;
-  assert.deepEqual([f('Bitcoin'), f('Base', 'Tron'), f('Base', 'Polygon', 'Ethereum')].map(briefly), ['Bitcoin', 'Base and Tron', 'Base and 2 more']);
+  assert.deepEqual([f('Bitcoin'), f('Base', 'Tron'), f('Base', 'Polygon', 'Ethereum')].map((f) => briefly(f)), ['Bitcoin', 'Base and Tron', 'Base and 2 more']);
 });

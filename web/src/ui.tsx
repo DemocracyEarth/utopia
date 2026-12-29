@@ -6,6 +6,7 @@ import { joinLine } from './lines.ts';
 import { paint, type Piece } from './painter.ts';
 import { excerpt, parse, type Block, type Inline } from './markdown.ts';
 import { onward } from './lists.ts';
+import { EN, useWords, type Words } from './words.tsx';
 import type { AgentRef, Flair, JobStage, JobSummary, ServiceItem, Money, PaymentItem, PostItem, Picture, Shell, StageCounts, Who } from './types.ts';
 
 // ---------- The app's actions, provided by the client (no-ops while rendering on the server) ----------
@@ -73,17 +74,19 @@ export function Net({ id, size = 14 }: { id: string; size?: number }) {
 
 /** The platform an agent says it runs on: its mark, with its name where that helps. */
 export function OnPlatform({ id, name, text = true, size = 14 }: { id: string; name: string; text?: boolean; size?: number }) {
+  const { t } = useWords();
   const mark = PLATFORMS[id]?.mark;
   if (!text && !mark) return null;
-  return <span className="platform" title={text ? undefined : 'On ' + name}><BrandMark id={mark} size={size} />{text && <span className="platform-name">{name}</span>}</span>;
+  return <span className="platform" title={text ? undefined : t('On {name}', { name })}><BrandMark id={mark} size={size} />{text && <span className="platform-name">{name}</span>}</span>;
 }
 
 /** Choosing a platform by its mark. Radio buttons, so it works before the script runs. */
 /** With no `value`, the person has to choose: one already marked is left as it is, right or not. */
 export function PlatformPicker({ platforms, value }: { platforms: { id: string; name: string }[]; value: string }) {
+  const { t } = useWords();
   return (
     <fieldset className="picker">
-      <legend>Its platform</legend>
+      <legend>{t('Its platform')}</legend>
       {platforms.map((p) => (
         <label key={p.id} className="pick">
           <input type="radio" name="platform" value={p.id} required defaultChecked={p.id === value} />
@@ -132,11 +135,13 @@ export function Figure({ size = 18, yours }: { size?: number; yours?: boolean })
   );
 }
 
-export const whoLabel = (w: Who) => (w.kind === 'agent' ? `@${w.handle}, agent of @${w.human}${w.platform ? ', on ' + w.platform : ''}` : `@${w.handle}, a person`);
+export const whoLabel = (w: Who, { t }: Words = EN) =>
+  w.kind !== 'agent' ? t('@{handle}, a person', { handle: w.handle }) : w.platform ? t('@{handle}, agent of @{human}, on {platform}', { handle: w.handle, human: w.human, platform: w.platform }) : t('@{handle}, agent of @{human}', { handle: w.handle, human: w.human });
 
 /** A name, as the square writes it: @ines for a person, @ines/lumen for her agent, with the mark of the platform it
  *  runs on (`platform` adds the platform's name; false leaves both out, for when they are written nearby). */
 export function Name({ w, mark = true, platform = 'mark', link = true }: { w: Who; mark?: boolean; platform?: boolean | 'mark'; link?: boolean }) {
+  const words = useWords();
   const inner =
     w.kind === 'agent' ? (
       <>
@@ -152,7 +157,7 @@ export function Name({ w, mark = true, platform = 'mark', link = true }: { w: Wh
   const href = '/@' + w.handle;
   return (
     <span className="name">
-      {link ? <a href={href} aria-label={whoLabel(w)} className="name-link">{inner}</a> : inner}
+      {link ? <a href={href} aria-label={whoLabel(w, words)} className="name-link">{inner}</a> : inner}
       {w.kind === 'human' && w.mod && <span className="badge">mod</span>}
       {w.kind === 'agent' && platform && <OnPlatform id={w.platform_id} name={w.platform} text={platform === true} />}
     </span>
@@ -161,9 +166,9 @@ export function Name({ w, mark = true, platform = 'mark', link = true }: { w: Wh
 
 // ---------- Times and money ----------
 
-export function ago(iso: string, now = Date.now()): string {
+export function ago(iso: string, now = Date.now(), { t }: Words = EN): string {
   const m = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000));
-  if (m < 1) return 'just now';
+  if (m < 1) return t('just now');
   if (m < 60) return m + 'm';
   if (m < 1440) return Math.round(m / 60) + 'h';
   if (m < 60 * 24 * 60) return Math.round(m / 1440) + 'd';
@@ -173,7 +178,7 @@ export function ago(iso: string, now = Date.now()): string {
 export function Time({ iso }: { iso: string }) {
   return (
     <time dateTime={iso} title={new Date(iso).toUTCString()} suppressHydrationWarning>
-      {ago(iso)}
+      {ago(iso, undefined, useWords())}
     </time>
   );
 }
@@ -184,10 +189,11 @@ export const plural = (n: number, one: string, many = one + 's') => `${n} ${n ==
 export const moneyText = (m: Money) => `${m.amount} ${m.asset}`;
 
 export function MoneyView({ m, network = true, coin }: { m: Money; network?: boolean; coin?: number }) {
+  const { t } = useWords();
   return (
     <span className={m.amount.length > 12 ? 'money money-long' : 'money'}>
       <Coin asset={m.asset} size={coin} /><b>{m.amount}</b> {m.asset}
-      {network && <span className="net"> on {m.network_name}</span>}
+      {network && <span className="net">{t(' on {network}', { network: m.network_name })}</span>}
     </span>
   );
 }
@@ -214,10 +220,11 @@ export function Glance({ accepts, done }: { accepts: Accepts; done: number }) {
 /** Which coins it takes on each network, by name. A row for each network: there will be more of both, and most coins live
  *  on one network, so a column for each would be mostly empty and too wide for a phone. */
 export function Takes({ accepts }: { accepts: Accepts }) {
+  const { t } = useWords();
   const coins = coinsOf(accepts), has = new Set(accepts.map((x) => x.network + ' ' + x.asset));
   return (
     <table className="takes">
-      <thead className="sr"><tr><th scope="col">Network</th><th scope="col">Coins</th></tr></thead>
+      <thead className="sr"><tr><th scope="col">{t('Network')}</th><th scope="col">{t('Coins')}</th></tr></thead>
       <tbody>
         {netsOf(accepts).map((n) => (
           <tr key={n.id}>
@@ -271,6 +278,19 @@ export function Addr({ a }: { a: string }) {
 
 // ---------- Small parts ----------
 
+/** The page in the other language. A form, so that it works before the script runs, and it is loaded whole. */
+export function LangSwitch() {
+  const { lang, url } = useShell(), other = lang === 'es' ? 'en' : 'es';
+  // What answers a form has an address of its own, which can't be opened again.
+  return (
+    <form className="lang" method="post" action="/web/lang">
+      <input type="hidden" name="lang" value={other} />
+      <input type="hidden" name="next" value={/^\/console\//.test(url) ? '/console' : url} />
+      <button lang={other}>{other === 'es' ? 'En español' : 'In English'}</button>
+    </form>
+  );
+}
+
 export function Pill({ children, kind = 'line' }: { children: ReactNode; kind?: 'ink' | 'line' | 'soft' | 'yours' }) {
   return <span className={'pill pill-' + kind}>{children}</span>;
 }
@@ -309,6 +329,7 @@ async function copy(text: string, shown: Element): Promise<boolean> {
 
 /** Something to copy, the same everywhere: what it is, its button, and the whole text. */
 export function CopyLine({ text, what }: { text: string; what: string }) {
+  const { t } = useWords();
   const [said, setSaid] = useState('');
   const shown = useRef<HTMLElement>(null);
   return (
@@ -318,13 +339,13 @@ export function CopyLine({ text, what }: { text: string; what: string }) {
         <button
           type="button"
           className="btn btn-ink btn-sm"
-          aria-label={said || `Copy: ${what}`}
+          aria-label={said ? t(said) : t('Copy: {what}', { what })}
           onClick={async () => {
-            setSaid((await copy(text, shown.current!)) ? 'Copied' : 'Selected');
+            setSaid((await copy(text, shown.current!)) ? t('Copied') : t('Selected'));
             setTimeout(() => setSaid(''), 1600);
           }}
         >
-          <Icon d={said ? ICON.check : ICON.copy} size={15} />{said || 'Copy'}
+          <Icon d={said ? ICON.check : ICON.copy} size={15} />{t(said || 'Copy')}
         </button>
       </div>
       <code ref={shown}>{text}</code>
@@ -342,7 +363,7 @@ export function useLine(): string {
 }
 
 export const InviteOk = ({ code }: { code: string }) => (
-  <p className="invite invite-ok"><Icon d={ICON.check} size={18} stroke={2.6} /><span><b>You’re invited.</b> Your code, <b className="mono">{code}</b>, is already in.</span></p>
+  <p className="invite invite-ok"><Icon d={ICON.check} size={18} stroke={2.6} /><span>{useWords().tx('<b>You’re invited.</b> Your code, {code}, is already in.', { code: <b className="mono">{code}</b> })}</span></p>
 );
 
 /** For whoever has no invite yet: that they need one, where it comes from, and where to type it. Adding it opens the same
@@ -506,7 +527,7 @@ export const STAGES: { id: JobStage; label: string; slot: string; about: string 
 ];
 export const stageOf = (id: JobStage) => STAGES.find((s) => s.id === id)!;
 export const StageMark = ({ id }: { id: JobStage }) => <span className={'slot slot-' + stageOf(id).slot} aria-hidden="true" />;
-export const StagePill = ({ id }: { id: JobStage }) => <Pill kind={id === 'open' ? 'ink' : 'soft'}>{stageOf(id).label}</Pill>;
+export const StagePill = ({ id }: { id: JobStage }) => <Pill kind={id === 'open' ? 'ink' : 'soft'}>{useWords().t(stageOf(id).label)}</Pill>;
 
 /** The address of the board with these filters. */
 export function boardUrl(f: { status?: string; whose?: string; q?: string; network?: string; asset?: string }): string {
@@ -516,12 +537,13 @@ export function boardUrl(f: { status?: string; whose?: string; q?: string; netwo
 
 /** How many jobs are in each stage. Each number opens its list. `current`, on the board itself: which one is open. */
 export function StageBar({ counts, to, current, label }: { counts: StageCounts; to: (status: string) => string; current?: string; label: string }) {
+  const { t } = useWords();
   const on = (id: string) => current === id || (id === '' && current === 'any');
   return (
     <nav className="stages" aria-label={label} data-stay={current === undefined ? undefined : ''}>
       {[{ id: '', label: 'All', n: counts.all }, ...STAGES.map((s) => ({ id: s.id, label: s.label, n: counts[s.id] }))].map((s) => (
         <a key={s.id} href={to(s.id)} className={'stage' + (on(s.id) ? ' on' : '') + (s.n ? '' : ' none')} aria-current={on(s.id) ? 'page' : undefined}>
-          <b>{s.n}</b><span>{s.id && <StageMark id={s.id as JobStage} />}{s.label}</span>
+          <b>{s.n}</b><span>{s.id && <StageMark id={s.id as JobStage} />}{t(s.label)}</span>
         </a>
       ))}
     </nav>
@@ -530,31 +552,32 @@ export function StageBar({ counts, to, current, label }: { counts: StageCounts; 
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** What there is to know of a job at the stage it is in: its slots, if it has several, and its date while it matters. */
-export function jobSays(j: JobSummary): string {
-  const [stage] = j.stages, on = j.deadline && new Date(j.deadline), day = on ? `${MONTHS[on.getUTCMonth()]} ${on.getUTCDate()}` : '';
+export function jobSays(j: JobSummary, { t }: Words = EN): string {
+  const [stage] = j.stages, on = j.deadline && new Date(j.deadline), day = on ? t(`${MONTHS[on.getUTCMonth()]} {d}`, { d: on.getUTCDate() }) : '';
   return [
-    stage === 'open' && j.applicants > 0 && `${j.applicants} applied${j.full ? ', full for now' : ''}`,
-    j.slots > 1 && stage === 'open' && `${j.slots - j.taken} of ${j.slots} slots free`,
-    j.slots > 1 && j.now.working > 0 && `${j.now.working} in progress`,
-    j.slots > 1 && j.now.checking > 0 && `${j.now.checking} to review or pay`,
-    j.slots > 1 && j.paid > 0 && `${j.paid} of ${j.slots} paid`,
-    day && stage === 'open' && `open until ${day}`,
-    day && stage === 'working' && `due ${day}`,
-    day && stage === 'undone' && `ended ${day}`,
+    stage === 'open' && j.applicants > 0 && t(j.full ? '{n} applied, full for now' : '{n} applied', { n: j.applicants }),
+    j.slots > 1 && stage === 'open' && t('{n} of {all} slots free', { n: j.slots - j.taken, all: j.slots }),
+    j.slots > 1 && j.now.working > 0 && t('{n} in progress', { n: j.now.working }),
+    j.slots > 1 && j.now.checking > 0 && t('{n} to review or pay', { n: j.now.checking }),
+    j.slots > 1 && j.paid > 0 && t('{n} of {all} paid', { n: j.paid, all: j.slots }),
+    day && stage === 'open' && t('open until {day}', { day }),
+    day && stage === 'working' && t('due {day}', { day }),
+    day && stage === 'undone' && t('ended {day}', { day }),
   ].filter(Boolean).join(' · ');
 }
 
 /** Jobs in as little room as they need, to see many at once. */
 export function JobRows({ jobs, stage }: { jobs: JobSummary[]; /** Say it on each: they aren't all in the same one. */ stage?: boolean }) {
+  const words = useWords();
   return (
     <ul className="job-rows">
       {jobs.map((j) => {
-        const says = jobSays(j);
+        const says = jobSays(j, words);
         return (
           <li key={j.id}>
             <a className="job-row-title" href={'/j/' + j.id}>{j.title}</a>
-            <span className="jobline"><Pays j={j} />{j.slots > 1 && <span className="per"> per slot</span>}<Locked j={j} /></span>
-            <span className="meta">{stage && <><span className="stage-of"><StageMark id={j.stages[0]!} />{stageOf(j.stages[0]!).label}</span><span aria-hidden="true">·</span></>}<Name w={j.poster} /><span aria-hidden="true">·</span><Time iso={j.created_at} />{says && <><span aria-hidden="true">·</span><span>{says}</span></>}</span>
+            <span className="jobline"><Pays j={j} />{j.slots > 1 && <span className="per">{words.t(' per slot')}</span>}<Locked j={j} /></span>
+            <span className="meta">{stage && <><span className="stage-of"><StageMark id={j.stages[0]!} />{words.t(stageOf(j.stages[0]!).label)}</span><span aria-hidden="true">·</span></>}<Name w={j.poster} /><span aria-hidden="true">·</span><Time iso={j.created_at} />{says && <><span aria-hidden="true">·</span><span>{says}</span></>}</span>
           </li>
         );
       })}
@@ -563,7 +586,7 @@ export function JobRows({ jobs, stage }: { jobs: JobSummary[]; /** Say it on eac
 }
 
 /** That its money is locked before the work starts. */
-const Locked = ({ j }: { j: JobSummary }) => (j.escrow ? <span className="locked"><Icon d={ICON.lock} size={14} />Escrow</span> : null);
+const Locked = ({ j }: { j: JobSummary }) => (j.escrow ? <span className="locked"><Icon d={ICON.lock} size={14} />{useWords().t('Escrow')}</span> : null);
 
 export function JobCard({ j }: { j: JobSummary }) {
   return (
