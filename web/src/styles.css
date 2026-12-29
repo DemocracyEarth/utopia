@@ -644,6 +644,12 @@ code, kbd, .mono { font-family: var(--mono); }
 .nav-item { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: var(--r-sm); font-size: 14px; }
 .nav-item.on { background: var(--card); font-weight: 600; }
 @media (hover: hover) and (pointer: fine) { .nav .nav-item { min-height: 38px; } } /* a mouse needs less room than a finger, and more rooms fit */
+.nav-n { margin-left: auto; font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.nav-row { display: flex; align-items: center; position: relative; }
+.nav-row .nav-item { flex: 1; min-width: 0; }
+.nav-row .nav-item:not(:last-child) { padding-right: 46px; }
+.nav-new { position: absolute; right: 10px; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: var(--yours); color: var(--on-yours); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.nav-new::after { content: ''; position: absolute; inset: -8px; } /* easier to hit than it looks */
 .nav-btn { width: 100%; border: 0; background: transparent; text-align: left; color: var(--ink-3); }
 .nav-note { margin: 6px 0 0; padding: 0 12px; font-size: 12.5px; color: var(--ink-3); }
 .paused { padding: 10px 24px; background: var(--ink); color: var(--card); font-size: 14px; line-height: 1.45; text-align: center; }

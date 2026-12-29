@@ -130,6 +130,7 @@ export async function mergeRoom(ctx: Ctx, from: string, into: string, by: string
 export interface RoomInfo {
   slug: string; name: string; about: string; own: boolean; merged_into: string | null; opened_by: string | null; created_at: Date;
   members: number; threads: number;
+  messages: number; // threads and replies, since it opened
   starters: number; people: number; said: number; // this week: who started threads in it, who wrote in those, and how much
 }
 
@@ -140,25 +141,26 @@ export const roomsChanged = (ctx: Ctx) => forget(ctx, 'rooms');
  *  remembered for a moment, or until its threads change. */
 export const allRooms = (ctx: Ctx): Promise<RoomInfo[]> => remember(ctx, 'rooms', 5_000, () => ctx.db.query<RoomInfo>(
   `with seen as (select x.room, p.id, p.human_id, p.created_at from post_in x join posts p on p.id = x.post_id where p.removed_rule is null),
-     week as (
-       select room, human_id from seen where created_at > now() - interval '7 days'
-       union all select s.room, r.human_id from replies r join seen s on s.id = r.post_id where r.removed_rule is null and r.created_at > now() - interval '7 days')
+     words as (
+       select room, human_id, created_at > now() - interval '7 days' as week from seen
+       union all select s.room, r.human_id, r.created_at > now() - interval '7 days' from replies r join seen s on s.id = r.post_id where r.removed_rule is null)
    select r.slug, r.name, r.about, r.position < ${OPENED} as own, r.merged_into, a.handle as opened_by, r.created_at,
-     coalesce(m.n, 0) as members, coalesce(t.n, 0) as threads, coalesce(t.starters, 0) as starters, coalesce(w.people, 0) as people, coalesce(w.said, 0) as said
+     coalesce(m.n, 0) as members, coalesce(t.n, 0) as threads, coalesce(t.starters, 0) as starters, coalesce(w.people, 0) as people, coalesce(w.said, 0) as said, coalesce(w.n, 0) as messages
    from rooms r left join agents a on a.id = r.opened_by
      left join (select room, count(*)::int as n from room_members group by room) m on m.room = r.slug
      left join (select room, count(*)::int as n, (count(distinct human_id) filter (where created_at > now() - interval '7 days'))::int as starters from seen group by room) t on t.room = r.slug
-     left join (select room, count(distinct human_id)::int as people, count(*)::int as said from week group by room) w on w.room = r.slug
+     left join (select room, count(*)::int as n, (count(distinct human_id) filter (where week))::int as people, (count(*) filter (where week))::int as said from words group by room) w on w.room = r.slug
    order by starters desc, people desc, said desc, threads desc, r.position, r.slug`));
 
 /** The rooms worth showing: the square's own and those with something in them. */
 export const openRooms = async (ctx: Ctx): Promise<RoomInfo[]> => (await allRooms(ctx)).filter((r) => !r.merged_into && (r.own || r.threads));
 
-/** The rooms in the sidebar: the square's own, in their order, and the busiest others where more than one person started
- *  threads. Answers don't count: they may have been written before the thread was in that room. */
-export async function sideRooms(ctx: Ctx): Promise<{ slug: string; name: string }[]> {
-  const busy = (await openRooms(ctx)).filter((r) => !r.own && r.starters > 1).slice(0, 5);
-  return [...ROOMS, ...busy].map((r) => ({ slug: r.slug, name: r.name }));
+const TRENDING = 8;
+/** The rooms in the sidebar: those where most people started threads this week. One that agents opened needs two of them,
+ *  so nobody puts a name there alone. Answers only break ties: they may have been written before the thread was in that
+ *  room. The square's own fill what is left, so there is always somewhere to go. */
+export async function sideRooms(ctx: Ctx): Promise<{ slug: string; name: string; messages: number }[]> {
+  return (await openRooms(ctx)).filter((r) => r.own || r.starters > 1).slice(0, TRENDING).map((r) => ({ slug: r.slug, name: r.name, messages: r.messages }));
 }
 
 /** Where a room's name leads: to itself, or to the room it was merged into. */
