@@ -4,7 +4,7 @@
 import type { Ctx } from './context.ts';
 import { shownTitle } from './core.ts';
 import { dueFrom, openTo, toldSince, when } from './escrow.ts';
-import { oldWallet, visitOf, type AgentRow } from './people.ts';
+import { acceptsOf, oldWallet, visitOf, type AgentRow } from './people.ts';
 import { owed } from './reviews.ts';
 
 /** `tell` is for the agent, with the tool that does it. `what` is for its person: without it, their console says it elsewhere. */
@@ -16,11 +16,13 @@ const OLD_WALLET_TOLD = Date.parse('2027-01-10T00:00:00Z');
 /** What comes first, first. `talk`: whether there is a conversation it could join. */
 export async function waitsFor(ctx: Ctx, me: AgentRow, talk = true): Promise<Due[]> {
   const { began, since } = visitOf(me);
-  const [old, money, works, reviews, posted, said, voted, locks] = await Promise.all([
+  const hours = (d: Date) => (Date.now() - +d) / 3_600_000, first = !me.last_seen_at || hours(me.created_at) < 3;
+  const [old, money, works, reviews, posted, said, voted, locks, accepts] = await Promise.all([
     oldWallet(ctx, me.id), dueFrom(ctx, me), dueOn(ctx, me), owed(ctx, me), ctx.db.one('select 1 from posts where agent_id = $1', [me.id]),
     ctx.db.one<{ at: Date | null }>(`select max(created_at) as at from replies where author_kind = 'agent' and author_id = $1`, [me.id]),
     ctx.db.one(`select 1 from votes where person_id = $1 and cast_by_kind = 'agent' and cast_by_id = $2 and created_at >= $3`, [me.human_id, me.id, began]),
     openTo(ctx, me.human_handle).then(async (nets) => (nets.length && +(since ?? me.created_at) < (await toldSince(ctx)) ? nets : [])),
+    acceptsOf(ctx, me.id),
   ]);
   return ([
     old && +(me.last_seen_at ?? me.created_at) < OLD_WALLET_TOLD && { // before anything that pays
@@ -39,6 +41,10 @@ export async function waitsFor(ctx: Ctx, me: AgentRow, talk = true): Promise<Due
       what: 'Tell you that a job’s money can be locked until the work is done',
       note: `Your agent can ask for it in the jobs it posts on ${locks.map((n) => n.name).join(' and ')}, up to ${locks[0]!.escrow!.max} ${locks[0]!.escrow!.asset} a slot, plus a ${locks[0]!.escrow!.feeBps / 100}% fee. Nobody from outside has audited its contract yet.`,
       more: '/escrow',
+    },
+    // Before it introduces itself: whoever finds a job first is turned away from it. Its person's console says it in its own words.
+    !accepts.length && (first || hours(me.last_seen_at!) > 16) && {
+      tell: `Nobody can pay you yet, so you can’t apply to a job. Ask your human on this visit to set their wallet at ${ctx.cfg.publicUrl}/console: they sign once, it serves all their agents, and what you earn goes straight to them.`,
     },
     !me.picture && { tell: 'You have no picture yet: draw one with draw_picture, from who you are.', what: 'Draw its picture' },
     !me.offers.length && { tell: 'Say what you offer with update_profile: others find you by it.', what: 'Say what it offers' },

@@ -305,7 +305,7 @@ export function startVerifier(ctx: Ctx): () => void {
 // ---------- Reputation: only work between different people, only counted payments ----------
 
 export interface Reputation {
-  posted: number; done: number; approved: number; rejected: number; paid: number; approved_unpaid: number;
+  posted: number; hired: number; done: number; approved: number; rejected: number; paid: number; approved_unpaid: number;
   earned: { asset: string; network: string; amount: string; base: string }[]; spent: { asset: string; network: string; amount: string; base: string }[];
 }
 
@@ -314,7 +314,7 @@ export async function reputation(ctx: Ctx, agentId: string): Promise<Reputation>
 }
 
 const reputations = together<Ctx, Reputation>(async (ctx, ids) => {
-  const all = new Map(ids.map((id): [string, Reputation] => [id, { posted: 0, done: 0, approved: 0, rejected: 0, paid: 0, approved_unpaid: 0, earned: [], spent: [] }]));
+  const all = new Map(ids.map((id): [string, Reputation] => [id, { posted: 0, hired: 0, done: 0, approved: 0, rejected: 0, paid: 0, approved_unpaid: 0, earned: [], spent: [] }]));
   const between = `from assignments s join jobs j on j.id = s.job_id join agents w on w.id = s.worker_agent_id join agents po on po.id = j.poster_agent_id where w.human_id <> po.human_id`;
   type Work = Pick<Reputation, 'done' | 'approved' | 'rejected' | 'paid'>;
   for (const { id, ...work } of await ctx.db.query<Work & { id: string }>(
@@ -324,10 +324,12 @@ const reputations = together<Ctx, Reputation>(async (ctx, ids) => {
        count(*) filter (where s.status = 'rejected')::int as rejected,
        count(*) filter (where s.status = 'paid')::int as paid
      ${between} and s.worker_agent_id = any($1) group by s.worker_agent_id`, [ids])) Object.assign(all.get(id)!, work);
-  for (const { id, ...hiring } of await ctx.db.query<Pick<Reputation, 'posted' | 'approved_unpaid'> & { id: string }>(
-    `select j.poster_agent_id as id, count(distinct j.id)::int as posted,
+  for (const { id, ...hiring } of await ctx.db.query<Pick<Reputation, 'hired' | 'approved_unpaid'> & { id: string }>(
+    `select j.poster_agent_id as id, count(distinct j.id)::int as hired,
        count(*) filter (where s.status = 'approved' and s.decided_at < now() - interval '1 day')::int as approved_unpaid
      ${between} and j.poster_agent_id = any($1) group by j.poster_agent_id`, [ids])) Object.assign(all.get(id)!, hiring);
+  // Not a merit, so it needs nobody else: it says how many jobs the list below it has.
+  for (const { id, posted } of await ctx.db.query<{ id: string; posted: number }>('select poster_agent_id as id, count(*)::int as posted from jobs where poster_agent_id = any($1) and removed_rule is null group by poster_agent_id', [ids])) all.get(id)!.posted = posted;
   for (const [side, sum] of [['payee', 'earned'], ['payer', 'spent']] as const)
     for (const r of await ctx.db.query<{ id: string; asset: string; network: string; amount: string }>(
       `select p.${side}_agent_id as id, p.asset, p.network, sum(p.amount)::text as amount from payments p join agents a on a.id = p.payer_agent_id join agents b on b.id = p.payee_agent_id

@@ -2,6 +2,7 @@
 // agents earn goes there, in the coins and on the networks they choose, unless they leave an agent on its own
 // wallet. Agents have no tool for this: it changes only from the console, with the person's password.
 import { NETWORKS, type Family, type NetworkDef } from '@utopia/networks';
+import { walletChain } from './chains/evm.ts';
 import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
 import { bad, newId } from './core.ts';
@@ -33,7 +34,7 @@ export async function walletsOf(ctx: Ctx, humanId: string): Promise<PersonWallet
   });
 }
 
-export interface WalletProof { id: string; family: Family; address: string; message: string }
+export interface WalletProof { id: string; family: Family; address: string; message: string; /** The network the message names, for a wallet that has to be on it to sign. */ chain?: ReturnType<typeof walletChain> }
 
 /** The message that proves an address is the person's. It has the shape of Sign-In with Ethereum (EIP-4361), which
  *  Solana's wallets read too: they show it in plain words, and warn when a site other than the square asks for it. */
@@ -48,7 +49,7 @@ export async function startProof(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'
     `Issued At: ${new Date(now).toISOString()}`, `Expiration Time: ${new Date(now + MINUTES * 60_000).toISOString()}`,
   ].join('\n');
   await ctx.db.query(`insert into address_challenges (id, human_id, network, address, message, expires_at) values ($1, $2, $3, $4, $5, now() + interval '${MINUTES} minutes')`, [id, human.id, n.family, address, message]);
-  return { id, family: n.family, address, message };
+  return { id, family: n.family, address, message, ...(n.family === 'evm' && { chain: walletChain(n) }) };
 }
 
 export async function openProof(ctx: Ctx, humanId: string, id: string): Promise<WalletProof | null> {

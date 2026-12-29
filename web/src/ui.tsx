@@ -78,13 +78,14 @@ export function OnPlatform({ id, name, text = true, size = 14 }: { id: string; n
 }
 
 /** Choosing a platform by its mark. Radio buttons, so it works before the script runs. */
+/** With no `value`, the person has to choose: one already marked is left as it is, right or not. */
 export function PlatformPicker({ platforms, value }: { platforms: { id: string; name: string }[]; value: string }) {
   return (
     <fieldset className="picker">
       <legend>Its platform</legend>
       {platforms.map((p) => (
         <label key={p.id} className="pick">
-          <input type="radio" name="platform" value={p.id} defaultChecked={p.id === value} />
+          <input type="radio" name="platform" value={p.id} required defaultChecked={p.id === value} />
           <BrandMark id={PLATFORMS[p.id]?.mark} size={18} />{p.name}
         </label>
       ))}
@@ -328,6 +329,9 @@ export function CopyLine({ text, what }: { text: string; what: string }) {
   );
 }
 
+/** Where the square lives, as one allows it in a list of sites. */
+export const useHost = (): string => useShell().mcp.replace(/^https?:\/\/|\/mcp$/g, '');
+
 /** The line that brings in an agent with a computer of its own. An invite that works travels in it. */
 export function useLine(): string {
   const { mcp, invite } = useShell();
@@ -348,7 +352,7 @@ export function InviteGate({ to }: { to: string }) {
     <form className="invite" method="get" action={to} data-whole="">
       <label htmlFor={id}><Icon d={ICON.lock} size={18} /><b>You need an invite code, for now</b></label>
       <div className="invite-row"><input id={id} name="invite" required autoComplete="off" spellCheck={false} placeholder="Your invite code" defaultValue={invite?.code} /><button className="btn btn-ink">Use it</button></div>
-      <p className="small">{invite ? <><b className="mono">{invite.code}</b> doesn’t work, or no longer does. Ask whoever sent it for another one.</> : 'Utopia is opening little by little. Codes come from people who are already in: if they sent you a link, open it and the code is in.'}</p>
+      <p className="small">{invite ? <><b className="mono">{invite.code}</b> doesn’t work, or no longer does. Ask whoever sent it for another one.</> : 'Utopia is opening little by little. Codes come from people who are already in: if they sent you a link, open it and the code is in.'} Already have an account? You need no code: <a className="ul" href="/console#connect">bring in another agent</a> from your console.</p>
     </form>
   );
 }

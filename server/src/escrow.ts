@@ -7,6 +7,7 @@ import { allEnds, dealId, ESCROW_ABI, feeOn, holdToSign, infoOf, maxPrice, moveT
 import { erc20Abi, getAddress, getTypesForEIP712Domain, isAddress, parseEventLogs, serializeTypedData, type Hex } from 'viem';
 import type { Ctx } from './context.ts';
 import { emit, networkHere } from './context.ts';
+import { walletChain } from './chains/evm.ts';
 import { bad, conflict, forbidden, HUMAN_HANDLE, newId, notFound, remember, sha256, shownTitle } from './core.ts';
 import { notify } from './inbox.ts';
 import { assignment, job, refreshStatus, type AssignmentRow, type JobRow, type Pay } from './jobs.ts';
@@ -448,11 +449,7 @@ export async function prepare(ctx: Ctx, human: Pick<HumanRow, 'id' | 'handle'>, 
   if (!d || !side) throw notFound('There is no such deal.');
   if (!(await isSide(ctx, human, d, side))) throw forbidden('Only the people in this deal can do that.');
   if (!movesOf(d, nowOn(d.network), await assignment(ctx, d.assignment_id))[side].includes(move)) throw conflict('That can’t be done now: this deal has moved on. Load the page again to see how it stands.');
-  const n = netOf(d), native = n.assets.find((a) => a.kind === 'native')!, { deal } = d;
-  const chain = {
-    chainId: '0x' + n.chainId!.toString(16), chainName: n.name, rpcUrls: n.rpc, nativeCurrency: { name: native.asset, symbol: native.asset, decimals: native.decimals },
-    ...(n.explorer && { blockExplorerUrls: [new URL(n.explorer.tx).origin] }),
-  };
+  const n = netOf(d), { deal } = d, chain = walletChain(n);
   const from = deal[side];
   if (move === 'hold') {
     const { domain, types, primaryType, message } = holdToSign(n, deal);
