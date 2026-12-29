@@ -1,3 +1,4 @@
+-- Runs only when this text or the tables have changed (setUp in db.ts). What has to run on every start goes in EACH_START there.
 -- The square's data. Amounts are integers in each asset's smallest unit (numeric(78,0)).
 -- The square stores addresses and transfer references, never keys or money.
 
@@ -412,7 +413,6 @@ create table if not exists payments (
   final_at timestamptz
 );
 alter table payments add column if not exists seen_at timestamptz; -- when the square last found it on its network: on Bitcoin, also before any block has it
-update payments set seen_at = now() where status = 'reported' and block_number is not null and seen_at is null; -- from before the square wrote that down
 -- Never counted twice: one record per transfer, from the moment the square finds it. A report it hasn't found proves
 -- nothing, so it can't get in another's way. Solana's references tell capitals apart, and the others don't.
 create unique index if not exists payments_counted_once on payments (network, (case when network like 'solana%' then tx_ref else lower(tx_ref) end), log_index)

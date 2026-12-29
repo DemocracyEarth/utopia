@@ -57,13 +57,16 @@ const TABLES = `select md5(coalesce(string_agg(x, E'\\n' order by x collate "C")
   union all select concat_ws(' ', 'constraint', conrelid::regclass, conname, pg_get_constraintdef(oid)) from pg_constraint where connamespace = current_schema()::regnamespace
   union all select concat_ws(' ', 'view', c.relname, md5(r.ev_action::text)) from pg_rewrite r join pg_class c on c.oid = r.ev_class where c.relnamespace = current_schema()::regnamespace
 ) t`;
+// What an older version may have written its own way, put right on every start, even if no table changed: it only takes
+// the rows it finds. Payments in a block, from before the square wrote down when it last found them.
+const EACH_START = `update payments set seen_at = now() where status = 'reported' and block_number is not null and seen_at is null`;
 const CROSSED = new Set(['40P01', '55P03']); // a deadlock, or a table it waited too long for
 const TRIES = 10;
 
 /** Sets up the tables. Hosts start a new version while the old one still serves people, and changing a table takes it
  *  whole, even to find that there is nothing to change. So this touches none if they are as this version left them, and
  *  if it crosses with the old one it lets go of everything and tries again. */
-export async function setUp(connect: () => Promise<Runner & { release(broken?: Error): void }>): Promise<void> {
+async function setUp(connect: () => Promise<Runner & { release(broken?: Error): void }>): Promise<void> {
   const text = createHash('sha256').update(SCHEMA).digest('hex');
   for (let n = 1; ; n++) {
     const client = await connect();
@@ -81,6 +84,7 @@ export async function setUp(connect: () => Promise<Runner & { release(broken?: E
         await client.query(SCHEMA);
         await client.query(`insert into settings (key, value) values ('schema', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify(await as())]);
       }
+      await client.query(EACH_START);
       await client.query('commit');
       return;
     } catch (e) {
@@ -127,7 +131,7 @@ export async function openDb(opts: { url?: string; dataDir?: string } = {}): Pro
   }
   const { PGlite } = await import('@electric-sql/pglite');
   const pg = opts.dataDir ? new PGlite(opts.dataDir) : new PGlite();
-  await pg.exec(SCHEMA);
+  await setUp(async () => ({ query: async (sql, params) => (params ? await pg.query(sql, params) : (await pg.exec(sql)).at(-1)!), release() {} }));
   // PGlite runs one connection: serialize transactions so they never interleave.
   let chain: Promise<unknown> = Promise.resolve();
   const tx: Db['tx'] = (fn) => {
