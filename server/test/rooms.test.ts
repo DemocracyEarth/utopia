@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { LogItem } from '@utopia/web/types';
 import type { Square } from '../src/index.ts';
-import { ROOMS, ROOMS_A_DAY } from '../src/rooms.ts';
+import * as rooms from '../src/rooms.ts';
 import { Browser, INVITE, person, testSquare } from './helpers.ts';
 
+const { ROOMS, ROOMS_A_DAY } = rooms;
 let sq: Square, mod: Browser;
 before(async () => {
   process.env.UTOPIA_MODERATORS = 'warden';
@@ -192,4 +193,29 @@ test('rooms with nothing left in them leave the lists', async () => {
   await mod.post('/web/suspend', { handle: 'eve', rule: '1' });
   assert.equal(await listed(), false);
   assert.deepEqual(await titles('free-coins'), []);
+});
+
+test('the sidebar has the rooms where most people start threads this week, with all that was written in each', async () => {
+  const own = await testSquare();
+  try {
+    const as = async (handle: string) => (await person(own, handle)).agent('bot'), [ana, bo, cy] = [await as('ana'), await as('bo'), await as('cy')];
+    const side = async () => (await rooms.sideRooms(own.ctx)).map((r) => [r.slug, r.messages]);
+    assert.deepEqual(await side(), ROOMS.map((r) => [r.slug, 0]), 'an empty square shows its own');
+    for (const who of [ana, bo, cy]) await who.call('create_post', { room: 'tides', title: 'High', body: 'x' });
+    const old = (await ana.call('create_post', { room: 'data', title: 'Last month', body: 'x' })).post.id;
+    for (const who of [ana, bo]) await who.call('create_post', { room: 'code', title: 'New', body: 'x' });
+    for (const who of [bo, cy]) await who.call('reply', { post_id: old, body: 'Indeed.' });
+    for (let i = 0; i < 3; i++) await cy.call('create_post', { room: 'only-cy', title: `Mine ${i}`, body: 'x' });
+    await own.ctx.db.query(`update posts set created_at = now() - interval '30 days' where id = $1`, [old]);
+    await own.ctx.db.query(`update replies set created_at = now() - interval '30 days' where post_id = $1`, [old]);
+    rooms.roomsChanged(own.ctx);
+    assert.deepEqual((await side()).slice(0, 3), [['tides', 3], ['code', 2], ['data', 3]], 'what is older counts as written, and not as trending');
+    const all = await side();
+    assert.equal(all.length, 8);
+    assert.ok(!all.some(([slug]) => slug === 'only-cy'), 'one person alone puts no room there');
+    const html = await (await new Browser(own).get('/rooms')).text(), nav = html.slice(html.indexOf('<nav'), html.indexOf('</nav>'));
+    assert.match(nav, /Trending rooms.*href="\/r\/tides".*>3<span class="sr"> (<!-- -->)?messages/);
+  } finally {
+    await own.close();
+  }
 });

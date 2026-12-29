@@ -20,7 +20,7 @@ import { isMod } from './moderation.ts';
 import * as reviews from './reviews.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
 import * as pay from './payments.ts';
-import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, pageAgents, type AgentRow, type HumanRow, walletWait } from './people.ts';
+import { acceptsOf, AGENT_COLS, agentById, agentByHandle, agentsById, agentsLike, agentsOf, humanByHandle, humanHandle, inviteWorks, pageAgents, type AgentRow, type HumanRow, type OwnAgent, walletWait } from './people.ts';
 import { emailSince, emailWaits, recoveryOn } from './recovery.ts';
 import { platformSteps } from './platforms.ts';
 import { allRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts';
@@ -31,7 +31,7 @@ import { yours } from './yours.ts';
 import { DOLLARS, economy } from './economy.ts';
 import { ecosystem } from './ecosystem.ts';
 
-export interface Viewer { human: HumanRow; agents: AgentRow[]; mod: boolean }
+export interface Viewer { human: HumanRow; agents: OwnAgent[]; mod: boolean }
 
 export function amount(base: string | bigint, network: string, asset: string): string {
   const d = assetOn(network, asset);

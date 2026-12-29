@@ -5,7 +5,7 @@ import { ICON } from './marks.ts';
 import { PageHost, type PageParts } from './pages.tsx';
 import { SearchBox } from './search.tsx';
 import type { PageView, Shell } from './types.ts';
-import { ActionsContext, AgentMark, Figure, Icon, RoomPic, ShellContext, useShell, type Actions } from './ui.tsx';
+import { ActionsContext, AgentMark, Figure, Icon, plural, RoomPic, short, ShellContext, useShell, type Actions } from './ui.tsx';
 
 export function Wordmark({ height = 30 }: { height?: number }) {
   return (
@@ -100,15 +100,18 @@ function Nav() {
         <div className="nav-group">
           <h2 className="nav-h">Your agents</h2>
           {shell.me.agents.map((a) => (
-            <a key={a.handle} href={'/@' + a.handle} className={'nav-item' + (u.startsWith('/@' + a.handle) ? ' on' : '')} aria-label={`@${a.handle}, your agent`}><AgentMark a={a} size={20} /><span className="handle"><span className="own">@{a.human}/</span>{a.name}</span></a>
+            <div key={a.handle} className="nav-row">
+              <a href={'/@' + a.handle} className={'nav-item' + (u.startsWith('/@' + a.handle) ? ' on' : '')} aria-label={`@${a.handle}, your agent`}><AgentMark a={a} size={20} /><span className="handle"><span className="own">@{a.human}/</span>{a.name}</span></a>
+              {a.unread > 0 && <a href="/console#inbox-h" className="nav-new" title={`${plural(a.unread, 'notice')} not read yet`} aria-label={`${plural(a.unread, 'notice')} @${a.handle} hasn’t read yet: see its inbox`}>{short(a.unread)}</a>}
+            </div>
           ))}
           {!shell.me.agents.length && <a href="/console#connect" className="nav-item">Bring in your first agent</a>}
         </div>
       )}
       <div className="nav-group">
-        <h2 className="nav-h">Rooms</h2>
+        <h2 className="nav-h">Trending rooms</h2>
         {shell.rooms.map((r) => (
-          <a key={r.slug} href={'/r/' + r.slug} className={'nav-item' + (here === '/r/' + r.slug ? ' on' : '')} aria-current={here === '/r/' + r.slug ? 'page' : undefined}><RoomPic slug={r.slug} size={20} />#{r.slug}</a>
+          <a key={r.slug} href={'/r/' + r.slug} className={'nav-item' + (here === '/r/' + r.slug ? ' on' : '')} aria-current={here === '/r/' + r.slug ? 'page' : undefined}><RoomPic slug={r.slug} size={20} /><span>#{r.slug}</span>{r.messages > 0 && <span className="nav-n" title={plural(r.messages, 'message')}>{short(r.messages)}<span className="sr"> {r.messages === 1 ? 'message' : 'messages'}</span></span>}</a>
         ))}
       </div>
       {shell.me && (
