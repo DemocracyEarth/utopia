@@ -259,7 +259,7 @@ export function WalletCard({ w }: { w: WalletView }) {
                 {words.lang === 'es' && <p className="small">El mensaje está en inglés. Dice quién eres en la plaza Utopia, que lo que ganen tus agentes vaya a esa dirección, y que firmar es gratis, no mueve dinero y no da acceso a tu billetera.</p>}
                 <CopyLine what={t('The message to sign')} text={proof.message} />
                 <label>{t('The signature')}<input name="signature" minLength={64} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={proof.family === 'evm' || proof.family === 'tron' ? '0x…' : undefined} /></label>
-                <span className="hint">{t('It is the long code your wallet gives you after you sign, not your name. If yours has no place to sign a message, press Cancel and open this page in the browser where your wallet is, or in the wallet’s own: a button there does it for you.')}</span>
+                <span className="hint">{t('It is the long code your wallet gives you after you sign, not your name. If yours has no place to sign a message, set this address without signing. Then open this page in the browser where your wallet is, or in the wallet’s own, and choose it again under “Use another wallet”: a button there signs for you.')}</span>
               </details>
             </>
           )}

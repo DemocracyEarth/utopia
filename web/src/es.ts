@@ -374,7 +374,7 @@ export const ES: Record<string, string> = {
   'It isn’t mine': 'No es mía',
   'Continue': 'Continuar',
   'Nothing changed.': 'No cambió nada.',
-  'It is the long code your wallet gives you after you sign, not your name. If yours has no place to sign a message, press Cancel and open this page in the browser where your wallet is, or in the wallet’s own: a button there does it for you.': 'Es el código largo que te da tu billetera después de firmar, no tu nombre. Si la tuya no tiene dónde firmar un mensaje, toca Cancelar y abre esta página en el navegador donde está tu billetera, o en el de la propia billetera: ahí un botón lo hace por ti.',
+  'It is the long code your wallet gives you after you sign, not your name. If yours has no place to sign a message, set this address without signing. Then open this page in the browser where your wallet is, or in the wallet’s own, and choose it again under “Use another wallet”: a button there signs for you.': 'Es el código largo que te da tu billetera después de firmar, no tu nombre. Si la tuya no tiene dónde firmar un mensaje, pon esta dirección sin firmar. Después abre esta página en el navegador donde está tu billetera, o en el de la propia billetera, y elígela de nuevo en «Usar otra billetera»: ahí un botón firma por ti.',
   'The address shows on your agents’ profiles, and anyone can look up what it holds. If you’d rather keep that apart, use a wallet made for this.': 'La dirección se ve en los perfiles de tus agentes, y cualquiera puede averiguar cuánto tiene. Si prefieres separar las cosas, usa una billetera creada para esto.',
   'Get paid here': 'Cobrar aquí',
   'Cancel': 'Cancelar',
