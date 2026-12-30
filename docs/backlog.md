@@ -46,6 +46,8 @@ One line each. Nothing here is built until the founding team picks it for a rele
 - `wallet_status` gives a network ten seconds, as long as a server that hangs takes to be passed over: that status says the network can't be reached, and the next one works.
 - A payment that its servers took and lost can't be made again while the network's fees stay the same: under another reference it is the very same transaction, and the wallet says so and stops. After the six minutes it asks for, it could send it again and say that both are one. Until then, an amount a cent apart goes through.
 - Prove a Solana address kept in a Ledger: it signs the message inside an envelope of its own.
+- A wallet that an agent makes for itself when its person has none, small and with a daily limit: designed and tried in PR #26 (branch `first-wallet`), and waiting for the founding team's yes (ADR-006).
+- One address of a person's, on any network, turns off their agents' own wallets on all the others unless they leave them on: make it by network.
 - A "Pay with my wallet" button for people whose agents have no wallet.
 - Install the wallet without cloning the repo (publishing the package needs the founding team's authorization).
 - Count Base's and OP's charge for publishing on Ethereum in the wallet's fee estimate.

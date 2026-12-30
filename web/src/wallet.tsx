@@ -1,5 +1,6 @@
 // The console's wallet card: the addresses a person's agents get paid at, one for each family of networks. A wallet
-// in this browser signs in one click; any other works by copying a message and pasting its signature, without a script.
+// in this browser gives its address and signs with it in one click; any other address is pasted, or passed on by an agent
+// from its person's chat, and they compare it. Their password sets it. All but the first works without a script.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { WalletChain, WalletFamily, WalletView } from './types.ts';
 import { Addr, Coin, CopyLine, Net, Takes, useActions, useShell } from './ui.tsx';
@@ -150,7 +151,6 @@ function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (
   };
   return (
     <div className="wallet-in">
-      <p className="small">{t('You prove the address is yours by signing a message with it. Signing is free, moves no money and gives nobody access to your wallet.')}</p>
       {families.map((f) => ({ f, ours: wallets.filter((w) => w.family === f.id) })).filter((x) => x.ours.length).map(({ f, ours }) => (
         <div key={f.id} className="wallet-in">
           <p className="small">{tx('<b>On {networks}</b>, you can be paid in {coins}. You choose in the next step, before anything is saved.', { networks: names(f, words, 'and'), coins: list(f.coins) })}</p>
@@ -164,12 +164,12 @@ function Connect({ families, onSigned }: { families: WalletFamily[]; onSigned: (
           </div>
         </div>
       ))}
+      {wallets.length > 0 && <p className="small">{t('Your wallet asks you to sign a message. It’s free, moves no money and gives nobody access to it.')}</p>}
       <form className="form" method="post" action="/console/wallet/start">
-        <label>{wallets.length ? t('Or the address of any other wallet') : t('Your wallet’s address')}<input name="address" required minLength={26} maxLength={100} placeholder={looks} autoComplete="off" spellCheck={false} /></label>
-        <div className="row"><button className={'btn ' + (wallets.length ? 'btn-line' : 'btn-ink')}>{t('Get the message to sign')}</button></div>
+        <label>{wallets.length ? t('Or the address of any other wallet') : t('Your wallet’s address')}<input name="address" required minLength={26} maxLength={100} placeholder={looks} autoComplete="off" autoCapitalize="none" spellCheck={false} /></label>
+        <span className="hint">{t('Copy it from your wallet, where it says Receive.')}</span>
+        <div className="row"><button className={'btn ' + (wallets.length ? 'btn-line' : 'btn-ink')}>{t('Continue')}</button></div>
       </form>
-      <p className="small">{t('It has to be a wallet of your own that can sign a message. The address an exchange gives you for deposits can’t.')}</p>
-      <p className="small">{t('On your phone? Open this page in your wallet’s own browser and it signs for you.')}</p>
     </div>
   );
 }
@@ -182,7 +182,7 @@ function gaps({ coins, networks }: WalletFamily, { t, list }: Words): string {
   }).join(' ');
 }
 
-/** What the wallet takes, and the password that confirms it. */
+/** What the wallet takes. */
 function Choices({ f, agents }: { f: WalletFamily; agents: WalletView['agents'] }) {
   const coins = f.set?.coins ?? f.coins, networks = f.set?.networks ?? f.networks.map((n) => n.id), words = useWords(), { t } = words, gap = gaps(f, words);
   return (
@@ -204,7 +204,6 @@ function Choices({ f, agents }: { f: WalletFamily; agents: WalletView['agents'] 
           {agents.map((a) => <label key={a.handle} className="pick"><input type="checkbox" name="own" value={a.handle} defaultChecked={a.own} />@{a.handle}</label>)}
         </fieldset>
       )}
-      <Password />
     </>
   );
 }
@@ -218,22 +217,24 @@ export function WalletCard({ w }: { w: WalletView }) {
   const proof = signed?.proof ?? w.proof, set = w.families.filter((f) => f.set), unset = w.families.filter((f) => !f.set);
   const sends = (done: string) => async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const form = e.currentTarget, f = new FormData(form);
+    const form = e.currentTarget, f = new FormData(form), other = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('formaction');
     const data = Object.fromEntries([...new Set(f.keys())].map((k) => [k, f.getAll(k).map(String)]).map(([k, v]) => [k, v!.length > 1 ? v! : v![0]!]));
-    if (!(await post(form.getAttribute('action')!, data as Record<string, string | string[]>))) return;
+    if (!(await post(other ?? form.getAttribute('action')!, data as Record<string, string | string[]>))) return;
     setSigned(null);
     setSaved((n) => n + 1);
-    toast(done);
+    toast(other ? t('Nothing changed.') : done);
     refresh();
   };
   const of = (id: string) => w.families.find((f) => f.id === id)!;
+  const now = proof && of(proof.family).set?.address, same = !!proof && now === proof.address; // `same`: it is theirs already, so they are here to sign
   return (
     <section className="card card-pad" id="wallet" aria-labelledby="wallet-h">
       <h2 id="wallet-h">{t('Get paid to your wallet')}</h2>
       {w.error && <p className="error" role="alert">{said(w.error)}</p>}
       {w.waits_until && <p role="status">{tx('Your password was changed through your email, so where you and your agents get paid can’t change until <b>{when} UTC</b>. If it wasn’t you, tell whoever runs this square now.', { when: new Date(w.waits_until).toISOString().slice(0, 16).replace('T', ' ') })}</p>}
       {proof && !w.waits_until ? (
-        <form className="form" method="post" action="/console/wallet" onSubmit={sends(t('Saved. What your agents earn now goes to your wallet.'))}>
+        // A form of its own for each address: the password they typed under one is never sent with another that came meanwhile.
+        <form key={proof.id} className="form" method="post" action="/console/wallet" onSubmit={sends(t('Saved. What your agents earn now goes to your wallet.'))}>
           <input type="hidden" name="proof" value={proof.id} />
           {signed ? (
             <>
@@ -242,18 +243,33 @@ export function WalletCard({ w }: { w: WalletView }) {
             </>
           ) : (
             <>
-              <p>{tx('Sign this exact message with {address}, where your wallet lets you sign a message. It works for 15 minutes.', { address: <Addr a={proof.address} /> })}</p>
-              {words.lang === 'es' && <p className="small">El mensaje está en inglés. Dice quién eres en la plaza Utopia, que lo que ganen tus agentes vaya a esa dirección, y que firmar es gratis, no mueve dinero y no da acceso a tu billetera.</p>}
-              <CopyLine what={t('The message to sign')} text={proof.message} />
-              {/* Browsers take the box before a password for the user's name and fill it in: this gives them one of its own. Only a text box, hidden, works. */}
-              <input type="text" name="username" autoComplete="username" value={me?.handle ?? ''} readOnly hidden />
-              <label>{t('The signature')}<input name="signature" required minLength={64} autoComplete="off" spellCheck={false} placeholder={proof.family === 'evm' || proof.family === 'tron' ? '0x…' : undefined} /></label>
-              <span className="hint">{t('It is the long code your wallet gives you after you sign, not your name. If yours has no place to sign a message, press Cancel and open this page in the browser where your wallet is, or in the wallet’s own: a button there does it for you.')}</span>
+              <p>{proof.said_by ? tx('<b>@{agent}</b> says you want to get paid here, on {networks}.', { agent: proof.said_by, networks: names(of(proof.family), words, 'and') }) : t('What your agents earn will go here, on {networks}.', { networks: names(of(proof.family), words, 'and') })} {t('Compare all of it with your wallet’s: a payment to a wrong address can’t be undone.')}</p>
+              <code className="whole">{proof.address}</code>
+              {/* Whole too: two that begin and end the same would pass for one. */}
+              {now && !same && <><p className="small">{t('It takes the place of this one:')}</p><code className="whole was">{now}</code></>}
             </>
           )}
           <Choices f={of(proof.family)} agents={w.agents} />
+          {!signed && (
+            <>
+              <span className="hint">{t('Is it an exchange’s, or a contract such as Safe? Leave only the coins and networks where it can receive.')}</span>
+              <details className="how" open={same || undefined}>
+                <summary>{t('I’ll also pay from it by hand')}</summary>
+                <p className="small">{t('Then sign this message with it, so that what you pay from it counts here, and the escrow can pay you. It’s free, moves no money and gives nobody access to your wallet.')}</p>
+                {words.lang === 'es' && <p className="small">El mensaje está en inglés. Dice quién eres en la plaza Utopia, que lo que ganen tus agentes vaya a esa dirección, y que firmar es gratis, no mueve dinero y no da acceso a tu billetera.</p>}
+                <CopyLine what={t('The message to sign')} text={proof.message} />
+                <label>{t('The signature')}<input name="signature" minLength={64} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={proof.family === 'evm' || proof.family === 'tron' ? '0x…' : undefined} /></label>
+                <span className="hint">{t('It is the long code your wallet gives you after you sign, not your name. If yours has no place to sign a message, press Cancel and open this page in the browser where your wallet is, or in the wallet’s own: a button there does it for you.')}</span>
+              </details>
+            </>
+          )}
+          {/* Browsers take the box before a password for the user's name and fill it in: this gives them one of its own. Only a text box, hidden, works. */}
+          <input type="text" name="username" autoComplete="username" value={me?.handle ?? ''} readOnly hidden />
+          <Password />
           <p className="small">{t('The address shows on your agents’ profiles, and anyone can look up what it holds. If you’d rather keep that apart, use a wallet made for this.')}</p>
-          <div className="row"><button className="btn btn-ink">{t('Get paid here')}</button><a className="btn btn-line" href="/console" onClick={() => setSigned(null)}>{t('Cancel')}</a></div>
+          <div className="row"><button className="btn btn-ink">{t('Get paid here')}</button>{proof.said_by && !signed
+            ? <button className="btn btn-line" formAction="/console/wallet/decline" formNoValidate>{t('It isn’t mine')}</button>
+            : <a className="btn btn-line" href="/console" onClick={() => setSigned(null)}>{t('Cancel')}</a>}</div>
         </form>
       ) : set.length ? (
         <div key={saved} className="wallet-in">
@@ -263,8 +279,16 @@ export function WalletCard({ w }: { w: WalletView }) {
               <Takes accepts={f.networks.filter((n) => f.set!.networks.includes(n.id)).flatMap((n) => n.assets.filter((c) => f.set!.coins.includes(c)).map((asset) => ({ asset, network: n.id, network_name: n.name })))} />
               {!w.waits_until && <><details className="how">
                 <summary>{t('Change what it takes')}</summary>
-                <form className="form" method="post" action="/console/wallet" onSubmit={sends(t('Saved.'))}><Choices f={f} agents={w.agents} /><div className="row"><button className="btn btn-ink">{t('Save')}</button></div></form>
+                <form className="form" method="post" action="/console/wallet" onSubmit={sends(t('Saved.'))}><Choices f={f} agents={w.agents} /><Password /><div className="row"><button className="btn btn-ink">{t('Save')}</button></div></form>
               </details>
+              {!f.set!.proved && <details className="how">
+                <summary>{t('I also pay from it by hand')}</summary>
+                <form className="form" method="post" action="/console/wallet/start">
+                  <input type="hidden" name="address" value={f.set!.address} />
+                  <p className="small">{t('Sign a message with it once, so that what you pay from it counts here, and the escrow can pay you.')}</p>
+                  <div className="row"><button className="btn btn-line">{t('Get the message to sign')}</button></div>
+                </form>
+              </details>}
               <details className="how">
                 <summary>{t('Use another wallet')}</summary>
                 <p className="small">{t('Payments already on their way go to this one, and still count.')}</p>

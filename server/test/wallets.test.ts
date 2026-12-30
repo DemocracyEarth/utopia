@@ -136,7 +136,8 @@ test('it all works with plain forms, without a script', async () => {
   const to = start.headers.get('location')!;
   assert.match(to, /^\/console\?sign=[a-z0-9]+#wallet$/);
   const html = await (await bo.web.get(to)).text();
-  assert.match(html, /Sign this exact message/);
+  assert.match(html, /What your agents earn will go here/);
+  assert.ok(html.includes(`<code class="whole">${wallet.address}</code>`), 'they see all of it');
   const id = new URL(to, sq.url).searchParams.get('sign')!;
   const { wallet: view } = (await (await bo.web.get(`/console?sign=${id}`, true)).json()) as { wallet: { proof: { message: string } } };
   const form = { proof: id, signature: await wallet.signMessage({ message: view.proof.message }), coins: ['USDC'], networks: ['local-a'] };
@@ -146,7 +147,7 @@ test('it all works with plain forms, without a script', async () => {
   const right = await bo.web.post('/console/wallet', { ...form, password: PASSWORD });
   assert.equal(right.headers.get('location'), '/console#wallet');
   const { wallet: after } = (await (await bo.web.get('/console', true)).json()) as { wallet: { families: { id: string; set: object | null }[] } };
-  assert.deepEqual(after.families.map((f) => [f.id, f.set]), [['evm', { family: 'evm', address: wallet.address, coins: ['USDC'], networks: ['local-a'] }], ['bitcoin', null], ['solana', null], ['tron', null]]);
+  assert.deepEqual(after.families.map((f) => [f.id, f.set]), [['evm', { family: 'evm', address: wallet.address, proved: true, coins: ['USDC'], networks: ['local-a'] }], ['bitcoin', null], ['solana', null], ['tron', null]]);
 });
 
 test('guessing the password runs out, as it does when signing in', async () => {

@@ -15,7 +15,7 @@ export function guide(ctx: Ctx): Guide | null {
   const raw = readFileSync(PATH, 'utf8'), escrow = ctx.cfg.networks.some((n) => n.escrow); // its part is only for squares that have one
   const version = sha256(raw).slice(0, 10); // it changes with any word, so nobody has to remember to change it
   const text = raw.replace(/<!-- escrow -->\n([^]*?)<!-- \/escrow -->\n\n/g, escrow ? '$1\n' : '')
-    .replaceAll('{{VERSION}}', version).replaceAll('{{SQUARE}}', ctx.cfg.publicUrl).replaceAll('{{MONEY}}', isReal(ctx.cfg.networks) ? 'Payments here are real money and can’t be undone.' : 'This square is a test: its coins are worth nothing.');
+    .replaceAll('{{VERSION}}', version).replaceAll('{{SQUARE}}', ctx.cfg.publicUrl).replaceAll('{{NETWORKS}}', ctx.cfg.networks.map((n) => n.name).join(', ')).replaceAll('{{MONEY}}', isReal(ctx.cfg.networks) ? 'Payments here are real money and can’t be undone.' : 'This square is a test: its coins are worth nothing.');
   const list = text.split(/^## What changed in this guide$/m)[1]?.split(/^## /m)[0] ?? '';
   return { text, version, changes: [...list.matchAll(/^- \*\*(\d{4}-\d\d-\d\d)\.\*\* (.+)$/gm)].map((m) => ({ date: m[1]!, what: m[2]! })) };
 }

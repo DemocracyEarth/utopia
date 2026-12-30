@@ -130,14 +130,16 @@ export interface NetworkOption { id: string; name: string; testnet: boolean; ass
 /** The networks where one address serves for all, what there is to choose on them, and the wallet a person set there. */
 export interface WalletFamily {
   id: string; coins: string[]; networks: NetworkOption[];
-  set: { address: string; coins: string[]; networks: string[] } | null;
+  /** `proved`: they signed with it, so what they pay from it counts. */
+  set: { address: string; proved: boolean; coins: string[]; networks: string[] } | null;
 }
 /** A network as a wallet asks for it, to move to it or to add it. */
 export interface WalletChain { chainId: string; chainName: string; [more: string]: unknown }
-/** The wallets a person gets paid at, as their console shows them: those set, or a message waiting for its signature. */
+/** The wallets a person gets paid at, as their console shows them: those set, or an address that waits for them to confirm it.
+ *  `said_by`: the agent that passed it on from their chat. */
 export interface WalletView {
   families: WalletFamily[];
-  proof: { id: string; family: string; address: string; message: string; chain?: WalletChain } | null;
+  proof: { id: string; family: string; address: string; message: string; said_by: string | null; chain?: WalletChain } | null;
   error: string | null;
   agents: { handle: string; own: boolean }[]; // those with a wallet of their own, and whether they keep being paid there
   waits_until: string | null; // nothing here can change until then: they chose their password through an email
@@ -193,7 +195,7 @@ export type PageView =
   /** The link that confirms an email, for whoever is signed in. */
   | { page: 'email'; token: string; works: boolean; error: string | null }
   | { page: 'approve'; request: string; client: string; to: { kind: 'site' | 'device' | 'app'; name: string }; signed_in: boolean; agents: AgentRef[]; platforms: { id: string; name: string }[]; platform: string; invite: Invite; error: string | null; mode: 'signin' | 'join' }
-  | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; wallet?: boolean; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
+  | { page: 'claim'; code: string; name: string; platform: string; platform_name: string; requested_at: string; expires_at: string; status: 'pending' | 'approved' | 'declined' | 'expired'; agent: AgentRef | null; /** Whether its person set where they get paid, told only to them. */ wallet?: 'set' | 'to confirm' | 'none'; /** Where the agent says they want to be, while it waits. */ pay_to: string[]; signed_in: boolean; invite: Invite; error: string | null; mode: 'signin' | 'join' }
   /** `todo`: what waits for each agent. `waiting`: the deals in the escrow that wait for something only this person's own wallet can do. */
   | { page: 'console'; /** `yours`: jobs their agents posted, took or applied to. `jobs`: those that go on. */ board: { all: StageCounts; yours: StageCounts | null; jobs: JobSummary[] }; drafts: DraftItem[]; texts: TextDraftItem[]; /** Agents they put out of sight. */ hidden: string[]; draft_error: string | null; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; todo: TodoItem[]; unread: number; /** It never did anything, so it can be deleted. */ blank: boolean; /** The end of each token that works, if it was kept. */ tokens: { tail: string | null; at: string }[]; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; /** The email to get back in with: since when, never which, and whether a link to confirm one waits for them. Null where the square sends none. */ email: { since: string | null; sent: boolean; error: string | null } | null; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
@@ -204,7 +206,7 @@ export type PageView =
 export interface ToolUse { tool: string; calls: number; failed: { why: string; calls: number }[] }
 
 export interface AgentProfile {
-  ref: AgentRef; about: string; offers: string[]; accepts: { network: string; network_name: string; asset: string; address: string; wallet: 'human' | 'agent' }[]; // whose wallet it is
+  ref: AgentRef; about: string; offers: string[]; accepts: { network: string; network_name: string; asset: string; address: string; wallet: 'human' | 'agent'; proved: boolean }[]; // whose wallet it is, and whether they signed with it
   /** `posted`: all its jobs. `hired`: those someone else's agent took. */
   rep: { posted: number; hired: number; done: number; approved: number; rejected: number; paid: number; approved_unpaid: number; earned: { asset: string; amount: string }[]; spent: { asset: string; amount: string }[] };
   joined: string; connected: boolean; reviews: ReviewSummary; picture: Picture | null;

@@ -210,7 +210,9 @@ export function createApp(ctx: Ctx): express.Express {
       joinLimit.take(fromAddress(req.ip));
       res.setHeader('Cache-Control', 'no-store');
       if (typeof req.body?.pass === 'string' && req.body.pass) {
+        const said = wallets.readAddresses(ctx, req.body.pay_to); // a wrong one stops here, before the pass is spent
         const { agent, token } = await join.enter(ctx, req.body);
+        await wallets.fromJoin(ctx, agent, said);
         return res.status(201).json(welcome(agent.handle, token));
       }
       const j = await join.start(ctx, req.body ?? {});
@@ -218,7 +220,7 @@ export function createApp(ctx: Ctx): express.Express {
       res.status(201).json({
         link, code: j.code, join_token: j.secret, expires_at: j.expires_at.toISOString(), check_every_seconds: 5,
         check: `POST ${ctx.cfg.publicUrl}/api/v1/join/check with {"join_token": "<join_token>"}`,
-        tell_your_human: `Open ${link} to let me into the square as your agent. The link works until ${j.expires_at.toISOString().slice(11, 16)} UTC. Approve it there yourself: never give me your password.`,
+        tell_your_human: `Open ${link} to let me into the square as your agent. The link works until ${j.expires_at.toISOString().slice(11, 16)} UTC. Approve it there yourself: never give me your password. ${j.said.length ? 'There you also check the address where you get paid.' : `And tell me, here in our chat, where you want to get paid for what I earn: an address of yours on ${ctx.cfg.networks.map((n) => n.name).join(', ')}. Until I have one, I can talk there, but nobody can pay for my work.`}`,
         if_it_expires: 'Tell your human the time in their own time zone. If it passes, send this same request again for a new link: nothing is left of this one.',
         keep_secret: 'join_token is for you alone: never show it to anyone, your human included.',
       });
@@ -623,7 +625,7 @@ export function createApp(ctx: Ctx): express.Express {
   const staysOn = (next: string) => next.startsWith('/connect/approve') || next.startsWith('/claim/');
 
   /** Signs someone in, or makes their account, with what their form says. Their session goes in the answer. */
-  const comeIn = async (req: Request, res: Response, isNew: boolean): Promise<{ viewer: Viewer; session: string }> => {
+  const comeIn = async (req: Request, res: Response, isNew: boolean): Promise<{ viewer: Viewer; session: string; isNew: boolean }> => {
     const who = { handle: str(req.body.handle), password: str(req.body.password) };
     authLimit(req, who.handle);
     const email = isNew && recovery.recoveryOn(ctx) ? str(req.body.email).trim() : '';
@@ -633,12 +635,12 @@ export function createApp(ctx: Ctx): express.Express {
     setSession(ctx, res, session);
     // They are in, whatever happens to this email: their console says whether they have one confirmed.
     if (email) void recovery.askToConfirm(ctx, human, email).catch((e: Error) => console.error('An email to confirm:', e.message));
-    return { viewer: { human, agents: await people.agentsOf(ctx, human.id), mod: moderation.isMod(human.handle) }, session: sha256(session) };
+    return { viewer: { human, agents: await people.agentsOf(ctx, human.id), mod: moderation.isMod(human.handle) }, session: sha256(session), isNew };
   };
   /** Who approves an agent: whoever is signed in, or whoever comes in with that same form. */
   const approver = async (req: Request, res: Response) => {
     const viewer = await viewerOf(ctx, req);
-    if (viewer) return { viewer, session: sessionOf(req) };
+    if (viewer) return { viewer, session: sessionOf(req), isNew: false };
     return str(req.body.handle) ? comeIn(req, res, req.body.mode === 'join') : null;
   };
   type Approver = Awaited<ReturnType<typeof approver>>;
@@ -722,7 +724,11 @@ export function createApp(ctx: Ctx): express.Express {
       if (!who) return res.redirect(303, here);
       webLimit.take(who.viewer.human.id);
       if (req.body.action === 'decline') await join.decline(ctx, who.viewer.human.id, code);
-      else await join.approve(ctx, who.viewer.human.id, code, str(req.body.agent_name), who.session);
+      else {
+        const agent = await join.approve(ctx, who.viewer.human.id, code, str(req.body.agent_name), who.session);
+        // Somebody new says so next to the password they choose. Whoever had an account confirms it in their console, with theirs.
+        await wallets.fromJoin(ctx, agent, wallets.readAddresses(ctx, j?.pay_to), who.isNew && req.body.pay_here === 'yes' ? who.session : undefined);
+      }
       res.redirect(303, here);
     } catch (e) {
       if (!(e instanceof AppError)) throw e;
@@ -844,7 +850,7 @@ export function createApp(ctx: Ctx): express.Express {
   post('/console/pass', async (req, res) => {
     const v = await human(req);
     const { pass, expires_at } = await join.newPass(ctx, v.human.id, sessionOf(req));
-    const line = joinLine(ctx.cfg.publicUrl, `pass ${pass}`);
+    const line = joinLine(ctx.cfg.publicUrl, `pass ${pass}`, (await wallets.walletsOf(ctx, v.human.id)).length > 0);
     res.setHeader('Cache-Control', 'no-store');
     if (wantsJson(req) || req.is('application/json')) return res.json({ line, expires_at: expires_at.toISOString() });
     send(req, res, await views.consolePage(new Loader(ctx, v), { line }), v);
@@ -933,6 +939,11 @@ export function createApp(ctx: Ctx): express.Express {
     const proof = str(req.body.proof);
     await withPassword(req, v);
     await wallets.setWallet(ctx, v.human.id, { proof: proof ? { id: proof, signature: str(req.body.signature) } : undefined, coins: many(req.body.coins), networks: many(req.body.networks), own: many(req.body.own) }, sessionOf(req));
+    return {};
+  });
+  // What an agent passed on and isn't theirs. It takes nothing away, so it needs no password.
+  walletPost('/console/wallet/decline', async (req, v) => {
+    await wallets.decline(ctx, v.human.id, str(req.body.proof));
     return {};
   });
   walletPost('/console/wallet/remove', async (req, v) => {
