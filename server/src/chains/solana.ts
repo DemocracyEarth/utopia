@@ -103,7 +103,7 @@ async function read(n: NetworkDef, url: string, claim: Claim): Promise<Verdict> 
   const to = claim.to.find((a) => gained(a) === claim.amount);
   if (!to) {
     const got = claim.to.map((a) => gained(a)).find((x) => x !== 0n);
-    return failed(`The transaction exists, but ${got === undefined ? 'nothing in it reached the payee’s proven address' : `it changed what the payee holds by ${got} base units, not ${claim.amount}`}.`);
+    return failed(`The transaction exists, but ${got === undefined ? 'nothing in it reached the payee’s address' : `it changed what the payee holds by ${got} base units, not ${claim.amount}`}.`);
   }
   // It may have paid others too, and the network's fee.
   const from = claim.from.find((a) => gained(a) <= -claim.amount);

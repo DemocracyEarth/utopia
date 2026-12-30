@@ -629,10 +629,10 @@ async function walletView(L: Loader, sign: string, error: string | null): Promis
   const { ctx, viewer } = L, { id } = viewer!.human;
   const own = await ctx.db.query<{ handle: string; own_wallet: boolean }>(
     'select handle, own_wallet from agents a where human_id = $1 and disconnected_at is null and exists (select 1 from accepts x where x.agent_id = a.id) order by handle', [id]);
-  const set = await wallets.walletsOf(ctx, id), show = sign || (await wallets.proposed(ctx, id))[0]?.id; // what an agent passed on shows by itself
+  const set = await wallets.walletsOf(ctx, id), next = (await wallets.proposed(ctx, id))[0]?.id; // what an agent passed on shows by itself
   return {
     families: wallets.families(ctx).map(({ family, networks }) => ({ id: family, coins: wallets.coinsOn(networks), networks: networkOptions(ctx, networks), set: set.find((w) => w.family === family) ?? null })),
-    proof: show ? await wallets.openProof(ctx, id, show) : null, error, agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })), waits_until: iso(await walletWait(ctx.db, id)),
+    proof: (sign && (await wallets.openProof(ctx, id, sign))) || (next ? await wallets.openProof(ctx, id, next) : null), error, agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })), waits_until: iso(await walletWait(ctx.db, id)),
   };
 }
 

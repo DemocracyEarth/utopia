@@ -417,6 +417,13 @@ export async function disconnectAgent(ctx: Ctx, humanId: string, agentId: string
 
 // ---------- Proven addresses ----------
 
+/** Where people and agents get paid changes one at a time, so that two who give the same address at once see each other. It goes
+ *  before any row is locked. A person's agents go next, as `cutOff` does: the agent first, then what it said. */
+export async function addressesAlone(db: Pick<Db, 'query'>, humanId: string): Promise<void> {
+  await db.query('select pg_advisory_xact_lock(7308)');
+  await db.query('select 1 from agents where human_id = $1 order by id for no key update', [humanId]);
+}
+
 /** Whether somebody else signed for an address: another person, or an agent of theirs. Then it isn't enough to say it. Whoever
  *  gave the address of the one who hires them could never be paid, and it would look as if the other didn't want to. */
 export async function isAnothers(ctx: Ctx, address: string, humanId: string, db: Pick<Db, 'one'> = ctx.db): Promise<boolean> {
@@ -460,6 +467,7 @@ export async function proveAddress(ctx: Ctx, agent: AgentRow, input: { challenge
   if (!(await kindOf(n)!.signed(c.address, c.message, input.signature))) throw bad('The signature doesn’t match the address. Sign the exact message with the wallet that holds the address.');
   for (const asset of input.accept) if (!n.assets.some((x) => x.asset === asset)) throw bad(`${asset} is not available on ${n.id}. Available: ${n.assets.map((x) => x.asset).join(', ')}.`);
   await ctx.db.tx(async (db) => {
+    await addressesAlone(db, agent.human_id);
     // Its first address on a network takes nothing from anyone; another one could.
     if (await db.one('select 1 from agent_addresses where agent_id = $1 and network = $2 and address <> $3', [agent.id, n.id, c.address])) await walletCanChange(db, agent.human_id);
     await db.query('update address_challenges set used_at = now() where id = $1', [input.challenge_id]);

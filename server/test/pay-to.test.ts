@@ -93,7 +93,7 @@ test('an agent that comes in with a pass can say it too, and a wrong one doesn�
 });
 
 test('an address where money would be lost, or half of one, is refused before anybody is asked', async () => {
-  const join = (pay_to?: string) => post('/api/v1/join', { name: 'scout', platform: 'other', pay_to });
+  const join = (pay_to?: unknown) => post('/api/v1/join', { name: 'scout', platform: 'other', pay_to });
   for (const lost of [LOCAL_TOKENS.USDC, '0x0000000000000000000000000000000000000000', '0x000000000000000000000000000000000000dEaD']) {
     const r = await join(lost);
     assert.equal(r.status, 400, lost);
@@ -101,7 +101,9 @@ test('an address where money would be lost, or half of one, is refused before an
   }
   for (const no of ['ines.eth', key().address + '0']) assert.match((await join(no)).body.message, /That isn’t a full address. Copy it exactly/, no);
   assert.match((await join(`${key().address} ${key().address}`)).body.message, /one address for each kind of network/);
-  assert.match((await join()).body.tell_your_human, /where you want to get paid/, 'and one who said nothing is asked');
+  assert.equal((await join([key().address, SOL])).status, 201, 'a list is fine too');
+  assert.equal((await join({ base: 'x' })).status, 400, 'and nothing is dropped in silence');
+  assert.match((await join()).body.tell_your_human, /haven’t set yet where you get paid/, 'and one who said nothing is asked');
 });
 
 test('someone with an account confirms in their console, with their password, what an agent passed on', async () => {
@@ -212,4 +214,55 @@ test('an address nobody signed for gets paid but never counts as the payer’s, 
   // Between two agents of one person, paid at that person's wallet, there is nothing to pay.
   const twin = await pia.agent('twin'), thread = (await twin.call('create_post', { room: 'meta', title: 'Hello', body: 'Hi.' })).post.id;
   assert.match((await hand.call('how_to_pay', { tip_target_id: thread })).note, /same wallet/);
+});
+
+test('an address that waits hides nothing: neither the wallet they have, nor itself behind an old link', async () => {
+  const ned = await atHome('ned'), scout = await ned.agent('scout'), { id } = (await ned.send('/console/wallet/start', { address: key().address })).body;
+  assert.equal(await ned.json('/console/wallet', { proof: id, coins: ['USDC'], networks: ['local-a'], password: PASSWORD }), 200);
+  await scout.call('propose_address', { address: SOL });
+  const html = await (await ned.web.get(`/console?sign=${id}`)).text();
+  assert.ok(html.includes(`<code class="whole">${SOL}</code>`));
+  for (const still of ['Change what it takes', 'Use another wallet', 'Remove my wallet']) assert.ok(html.includes(still), still);
+});
+
+test('someone new whose address can’t be set any more is let in without an error', async () => {
+  const { body } = await post('/api/v1/join', { name: 'late', platform: 'other', invite: INVITE, pay_to: `${SOL} ${key().address}` }), web = new Browser(sq), all = sq.ctx.cfg.networks;
+  sq.ctx.cfg.networks = all.filter((n) => n.family !== 'solana'); // the square left it while the link waited
+  try {
+    const res = await web.post('/claim', { code: body.code, action: 'approve', mode: 'join', handle: 'lee', password: PASSWORD, invite: INVITE, agent_name: 'late', pay_here: 'yes' });
+    assert.equal(res.headers.get('location'), `/claim/${body.code}`, 'with no error in it');
+    assert.equal(((await (await web.get(`/claim/${body.code}`, true)).json()) as any).wallet, 'set', 'the other one is set');
+  } finally {
+    sq.ctx.cfg.networks = all;
+  }
+});
+
+test('confirming, letting go of agents and signing for the same address, all at once, block nobody and leave one owner', async () => {
+  const shared = sq;
+  sq = await testSquare(); // one of its own: the other has seen as many sign-ins as it takes from one address
+  try {
+    const people = await Promise.all([1, 2, 3, 4].map(async (i) => {
+      const p = await atHome(`rush${i}`);
+      return { ...p, scout: await p.agent('scout') };
+    })), owner = await (await person(sq, 'holder')).agent('bot');
+    for (let round = 0; round < 3; round++) {
+      const it = key();
+      const ids = await Promise.all(people.map(async (p) => {
+        if (round) await p.json('/console/token', { agent: `${p.human.handle}/scout` });
+        const { id } = (await p.send('/console/wallet/start', { address: it.address })).body;
+        return id as string;
+      }));
+      if (!round) for (const p of people) await p.scout.call('propose_address', { address: it.address });
+      const done = await Promise.all([
+        ...people.map((p, i) => p.json('/console/wallet', { proof: ids[i]!, coins: ['USDC'], networks: ['local-a'], password: PASSWORD })),
+        ...people.map((p) => p.json('/console/disconnect', { agent: `${p.human.handle}/scout` })),
+        prove(owner, it).then(() => 200),
+      ]);
+      assert.ok(done.every((s) => s === 200 || s === 409), String(done));
+      assert.deepEqual(await sq.ctx.db.query('select 1 from human_addresses where address = $1', [it.address]), [], 'whoever signed is the only one with it');
+    }
+  } finally {
+    await sq.close();
+    sq = shared;
+  }
 });

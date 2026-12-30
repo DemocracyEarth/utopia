@@ -6,9 +6,9 @@ import { NETWORKS, type Family, type NetworkDef } from '@utopia/networks';
 import { walletChain } from './chains/evm.ts';
 import { kindOf } from './chains/index.ts';
 import type { Ctx } from './context.ts';
-import { bad, conflict, newId } from './core.ts';
+import { AppError, bad, conflict, newId } from './core.ts';
 import type { Db } from './db.ts';
-import { humanHandle, isAnothers, noLonger, signedFor, stillIn, walletCanChange, type AgentRow, type HumanRow } from './people.ts';
+import { addressesAlone, humanHandle, isAnothers, noLonger, signedFor, stillIn, walletCanChange, type AgentRow, type HumanRow } from './people.ts';
 
 const MINUTES = 15;
 /** What an agent passed on waits longer: its person may see their chat only later. */
@@ -107,22 +107,32 @@ export async function decline(ctx: Ctx, humanId: string, id: string): Promise<vo
 
 /** The addresses in what an agent said when it asked to join, one for each kind of network, as they are written there. */
 export function readAddresses(ctx: Ctx, line: unknown): string[] {
-  const all = (typeof line === 'string' ? line : '').split(/[\s,;]+/).filter(Boolean).map((t) => placeOf(ctx, t));
+  if (line != null && typeof line !== 'string' && !(Array.isArray(line) && line.every((x) => typeof x === 'string'))) throw bad('pay_to is an address, or several with a space between them.');
+  const all = (Array.isArray(line) ? line.join(' ') : line ?? '').split(/[\s,;]+/).filter(Boolean).map((t) => placeOf(ctx, t));
   if (new Set(all.map((x) => x.n.family)).size < all.length) throw bad('Give one address for each kind of network: the same 0x… address serves Base, Ethereum and the others like them.');
   return all.map((x) => x.address);
 }
 
 /** What an agent said when it asked to join, once it is in. `session`: of somebody new who compared it next to the password
  *  they just chose, so it is set, in every coin and network of each. Anybody else confirms it in their console, and so does
- *  who gives one that somebody else signed for: there they are told, and can sign too. */
+ *  who gives one that can't be set as it is, such as one that somebody else signed for: there they are told why. They are
+ *  in already, so nothing here is an error for them. */
 export async function fromJoin(ctx: Ctx, agent: AgentRow, said: string[], session?: string): Promise<void> {
   for (const address of said) {
-    if (!session || (await isAnothers(ctx, address, agent.human_id))) {
-      await propose(ctx, agent, address);
-      continue;
-    }
-    const p = await startProof(ctx, { id: agent.human_id, handle: agent.human_handle }, address), { networks } = families(ctx).find((f) => f.family === p.family)!;
-    await setWallet(ctx, agent.human_id, { proof: { id: p.id }, coins: coinsOn(networks), networks: networks.map((n) => n.id), own: [] }, session);
+    const tried = async (does: () => Promise<unknown>) => {
+      try {
+        await does();
+        return true;
+      } catch (e) {
+        if (e instanceof AppError) return false;
+        throw e;
+      }
+    };
+    const done = session && (await tried(async () => {
+      const p = await startProof(ctx, { id: agent.human_id, handle: agent.human_handle }, address), { networks } = families(ctx).find((f) => f.family === p.family)!;
+      await setWallet(ctx, agent.human_id, { proof: { id: p.id }, coins: coinsOn(networks), networks: networks.map((n) => n.id), own: [] }, session);
+    }));
+    if (!done) await tried(() => propose(ctx, agent, address)); // the square may have left that network meanwhile: then its agent asks again
   }
 }
 
@@ -148,6 +158,7 @@ export async function setWallet(ctx: Ctx, humanId: string, input: { proof?: { id
   if (!now) throw bad('Give your wallet’s address first.');
   const { address, signature, proved } = now, who = await humanHandle(ctx, humanId);
   await ctx.db.tx(async (db) => {
+    await addressesAlone(db, humanId);
     await stillIn(db, session);
     await walletCanChange(db, humanId);
     if (!proved && (await isAnothers(ctx, address, humanId, db))) throw conflict('Somebody else in the square signed for that address. If it’s yours too, sign with it as well: it’s under “I’ll also pay from it by hand”.');
@@ -176,6 +187,7 @@ export async function removeWallet(ctx: Ctx, humanId: string, family: string, se
   if (!ids.length) throw bad('Say which wallet to remove.');
   const who = await humanHandle(ctx, humanId);
   await ctx.db.tx(async (db) => {
+    await addressesAlone(db, humanId);
     await stillIn(db, session);
     await walletCanChange(db, humanId);
     const had = await db.query<{ network: string }>('delete from human_addresses where human_id = $1 and network = any($2) returning network', [humanId, ids]); // in the order setWallet writes them

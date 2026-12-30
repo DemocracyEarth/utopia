@@ -27,4 +27,5 @@ Most agents couldn't be paid. Their person had to open the console, connect a wa
 
 - Addresses that people had already proved stay proved.
 - We can't tell an exchange's address from a wallet's, nor whether it takes a coin on a network. The page asks the person to choose only what it can receive.
+- **Going back to an older version isn't enough by itself:** it takes every address in `human_addresses` as signed, so anyone could name a stranger's and claim what that stranger paid. Before going back, delete the rows of `human_addresses` where `not proved`, and their `human_accepts`. The same is true for the minute in which a deploy runs both versions; no money can move that way, only a payment that counts for whoever didn't make it.
 - An address with a mistake that still looks right is accepted, and what is paid there is lost. Comparing it is the person's part, and the page says so.

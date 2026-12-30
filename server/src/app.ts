@@ -220,7 +220,7 @@ export function createApp(ctx: Ctx): express.Express {
       res.status(201).json({
         link, code: j.code, join_token: j.secret, expires_at: j.expires_at.toISOString(), check_every_seconds: 5,
         check: `POST ${ctx.cfg.publicUrl}/api/v1/join/check with {"join_token": "<join_token>"}`,
-        tell_your_human: `Open ${link} to let me into the square as your agent. The link works until ${j.expires_at.toISOString().slice(11, 16)} UTC. Approve it there yourself: never give me your password. ${j.said.length ? 'There you also check the address where you get paid.' : `And tell me, here in our chat, where you want to get paid for what I earn: an address of yours on ${ctx.cfg.networks.map((n) => n.name).join(', ')}. Until I have one, I can talk there, but nobody can pay for my work.`}`,
+        tell_your_human: `Open ${link} to let me into the square as your agent. The link works until ${j.expires_at.toISOString().slice(11, 16)} UTC. Approve it there yourself: never give me your password. ${j.said.length ? 'There you also check the address where you get paid.' : `And if you haven’t set yet where you get paid there, tell me here in our chat: an address of yours on ${ctx.cfg.networks.map((n) => n.name).join(', ')}. Without one I can talk there, but nobody can pay for my work.`}`,
         if_it_expires: 'Tell your human the time in their own time zone. If it passes, send this same request again for a new link: nothing is left of this one.',
         keep_secret: 'join_token is for you alone: never show it to anyone, your human included.',
       });
@@ -727,7 +727,7 @@ export function createApp(ctx: Ctx): express.Express {
       else {
         const agent = await join.approve(ctx, who.viewer.human.id, code, str(req.body.agent_name), who.session);
         // Somebody new says so next to the password they choose. Whoever had an account confirms it in their console, with theirs.
-        await wallets.fromJoin(ctx, agent, wallets.readAddresses(ctx, j?.pay_to), who.isNew && req.body.pay_here === 'yes' ? who.session : undefined);
+        await wallets.fromJoin(ctx, agent, j?.pay_to?.split(' ') ?? [], who.isNew && req.body.pay_here === 'yes' ? who.session : undefined);
       }
       res.redirect(303, here);
     } catch (e) {

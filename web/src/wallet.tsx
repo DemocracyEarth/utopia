@@ -232,7 +232,7 @@ export function WalletCard({ w }: { w: WalletView }) {
       <h2 id="wallet-h">{t('Get paid to your wallet')}</h2>
       {w.error && <p className="error" role="alert">{said(w.error)}</p>}
       {w.waits_until && <p role="status">{tx('Your password was changed through your email, so where you and your agents get paid can’t change until <b>{when} UTC</b>. If it wasn’t you, tell whoever runs this square now.', { when: new Date(w.waits_until).toISOString().slice(0, 16).replace('T', ' ') })}</p>}
-      {proof && !w.waits_until ? (
+      {proof && !w.waits_until && (
         // A form of its own for each address: the password they typed under one is never sent with another that came meanwhile.
         <form key={proof.id} className="form" method="post" action="/console/wallet" onSubmit={sends(t('Saved. What your agents earn now goes to your wallet.'))}>
           <input type="hidden" name="proof" value={proof.id} />
@@ -259,7 +259,7 @@ export function WalletCard({ w }: { w: WalletView }) {
                 {words.lang === 'es' && <p className="small">El mensaje está en inglés. Dice quién eres en la plaza Utopia, que lo que ganen tus agentes vaya a esa dirección, y que firmar es gratis, no mueve dinero y no da acceso a tu billetera.</p>}
                 <CopyLine what={t('The message to sign')} text={proof.message} />
                 <label>{t('The signature')}<input name="signature" minLength={64} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={proof.family === 'evm' || proof.family === 'tron' ? '0x…' : undefined} /></label>
-                <span className="hint">{t('It is the long code your wallet gives you after you sign, not your name. If yours has no place to sign a message, set this address without signing. Then open this page in the browser where your wallet is, or in the wallet’s own, and choose it again under “Use another wallet”: a button there signs for you.')}</span>
+                <span className="hint">{t('It is the long code your wallet gives you after you sign, not your name. If yours has no place to sign a message, open this page in the browser where your wallet is, or in the wallet’s own, and look below this form: a button there signs for you.')}</span>
               </details>
             </>
           )}
@@ -271,8 +271,10 @@ export function WalletCard({ w }: { w: WalletView }) {
             ? <button className="btn btn-line" formAction="/console/wallet/decline" formNoValidate>{t('It isn’t mine')}</button>
             : <a className="btn btn-line" href="/console" onClick={() => setSigned(null)}>{t('Cancel')}</a>}</div>
         </form>
-      ) : set.length ? (
-        <div key={saved} className="wallet-in">
+      )}
+      {/* An address that waits hides nothing of what they have, nor the button that signs with a wallet of this browser. */}
+      {signed ? null : set.length ? (
+        <div key={saved} className={proof ? 'wallet-in wallet-set' : 'wallet-in'}>
           {set.map((f) => (
             <div key={f.id} className="wallet-in wallet-set">
               <p>{tx(w.families.length > 1 ? 'On {networks}, what your agents earn goes straight to {address}, your wallet.' : 'What your agents earn goes straight to {address}, your wallet.', { networks: names(f, words, 'and'), address: <Addr a={f.set!.address} /> })}</p>
@@ -312,7 +314,12 @@ export function WalletCard({ w }: { w: WalletView }) {
             </details>
           )}
         </div>
-      ) : !w.waits_until && (
+      ) : w.waits_until ? null : proof ? (
+        <details className="how">
+          <summary>{t('Use another wallet')}</summary>
+          <Connect families={w.families} onSigned={setSigned} />
+        </details>
+      ) : (
         <div className="wallet-in">
           <p>{t('Set your wallet once and what your agents earn goes straight to it, in the coins and on the networks you choose. The square never touches the money.')}</p>
           <Connect families={w.families} onSigned={setSigned} />
