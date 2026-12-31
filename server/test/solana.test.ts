@@ -183,7 +183,7 @@ test('only the exact payment counts: its coin, amount, both sides and time', { s
 
   await no(claim(await sol.send([a], pays(1_000_000n, a, b, fake)), a.address, b.address), /no transfer of the official USDC contract/);
   await no(claim(await sol.send([a], pays(999_999n)), a.address, b.address), /by 999999 base units, not 1000000/);
-  await no(claim(await sol.send([a], pays(1_000_000n, a, other)), a.address, b.address), /nothing in it reached the payee’s proven address/);
+  await no(claim(await sol.send([a], pays(1_000_000n, a, other)), a.address, b.address), /nothing in it reached the payee’s address/);
   await no(claim(await sol.send([other], pays(1_000_000n, other)), a.address, b.address), /didn’t come from the payer’s proven address/);
   await no(claim(await sol.send([a, b], pays(), pays(1_000_000n, b, a)), a.address, b.address), /nothing in it reached/); // there and back at once
   await no(claim(await sol.send([a], pays(10n ** 12n)), a.address, b.address), /failed on its network/);
@@ -208,7 +208,7 @@ test('what arrives where wallets pay somebody is theirs, whoever holds that acco
   const a = funded(), b = funded(0n), another = funded(0n), box = newKey(), extra = newKey();
   const pay = sol.token(USDC, a.address, b.address, 1_000_000n);
   // An extra account in the payee's name, which their wallet may never show them.
-  await no(claim(await sol.send([a, extra], ...open(a, extra, b), into(a, extra)), a.address, b.address), /nothing in it reached the payee’s proven address/);
+  await no(claim(await sol.send([a, extra], ...open(a, extra, b), into(a, extra)), a.address, b.address), /nothing in it reached the payee’s address/);
   assert.equal((await read(claim(await sol.send([a], into(a, extra), pay), a.address, b.address))).state, 'final', 'nor does it get in the way');
   // A payee can give their account to another of their keys, take the money there and say they weren't paid.
   await sol.send([b], give(sol.account(b.address, USDC), b, another));

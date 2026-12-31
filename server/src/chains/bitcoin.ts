@@ -101,7 +101,7 @@ async function read(n: NetworkDef, url: string, claim: Claim): Promise<Verdict> 
   const found = paid.find((p) => p.logIndex === claim.logIndex) ?? paid[0];
   if (!found) {
     const got = tx.vout.filter((o) => claim.to.some((a) => at(o, a))).map((o) => o.value);
-    return failed(`The transaction exists, but ${got.length ? `it pays the payee ${got.join(' and ')} base units, not ${claim.amount}` : 'nothing in it goes to the payee’s proven address'}.`);
+    return failed(`The transaction exists, but ${got.length ? `it pays the payee ${got.join(' and ')} base units, not ${claim.amount}` : 'nothing in it goes to the payee’s address'}.`);
   }
   // Several people can fund one transaction together, and nothing in it says which of them paid whom: all it spends must
   // be the payer's. So no output is the change of anybody else.

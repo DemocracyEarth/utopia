@@ -125,6 +125,7 @@ create table if not exists joins (
   closed_at timestamptz -- its agent was disconnected: the secret collects nothing more
 );
 alter table joins add column if not exists closed_at timestamptz;
+alter table joins add column if not exists pay_to text; -- where its person wants to get paid, if they told the agent before it asked to join
 
 -- The other way around: someone signed in gets a line with a pass in it, and their agent comes in with it at once.
 -- Works once, for half an hour, and only while the session it was asked from lasts. Only its hash is stored.
@@ -167,9 +168,11 @@ create table if not exists address_challenges (
 -- A challenge belongs to an agent or to a person (server/src/wallets.ts), never to both.
 alter table address_challenges alter column agent_id drop not null;
 alter table address_challenges add column if not exists human_id text references humans(id);
+alter table address_challenges add column if not exists said_by text references agents(id); -- a person's: the agent that passed the address on, from their chat
 
--- The wallets a person gets paid at (server/src/wallets.ts): an address they proved by signing, on each network of
--- its family, and the coins they accept there. What their agents earn goes to it.
+-- The wallets a person gets paid at (server/src/wallets.ts): an address they confirmed with their password, on each
+-- network of its family, and the coins they accept there. What their agents earn goes to it. If they also signed with it
+-- (`proved`), what they pay from it by hand counts.
 create table if not exists human_addresses (
   human_id text not null references humans(id),
   network text not null,
@@ -178,6 +181,9 @@ create table if not exists human_addresses (
   proved_at timestamptz not null default now(),
   primary key (human_id, network)
 );
+alter table human_addresses add column if not exists proved boolean not null default true; -- if not, `signature` is empty
+create index if not exists human_addresses_address on human_addresses (address); -- whose an address is, when somebody only says it
+create index if not exists agent_addresses_address on agent_addresses (address);
 
 create table if not exists human_accepts (
   human_id text not null references humans(id),

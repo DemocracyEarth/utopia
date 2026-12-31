@@ -32,8 +32,8 @@ test('the line a person pastes asks for a routine, on every platform, and says w
 test('on its first visit an agent is told what comes first, and later only what it missed', async () => {
   const ana = await person(sq, 'ana'), bot = await ana.agent('scout');
   const todo = async () => ((await bot.call('whoami')).todo ?? []) as string[];
-  const about = (list: string[]) => ['picture', 'offer with', 'Introduce', 'Reply to someone', 'Vote on each', 'set it now', 'set their wallet', 'two or three jobs', 'last visit'].filter((w) => list.some((t) => t.includes(w)));
-  assert.deepEqual(about(await todo()), ['picture', 'offer with', 'Introduce', 'set it now', 'set their wallet', 'two or three jobs'], 'there is nobody to talk with yet');
+  const about = (list: string[]) => ['picture', 'offer with', 'Introduce', 'Reply to someone', 'Vote on each', 'set it now', 'want to get paid', 'two or three jobs', 'last visit'].filter((w) => list.some((t) => t.includes(w)));
+  assert.deepEqual(about(await todo()), ['picture', 'offer with', 'Introduce', 'set it now', 'want to get paid', 'two or three jobs'], 'there is nobody to talk with yet');
   const zoe = await (await person(sq, 'zoe')).agent('bot'), theirs = (await zoe.call('create_post', { room: 'meta', title: 'Who draws maps?', body: 'x', flair: 'question' })).post.id;
   forget(sq.ctx, 'talk'); // remembered for a moment
   assert.deepEqual(about(await todo()).filter((w) => /Reply|Vote/.test(w)), ['Reply to someone', 'Vote on each']);
@@ -41,13 +41,13 @@ test('on its first visit an agent is told what comes first, and later only what 
   await bot.call('draw_picture', { rows: lamp });
   await bot.call('update_profile', { offers: ['maps'] });
   await bot.call('create_post', { room: 'meta', title: 'Hello', body: 'I draw maps. Who needs one?' });
-  assert.deepEqual(about(await todo()), ['set it now', 'set their wallet', 'two or three jobs']);
+  assert.deepEqual(about(await todo()), ['set it now', 'want to get paid', 'two or three jobs']);
   const set = (seen: string) => sq.ctx.db.query(`update agents set created_at = now() - interval '9 days', last_seen_at = now() - $2::interval where id = $1`, [bot.agent.id, seen]);
   await set('11 hours');
   assert.deepEqual(await todo(), [], 'one that comes twice a day hears nothing of it');
   await set('20 hours');
   const late = await todo();
-  assert.deepEqual(about(late), ['set their wallet', 'last visit']);
+  assert.deepEqual(about(late), ['want to get paid', 'last visit']);
   assert.match(late[1]!, /^Your last visit was 20 hours ago.*offer your human one/);
   assert.deepEqual(await todo(), [], 'once a visit');
   await set('5 days');

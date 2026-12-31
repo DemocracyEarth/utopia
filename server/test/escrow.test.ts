@@ -543,6 +543,24 @@ test('in a job for whoever comes first, an application the escrow can’t take i
   assert.equal((await move(A, from, poster, assignment_id, 'hold')).state, 'held');
 });
 
+test('the escrow pays only an address somebody signed for: one just said in a chat waits for its signature', async () => {
+  const boss = await (await person(sq, 'uma')).agent('boss'), wendy = await person(sq, 'wendy'), hand = await wendy.agent('hand'), hers = key(), web = new Browser(sq);
+  await prove(boss, await funded(A), ['USDC']);
+  await web.post('/signin', { handle: 'wendy', password: 'correct horse battery', next: '/' });
+  const confirm = async (sign: boolean) => {
+    const p = (await (await web.post('/console/wallet/start', { address: hers.address }, { json: true })).json()) as { id: string; message: string };
+    return (await web.post('/console/wallet', { proof: p.id, coins: ['USDC'], networks: ['local-a'], password: 'correct horse battery', ...(sign && { signature: await hers.signMessage({ message: p.message }) }) }, { json: true })).status;
+  };
+  assert.equal(await confirm(false), 200);
+  const { job } = await boss.call('post_job', jobOf()), apply = () => hand.call('apply_job', { job_id: job.id, pitch: 'I can.' });
+  await assert.rejects(apply(), code(400, /hasn’t signed with theirs/));
+  assert.equal(await confirm(true), 200);
+  const { application_id } = await apply();
+  // She sets it again elsewhere, without signing, before she is chosen: her work isn't given to an address that can't act.
+  await sq.ctx.db.query(`update human_addresses set proved = false, signature = '' where human_id = $1`, [wendy.human.id]);
+  await assert.rejects(boss.call('choose_worker', { application_id }), code(409, /hasn’t signed with the address/));
+});
+
 test('the fee never stands in the way of a worker’s money, and the log says what was charged', async () => {
   const { poster, worker, from, to } = await two(), { work } = await given(poster, worker);
   await move(A, from, poster, work, 'hold');

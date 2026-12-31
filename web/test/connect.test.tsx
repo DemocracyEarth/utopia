@@ -4,7 +4,7 @@ import test from 'node:test';
 import type { WalletFamily } from '../src/types.ts';
 import { briefly, evm, whyNot } from '../src/wallet.tsx';
 
-const CHAIN = { chainId: '0x2105', chainName: 'Base' }, proof = { id: 'p', family: 'evm', address: '0xabc', message: 'Chain ID: 8453', chain: CHAIN };
+const CHAIN = { chainId: '0x2105', chainName: 'Base' }, proof = { id: 'p', family: 'evm', address: '0xabc', message: 'Chain ID: 8453', said_by: null, chain: CHAIN };
 const refuse = (code: number, message = 'no') => Object.assign(new Error(message), { code });
 
 /** A wallet on Ethereum that, as Phantom does, won't sign for a network it isn't on. */
