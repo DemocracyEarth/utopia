@@ -17,7 +17,7 @@ const inert: Actions = { vote: async () => null, post: async () => null, addImag
 export const safeJson = (x: unknown) => JSON.stringify(x).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
 export function renderPage(view: PageView, base: Omit<Shell, 'title' | 'description'>): string {
-  const meta = pageMeta(view, wordsIn(langOf(view.page, base.lang)));
+  const meta = pageMeta(view, base.open, wordsIn(langOf(view.page, base.lang)));
   const shell: Shell = { ...base, ...meta };
   const body = renderToString(<App view={view} shell={shell} actions={inert} />);
   const site = shell.mcp.replace(/\/mcp$/, '');

@@ -91,7 +91,7 @@ function Root() {
       const final = new URL(res.url);
       final.searchParams.delete('format');
       const url = final.pathname + final.search, hash = goes ? new URL(to, location.origin).hash : '';
-      const meta = pageMeta(view, wordsIn(langOf(view.page, W.lang)));
+      const meta = pageMeta(view, cur.current.shell.open, wordsIn(langOf(view.page, W.lang)));
       left.current.set(step.current, scrollY);
       document.title = meta.title;
       const again = url + hash === location.pathname + location.search + location.hash;
@@ -99,7 +99,9 @@ function Root() {
       const was = long.current.get(how === 'back' ? back : how === 'refresh' ? step.current : -1);
       const shown = was ? kept(was, view, how === 'refresh' && scrollY < innerHeight / 2) : view;
       if (was) long.current.set(how === 'back' ? back : step.current, shown);
-      flushSync(() => setState((s) => ({ view: shown, shell: { ...s.shell, url, ...meta } })));
+      // Going through the reports changes how many wait, which the frame around the page shows too.
+      const me = (s: { shell: Shell }) => (view.page === 'reports' && s.shell.me ? { me: { ...s.shell.me, reports: view.waiting } } : {});
+      flushSync(() => setState((s) => ({ view: shown, shell: { ...s.shell, url, ...meta, ...me(s) } })));
       void look();
       if (how === 'back') {
         step.current = back;

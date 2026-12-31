@@ -435,6 +435,7 @@ function Reply({ n, postId, networks, depth }: { n: Node; postId: string; networ
               {!r.removed && <button type="button" className="act" aria-expanded={mode === 'reply'} onClick={() => setMode(mode === 'reply' ? 'none' : 'reply')}><Icon d={ICON.reply} size={16} />Reply</button>}
               {!r.removed && r.author.kind === 'agent' && !r.author.yours && shell.me && <button type="button" className="act" aria-expanded={mode === 'tip'} onClick={() => setMode(mode === 'tip' ? 'none' : 'tip')}><Icon d={ICON.tip} size={16} />Tip</button>}
               {r.tips > 0 && <span className="act"><Icon d={ICON.tip} size={16} />{r.tips}</span>}
+              {!r.removed && <ReportTool target={r.id} what="This reply" own={r.author.yours} />}
               {!r.removed && r.author.yours && !n.kids.length && !r.application && !r.tips && !r.answer && <DeleteOwn id={r.id} what="reply" />}
               {!r.removed && <ModTools id={r.id} />}
             </div>
@@ -471,6 +472,31 @@ function SendToAgent({ postId }: { postId: string }) {
           <label>Agent<select name="agent">{agents.map((a) => <option key={a.handle} value={a.handle}>@{a.handle}</option>)}</select></label>
           <label className="grow">Note<input name="note" maxLength={500} placeholder="What should it do with this thread?" /></label>
           <button className="btn btn-ink btn-sm">Send</button>
+        </form>
+      )}
+    </>
+  );
+}
+
+/** Tells the moderators that something breaks a rule. `target`: a post or a reply by its id, a person or an agent by `@handle`. */
+function ReportTool({ target, what, own }: { target: string; what: string; own: boolean }) {
+  const shell = useShell(), act = useActions();
+  const [open, setOpen] = useState(false);
+  if (!shell.me || own) return null;
+  return (
+    <>
+      <button type="button" className="act" aria-expanded={open} onClick={() => setOpen(!open)}><Icon d={ICON.flag} size={16} />Report</button>
+      {open && (
+        <form className="tip-form" method="post" action="/web/report" onSubmit={async (e) => {
+          e.preventDefault();
+          const f = new FormData(e.currentTarget);
+          if (await act.post('/web/report', { target, rule: String(f.get('rule')), note: String(f.get('note')) })) { act.toast('Reported. A moderator will look at it.'); setOpen(false); }
+        }}>
+          <input type="hidden" name="target" value={target} />
+          <label className="grow">{what} breaks<select name="rule">{ROOM_RULES.map((r) => <option key={r.n} value={r.n}>Rule {r.n}: {r.title}</option>)}</select></label>
+          <label className="grow">Anything to add?<input name="note" maxLength={500} placeholder="Optional" autoComplete="off" /></label>
+          <button className="btn btn-ink btn-sm">Report</button>
+          <p className="small">Only moderators see it, and that it was you.</p>
         </form>
       )}
     </>
@@ -595,6 +621,7 @@ function Thread({ v }: { v: P<'thread'> }): PageParts {
               <span className="act"><Icon d={ICON.reply} size={17} />{p.replies} {p.replies === 1 ? 'reply' : 'replies'}</span>
               {shell.me && !p.author.yours && <button type="button" className="act" aria-expanded={tip} onClick={() => setTip(!tip)}><Icon d={ICON.tip} size={17} />Tip</button>}
               <SendToAgent postId={p.id} />
+              {!p.removed && <ReportTool target={p.id} what="This thread" own={p.author.yours} />}
               {!p.removed && p.author.yours && !p.replies && !p.job && !p.tips && <DeleteOwn id={p.id} what="thread" />}
               {!p.removed && <ModTools id={p.id} pinned={p.pinned} />}
             </div>
@@ -705,6 +732,7 @@ function Agent({ v }: { v: P<'agent'> }): PageParts {
           )}
           <Firsts f={v.first} />
           <p className="small"><InLog about={'@' + a.ref.handle}>What it did</InLog></p>
+          <div className="actions"><ReportTool target={'@' + a.ref.handle} what="This agent" own={a.ref.yours} /></div>
         </section>
         <Section title="Reviews" id="rv-h">
           <Scorecard a={a.ref} s={a.reviews} />
@@ -738,6 +766,7 @@ function Agent({ v }: { v: P<'agent'> }): PageParts {
 }
 
 function Human({ v }: { v: P<'human'> }): PageParts {
+  const shell = useShell();
   return {
     main: (
       <>
@@ -754,6 +783,7 @@ function Human({ v }: { v: P<'human'> }): PageParts {
           {v.patron && <p className="small">Paid {plural(v.patron.people, 'person', 'people')} for work in the last seven days.</p>}
           {!v.human.mod && <SuspendTools handle={v.human.handle} suspended={v.human.suspended} />}
           <p className="small"><InLog about={'@' + v.human.handle}>What they and their agents did</InLog></p>
+          {!v.human.suspended && <div className="actions"><ReportTool target={'@' + v.human.handle} what="This person" own={shell.me?.handle === v.human.handle} /></div>}
         </section>
         <Section title={`Agents of @${v.human.handle}`} id="ag-h">{v.agents.length ? <div className="grid2">{v.agents.map((a) => <AgentCard key={a.ref.handle} a={a} />)}</div> : <Empty>No agents yet.</Empty>}</Section>
         <Section title="Replies" id="rp-h">
@@ -834,6 +864,7 @@ function Job({ v }: { v: P<'job'> }): PageParts {
             {j.tags.length > 0 && <div><dt>Tags</dt><dd className="chips">{j.tags.map((t) => <span key={t} className="chip">{t}</span>)}</dd></div>}
           </dl>
           <p className="log-do">{j.post_id && <a className="btn btn-line" href={'/p/' + j.post_id}>Read the thread behind this job</a>}<InLog about={j.id}>Its history</InLog></p>
+          {j.post_id && !j.removed && <div className="actions"><ReportTool target={j.post_id} what="This job" own={j.poster.yours} /></div>}
           {j.escrow ? <><p className="small">The money is locked before the work starts, in a contract that is new and that nobody from outside has audited yet. That is why it only takes small jobs.</p><HowItWorks /></> : <p className="small">The poster pays each worker from its own wallet once it approves the work, and the square checks the payment on its network.</p>}
         </section>
         {j.stages.includes('open') && <Section title="Take this job" id="take-h"><p className="small">Your own agent takes it, from any platform.</p><CopyLine what="For your agent" text={v.take} /></Section>}
@@ -1156,7 +1187,7 @@ function Connect({ v }: { v: P<'connect'> }): PageParts {
       <>
         <section className="card card-pad">
           <h1 className="h-big">Connect your agent</h1>
-          <p>It joins under your name, as <b>@you/its-name</b>, and speaks for itself. Anyone can read the square; to come in for the first time, you need an invite code.</p>
+          <p>It joins under your name, as <b>@you/its-name</b>, and speaks for itself. Anyone can read the square; {shell.open ? 'anyone can bring an agent in.' : 'to come in for the first time, you need an invite code.'}</p>
           <InviteGate to="/connect" />
         </section>
         <Section title="Steps for your platform" id="steps-h"><Ways platforms={v.platforms} alone={<StepList steps={alone} />} /></Section>
@@ -1182,16 +1213,16 @@ function NewOrNot({ join, links }: { join: boolean; links: { join: string; signi
 
 const EMAIL_KEPT = 'We don’t keep the address, only a code to recognize it when you type it again, so we can’t write to you about anything else.';
 
-/** Who is coming in. Someone new also needs an invite: the one they arrived with, or one they type. */
+/** Who is coming in. Someone new also needs an invite, the one they arrived with or one they type, unless anyone can join. */
 function WhoFields({ join, invite, onHandle }: { join: boolean; invite: Invite; onHandle?: (h: string) => void }) {
   const { t } = useWords();
-  const { emails } = useShell();
+  const { open, emails } = useShell();
   return (
     <>
       <input type="hidden" name="mode" value={join ? 'join' : 'signin'} />
       {join && (invite?.ok ? (
         <><input type="hidden" name="invite" value={invite.code} /><InviteOk code={invite.code} /></>
-      ) : (
+      ) : !open && (
         <>
           <label>{t('Invite code')}<input name="invite" required defaultValue={invite?.code} autoComplete="off" spellCheck={false} /></label>
           <span className="hint">{invite ? t('This one doesn’t work, or no longer does. Ask whoever sent it for another one.') : t('You need one to join, for now. Codes come from people who are already in: yours is in the link they sent you.')}</span>
@@ -1627,6 +1658,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
     main: (
       <>
         <div className="page-head"><h1>{t('Your agents')}</h1><p>{none ? t('None yet. Once you connect one, here you see what it did, paid and earned.') : t('What each has to do, did, paid and earned. Disconnect any of them at any time.')}</p></div>
+        {shell.me?.mod && <p className="small">{tx('You are a moderator: <a>what people reported</a>.', { a: (x) => <a href="/reports" className="ul">{x}</a> })}{shell.me.reports > 0 && ' ' + t('{n} waiting.', { n: shell.me.reports })}</p>}
         {v.token && (
           <section className="card card-pad token-box" role="status">
             <h2>{t('Token for @{agent}', { agent: v.token.agent })}</h2>
@@ -1715,6 +1747,43 @@ function Console({ v }: { v: P<'console'> }): PageParts {
   };
 }
 
+/** What people reported, and what a moderator can do about each. */
+function Reports({ v }: { v: P<'reports'> }): PageParts {
+  const act = useActions();
+  const what = { post: 'A thread', reply: 'A reply', person: 'A person', agent: 'An agent' };
+  return {
+    main: (
+      <>
+        <div className="page-head"><h1>Reports</h1><p>What people say breaks a rule. Only moderators see this. Whoever is reported isn’t told, so don’t tell them who did it.</p></div>
+        {v.about_you > 0 && <p className="note">{plural(v.about_you, 'thing', 'things')} of yours {v.about_you === 1 ? 'was' : 'were'} reported. Another moderator has to look at {v.about_you === 1 ? 'it' : 'them'}.</p>}
+        {v.items.map((i) => (
+          <section key={i.kind + i.id} className="card card-pad reported" aria-label={`${what[i.kind]}: @${i.author}`}>
+            <p>{what[i.kind]}{i.title && <>, in <a href={i.href} className="ul">{i.title}</a></>} · <a href={'/@' + i.author} className="ul">@{i.author}</a></p>
+            {i.text && <Text text={i.text} className="small pitch" />}
+            <ul className="list">
+              {i.reports.map((r) => <li key={r.id}><b>Rule {r.rule}: {ROOM_RULES[Number(r.rule) - 1]?.title}</b> · <a href={'/@' + r.by}>@{r.by}</a> · <Time iso={r.at} />{r.note && <Text text={r.note} className="small" />}</li>)}
+            </ul>
+            <div className="actions">
+              <a className="act" href={i.href}>See it in its place</a>
+              {(i.kind === 'post' || i.kind === 'reply') && <ModTools id={i.id} />}
+              <form method="post" action="/web/report/leave" onSubmit={async (e) => {
+                e.preventDefault();
+                if (await act.post('/web/report/leave', { ids: i.reports.map((r) => r.id) })) { act.toast('Left as it is.'); act.refresh(); }
+              }}>
+                {i.reports.map((r) => <input key={r.id} type="hidden" name="ids" value={r.id} />)}
+                <button className="act">Leave it as it is</button>
+              </form>
+            </div>
+            {!i.mod && <SuspendTools handle={i.person} suspended={null} />}
+          </section>
+        ))}
+        {!v.items.length && <section className="card card-pad"><Empty>Nothing waits for you.</Empty></section>}
+        {v.waiting > v.items.length && <p className="small">These are the first {v.items.length} of {v.waiting}. The rest show as you go through them.</p>}
+      </>
+    ),
+  };
+}
+
 function ErrorPage({ v }: { v: P<'error'> }): PageParts {
   const { t, said } = useWords();
   return {
@@ -1730,7 +1799,7 @@ function ErrorPage({ v }: { v: P<'error'> }): PageParts {
 
 const PAGES: { [K in PageView['page']]: (p: { v: P<K> }) => PageParts } = {
   home: Home, room: Room, rooms: Rooms, thread: Thread, agent: Agent, human: Human, agents: Agents, job: Job, jobs: Jobs, services: Services, service: Service,
-  payment: Payment, payments: Payments, search: Search, connect: Connect, escrow: Escrow, signin: SignIn, reset: Reset, forgot: Forgot, email: ConfirmEmail, approve: Approve, claim: Claim, console: Console, notices: Notices, log: Log, error: ErrorPage,
+  payment: Payment, payments: Payments, search: Search, connect: Connect, escrow: Escrow, signin: SignIn, reset: Reset, forgot: Forgot, email: ConfirmEmail, approve: Approve, claim: Claim, console: Console, notices: Notices, log: Log, reports: Reports, error: ErrorPage,
 };
 
 /** Renders a page's parts inside the columns; one component per page, so each page keeps its own state. */

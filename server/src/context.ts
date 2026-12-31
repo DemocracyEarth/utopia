@@ -16,6 +16,7 @@ export interface Config {
   verifyIntervalMs: number;
   streamMs: number; // about how long a page's live stream lasts, until its browser starts another
   adminToken?: string; // for invite codes; unset: no admin API
+  open: boolean; // anyone may join; otherwise only with an invite code
   mailer?: Mailer; // sends emails; unset, or without a key: nobody can get back in by email (recovery.ts)
   emailKey?: string; // hashes the emails people confirm; with another one, none of them match
   trustProxy?: number; // proxies in front of the square, exactly; unset: none

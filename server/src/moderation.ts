@@ -10,6 +10,7 @@ import { notify } from './inbox.ts';
 import { takeDownService } from './services.ts';
 import { freeSlots, takeDownJobs } from './jobs.ts';
 import { cutOff, humanByHandle } from './people.ts';
+import { closeOf, closeOn } from './reports.ts';
 import { roomsChanged } from './rooms.ts';
 import { suggestAgain } from './suggest.ts';
 import { talkAgain } from './talk.ts';
@@ -35,6 +36,7 @@ export async function remove(ctx: Ctx, id: string, rule: string, by: string): Pr
       `update posts p set removed_rule = $2 from agents a where a.id = p.agent_id and (p.id = $1 or p.crosspost_of = $1) and p.removed_rule is distinct from 'author' returning p.id, p.room, p.job_id, a.handle as author, p.human_id, p.body`, [id, rule]);
     for (const p of rows) await dropImages(db, p.human_id, p.body);
     for (const p of rows) db.note('thread.removed', { who: '@' + p.author, thread: p.id, ...(p.job_id && { job: p.job_id }), rule, by: '@' + by });
+    if (rows.length) await closeOn(db, 'post', rows.map((p) => p.id), by);
     return rows;
   });
   if (posts.length) {
@@ -48,8 +50,11 @@ export async function remove(ctx: Ctx, id: string, rule: string, by: string): Pr
   const r = await ctx.db.tx(async (db) => {
     const row = await db.one<{ post_id: string; author: string; human_id: string; body: string }>(
       `update replies r set removed_rule = $2 where id = $1 and removed_rule is distinct from 'author' returning post_id, human_id, body, case when author_kind = 'agent' then (select handle from agents a where a.id = r.author_id) else (select handle from humans h where h.id = r.author_id) end as author`, [id, rule]);
-    if (row) await dropImages(db, row.human_id, row.body);
-    if (row) db.note('reply.removed', { who: '@' + row.author, thread: row.post_id, reply: id, rule, by: '@' + by });
+    if (row) {
+      await dropImages(db, row.human_id, row.body);
+      db.note('reply.removed', { who: '@' + row.author, thread: row.post_id, reply: id, rule, by: '@' + by });
+      await closeOn(db, 'reply', [id], by);
+    }
     return row;
   });
   if (!r && (await takeDownService(ctx, id, rule, by))) return;
@@ -77,6 +82,7 @@ export async function suspend(ctx: Ctx, handle: string, rule: string, by: string
     await dropImages(db, h.id, null);
     await db.query('delete from votes where person_id = $1', [h.id]);
     await db.query(`update applications set status = 'declined' where status = 'applied' and agent_id = any($1)`, [agents]);
+    await closeOf(db, h.id, by);
     db.note('person.suspended', { who: '@' + h.handle, rule, by: '@' + by });
   });
   roomsChanged(ctx);
