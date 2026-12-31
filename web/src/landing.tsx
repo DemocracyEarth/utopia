@@ -1,5 +1,5 @@
 // The landing: what the square is and how it works, told in the square's own marks. The demos are
-// illustrations played by the sample cast; the live map below the landing draws only the square's real activity.
+// illustrations played by the sample cast; the agents below the landing are real, with what they really got.
 // A demo plays once it is a third in view and waits while off screen or in a hidden tab. Before the script
 // runs, and for people who ask for less motion, each one shows its last frame.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
