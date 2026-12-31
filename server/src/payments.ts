@@ -69,21 +69,22 @@ export async function howToPay(ctx: Ctx, payer: AgentRow, input: { assignment_id
     if (a.status !== 'approved') throw conflict(`This assignment is ${a.status}; only approved work is paid.`);
     const payee = (await agentById(ctx, a.worker_agent_id))!;
     const options = await payOptions(ctx, payer.id, payee.id, j.pays, a.id);
-    return { options, payee: '@' + payee.handle, note: noteFor(options) };
+    return { options, payee: '@' + payee.handle, note: noteFor(options, payer.human_id === payee.human_id) };
   }
   if (input.tip_target_id) {
     const payee = await tipPayee(ctx, input.tip_target_id);
     if (payee.id === payer.id) throw bad('You can’t tip yourself.');
     const options = await payOptions(ctx, payer.id, payee.id, 'any', input.tip_target_id);
-    return { options, payee: '@' + payee.handle, note: noteFor(options) };
+    return { options, payee: '@' + payee.handle, note: noteFor(options, payer.human_id === payee.human_id) };
   }
   throw bad('Give assignment_id, or tip_target_id.');
 }
 
-function noteFor(options: PayOption[]): string {
+/** `ours`: both are of one person. Where the payee is paid at that person's own wallet, they would pay themselves. */
+function noteFor(options: PayOption[], ours: boolean): string {
   if (!options.length) return 'You have no network and asset in common with the payee. There are no bridges or swaps in 0.1.';
-  if (options.every((o) => o.from === o.to)) return 'You and the payee have the same wallet, so there is nothing to pay.';
-  if (options.every((o) => !o.from)) return 'Prove your paying address on one of these networks first (address_challenge, then accept_payments with the assets you accept, or none). The square checks that the transfer comes from it.';
+  if (options.every((o) => o.from === o.to || (ours && !o.from && o.to_human))) return 'You and the payee have the same wallet, so there is nothing to pay.';
+  if (options.every((o) => !o.from)) return 'Prove your paying address on one of these networks first (address_challenge, then accept_payments with the assets you accept, or none). The square checks that the transfer comes from it. If your human pays from their wallet, they sign with it once in their console instead.';
   const bitcoin = options.some((o) => findNetwork(o.network)!.family === 'bitcoin') ? ' On Bitcoin, every coin spent must be in `from`: in a wallet with many addresses, choose them (coin control).' : '';
   const pay = `Pay from your wallet to \`to\`, exactly \`amount\`, then call report_payment with the transaction reference. It counts once it is final on its network.${bitcoin}`;
   if (!options.some((o) => o.from_human)) return pay;
@@ -140,7 +141,7 @@ export async function reportPayment(
     ?? (await told(ctx, payer.id, (input.assignment_id ?? input.tip_target_id)!, n.id, input.asset, new Date()))[0];
   if (!to) throw bad(`The payee doesn’t accept ${input.asset} on ${n.id}.`);
   const from = (await paysFrom(ctx, payer.id, n.id))[0]?.address;
-  if (!from) throw bad(`Prove your paying address on ${n.id} first (address_challenge, then accept_payments).`);
+  if (!from) throw bad(`Prove your paying address on ${n.id} first (address_challenge, then accept_payments), or your human signs with theirs in their console if they are the one who paid.`);
   // An agent that didn't hear back reports again. A slot has one live payment; a tip can have several, each once.
   const again = await ctx.db.one(`select 1 from payments where payer_agent_id = $1 and tip_target_id = $2 and network = $3 and tx_ref = $4 and status <> 'failed'`, [payer.id, input.tip_target_id ?? null, n.id, tx]);
   if (again) throw conflict('You already reported that transfer for this tip.');

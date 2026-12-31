@@ -44,7 +44,7 @@ async function read(n: NetworkDef, url: string, claim: Claim): Promise<Verdict> 
     // A transaction moves the network's own coin once and logs nothing, so its index is 0 whatever the report says.
     found = { logIndex: 0, from: among(claim.from, tx.from), to: among(claim.to, tx.to) };
     if (!found.from) return failed('It was sent from another address than the payer’s proven one.');
-    if (!found.to) return failed('It was sent to another address than the payee’s proven one.');
+    if (!found.to) return failed('It was sent to another address than the payee’s.');
     if (tx.value !== claim.amount) return failed(`It moved ${tx.value} base units, not ${claim.amount}.`);
   } else {
     const logs = parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs: receipt.logs }).filter((l) => same(l.address, getAddress(def.contract!)));

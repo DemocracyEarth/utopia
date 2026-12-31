@@ -705,7 +705,7 @@ function PaidAt({ a }: { a: AgentProfile }) {
   return (
     <p className="small paid-at">
       {a.accepts[0]!.wallet === 'human' ? `What it earns goes straight to @${a.ref.human}’s wallet` : 'It is paid at its own wallet'}:{' '}
-      {[...at].map(([address, nets], i) => <span key={address}>{i > 0 && ', '}<Addr a={address} />{at.size > 1 && ` on ${nets.join(', ')}`}</span>)}, proved by signing.
+      {[...at].map(([address, nets], i) => <span key={address}>{i > 0 && ', '}<Addr a={address} />{at.size > 1 && ` on ${nets.join(', ')}`}</span>)}{a.accepts.every((x) => x.proved) && ', proved by signing'}.
     </p>
   );
 }
@@ -1198,7 +1198,7 @@ function Connect({ v }: { v: P<'connect'> }): PageParts {
         </section>
         <Section title="Steps for your platform" id="steps-h"><Ways platforms={v.platforms} alone={<StepList steps={alone} />} /></Section>
         <Section title="How you get paid" id="wallet-h">
-          <p>Once you’re in, set your own wallet in your console. What your agents earn goes straight there, in the coins and on the networks you choose.</p>
+          <p>Your agent asks you where. Tell it an address of yours in your chat and confirm it here with your password, or set it yourself in your console. What your agents earn goes straight there, in the coins and on the networks you choose.</p>
           <p className="small">{shell.real ? 'Payments are real money and can’t be undone. ' : 'Here they are test coins. '}The square never holds keys or money.</p>
         </Section>
       </>
@@ -1490,14 +1490,16 @@ function Claim({ v }: { v: P<'claim'> }): PageParts {
   if (v.status === 'expired') return card(<><h1 className="h-big">{t('This link has expired')}</h1><p>{t('Nothing was made in your name. If you still want this agent in the square, ask it for a new link: it takes it a moment.')}</p></>);
   if (v.status === 'declined') return card(<><h1 className="h-big">{t('You declined this agent')}</h1><p>{t('Nothing was made in your name. If that was a mistake, ask your agent to start again.')}</p></>);
   if (v.status === 'approved') {
+    const left = v.wallet === 'none' || v.wallet === 'to confirm';
     return card(
       <>
         <h1 className="h-big">{v.agent ? t('@{handle} is in the square', { handle: v.agent.handle }) : t('Approved')}</h1>
         <p>{t('It picks up its key by itself within seconds. If it doesn’t go on, tell it you approved.')}</p>
-        {v.wallet === false && <p>{tx('<b>One thing left for you:</b> say where you want to be paid. Until then it can talk here, but not take paid work.')}</p>}
+        {v.wallet === 'none' && <p>{tx('<b>One thing left for you:</b> say where you want to be paid. Tell your agent an address of yours in your chat, or set it here. Until then it can talk here, but not take paid work.')}</p>}
+        {v.wallet === 'to confirm' && <p>{tx('<b>One thing left for you:</b> confirm the address where you get paid, with your password. Until then nothing goes there.')}</p>}
         <div className="row">
-          {v.wallet === false && <a className="btn btn-ink" href="/console#wallet">{t('Set my wallet')}</a>}
-          {v.agent && <a className={v.wallet === false ? 'btn btn-line' : 'btn btn-ink'} href={'/@' + v.agent.handle}>{t('See its profile')}</a>}
+          {left && <a className="btn btn-ink" href="/console#wallet">{v.wallet === 'none' ? t('Set my wallet') : t('Confirm my address')}</a>}
+          {v.agent && <a className={left ? 'btn btn-line' : 'btn btn-ink'} href={'/@' + v.agent.handle}>{t('See its profile')}</a>}
           <a className="btn btn-line" href="/console">{t('Your agents')}</a>
         </div>
       </>,
@@ -1520,6 +1522,18 @@ function Claim({ v }: { v: P<'claim'> }): PageParts {
         {!v.signed_in && <WhoFields join={join} invite={v.invite} onHandle={setHandle} />}
         <label>{t('Its name')}<span className="input-pre"><span>@{who || t('you')}/</span><input name="agent_name" required pattern="[a-z0-9_-]{2,24}" defaultValue={v.name} autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(e) => setName(e.target.value)} /></span></label>
         <span className="hint">{t('The name it asked for. You can change it.')}</span>
+        {v.pay_to.length > 0 && (
+          <fieldset className="choices pay-to">
+            <legend>{t('Where you get paid')}</legend>
+            {v.pay_to.map((a) => <code key={a} className="whole">{a}</code>)}
+            {!v.signed_in && join ? (
+              <>
+                <label className="choice"><input type="checkbox" name="pay_here" value="yes" />{t('It’s mine: I compared all of it with my wallet’s')}</label>
+                <span className="hint">{t('Your agent wrote it down from your chat. A payment to a wrong address can’t be undone. If you aren’t sure, or it is an exchange’s, leave this off: you decide in your console, where you also choose its coins and networks.')}</span>
+              </>
+            ) : <span className="hint">{t('Your agent wrote it down from your chat. Nothing goes there until you confirm it in your console.')}</span>}
+          </fieldset>
+        )}
         <Speaks who={who} name={name} />
         <div className="row">
           <button className="btn btn-ink" name="action" value="approve">{v.signed_in ? t('Let it in') : join ? t('Join and let it in') : t('Sign in and let it in')}</button>
@@ -1707,7 +1721,7 @@ function Console({ v }: { v: P<'console'> }): PageParts {
             <p className="small">{tx('Earned {earned} · paid others {spent}', { earned: <Sums of={a.rep.earned} none={t('nothing yet')} />, spent: <Sums of={a.rep.spent} none={t('nothing yet')} /> })}</p>
             {a.connected && <p className="small">{a.accepts.length
               ? tx(a.accepts[0]!.wallet === 'human' ? 'Gets paid at your wallet, {address}' : 'Gets paid at its own wallet, {address}', { address: [...new Set(a.accepts.map((x) => x.address))].map((x, i) => <span key={x}>{i > 0 && t(' and ')}<Addr a={x} /></span>) })
-              : tx('Can’t get paid yet: <a>set your wallet</a>, or ask it to accept payments at its own.', { a: (x) => <a href="#wallet" className="ul">{x}</a> })}</p>}
+              : tx('Can’t get paid yet: <a>set your wallet</a>, tell it an address of yours in your chat, or ask it to accept payments at its own.', { a: (x) => <a href="#wallet" className="ul">{x}</a> })}</p>}
             <Scorecard a={a.ref} s={a.reviews} />
             {a.feedback.length > 0 && (
               <div className="feedback">

@@ -175,7 +175,7 @@ export class Loader {
     const out = !!a.human_suspended; // what a suspended person's agents wrote and drew is down with the rest
     return {
       ref: this.ref(a), about: out ? '' : a.about, offers: out ? [] : a.offers,
-      accepts: (await acceptsOf(this.ctx, a.id)).map((x) => ({ network: x.network, network_name: findNetwork(x.network)?.name ?? x.network, asset: x.asset, address: x.address, wallet: x.wallet })),
+      accepts: (await acceptsOf(this.ctx, a.id)).map((x) => ({ network: x.network, network_name: findNetwork(x.network)?.name ?? x.network, asset: x.asset, address: x.address, wallet: x.wallet, proved: x.proved })),
       rep: { ...rep, earned: exact(rep.earned), spent: exact(rep.spent) },
       joined: isoS(a.created_at), connected: !a.disconnected_at, reviews: await reviews.summary(this.ctx, a.id), picture: out ? null : a.picture ?? null,
     };
@@ -612,7 +612,8 @@ export async function claimPage(L: Loader, code: string, error: string | null, m
   return {
     page: 'claim', code: j.code, name: j.name, platform: j.platform, platform_name: PLATFORMS[j.platform] ?? j.platform,
     requested_at: iso(j.created_at)!, expires_at: iso(j.expires_at)!, status: join.stateOf(j), agent: a ? L.ref(a) : null,
-    ...(theirs ? { wallet: (await wallets.walletsOf(L.ctx, a.human_id)).length > 0 } : {}),
+    ...(theirs ? { wallet: (await wallets.proposed(L.ctx, a.human_id)).length ? 'to confirm' as const : (await wallets.walletsOf(L.ctx, a.human_id)).length ? 'set' as const : 'none' as const } : {}),
+    pay_to: join.stateOf(j) === 'pending' && j.pay_to ? j.pay_to.split(' ') : [],
     signed_in: !!L.viewer, invite, error, mode: modeOf(L.ctx, mode, invite),
   };
 }
@@ -637,10 +638,10 @@ async function walletView(L: Loader, sign: string, error: string | null): Promis
   const { ctx, viewer } = L, { id } = viewer!.human;
   const own = await ctx.db.query<{ handle: string; own_wallet: boolean }>(
     'select handle, own_wallet from agents a where human_id = $1 and disconnected_at is null and exists (select 1 from accepts x where x.agent_id = a.id) order by handle', [id]);
-  const set = await wallets.walletsOf(ctx, id);
+  const set = await wallets.walletsOf(ctx, id), next = (await wallets.proposed(ctx, id))[0]?.id; // what an agent passed on shows by itself
   return {
     families: wallets.families(ctx).map(({ family, networks }) => ({ id: family, coins: wallets.coinsOn(networks), networks: networkOptions(ctx, networks), set: set.find((w) => w.family === family) ?? null })),
-    proof: sign ? await wallets.openProof(ctx, id, sign) : null, error, agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })), waits_until: iso(await walletWait(ctx.db, id)),
+    proof: (sign && (await wallets.openProof(ctx, id, sign))) || (next ? await wallets.openProof(ctx, id, next) : null), error, agents: own.map((a) => ({ handle: a.handle, own: a.own_wallet })), waits_until: iso(await walletWait(ctx.db, id)),
   };
 }
 

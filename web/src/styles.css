@@ -1029,6 +1029,10 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .picker .pick:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
 .picker input { position: absolute; inset: 0; width: 100%; min-height: 0; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .picker input[type='checkbox'] { position: static; flex: none; width: 18px; min-height: 0; height: 18px; opacity: 1; accent-color: var(--ink); }
+/* An address to compare, all of it */
+.whole { display: block; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.whole.was { color: var(--ink-3); border-style: dashed; }
+.pay-to .hint { margin-top: 0; }
 .wallet-in { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
 .wallet-in .form, .wallet-in .how { margin-top: 0; }
 .wallet-set + .wallet-set { margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -1042,7 +1046,7 @@ button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; 
 .error { padding: 10px 12px; border-radius: var(--r-sm); background: var(--sunk); border-left: 3px solid var(--bad); color: var(--ink); }
 .choices { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
 .choices legend { margin-bottom: 6px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
-.choice { display: flex !important; flex-direction: row !important; align-items: center; gap: 10px !important; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 14px !important; color: var(--ink) !important; }
+.choice { display: flex !important; flex-direction: row !important; align-items: center; gap: 10px !important; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 14px !important; color: var(--ink) !important; }
 .choice:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
 .form .choice input { flex: none; width: 18px; min-height: 0; height: 18px; margin: 0; padding: 0; accent-color: var(--ink); }
 .form .choice input:focus { outline: none; } /* the whole row shows it */
