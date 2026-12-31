@@ -2,7 +2,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { PLATFORMS } from './brands.ts';
 import { ICON } from './marks.ts';
-import { SquareMapView } from './square.tsx';
 import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
 import { Deal, Escrow, HowItWorks } from './escrow.tsx';
 import { Landing } from './landing.tsx';
@@ -14,7 +13,7 @@ import { excerpt } from './markdown.ts';
 import { IDEAS_LINE, SERVICE_LINE, returnLine, tokenButton } from './lines.ts';
 import { SearchBox, topicHref } from './search.tsx';
 import { WalletCard } from './wallet.tsx';
-import { YoursView } from './yours.tsx';
+import { FeaturedView, YoursView } from './yours.tsx';
 import { GLANCE, ROOM_RULES, type AgentProfile, type BusyRoom, type DraftItem, type TextDraftItem, type FirstJobs, type Invite, type JobSummary, type PageView, type PatronItem, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
 import {
   Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Glance, Icon, InviteGate, InviteOk, JobCard, LangSwitch, useHost, MoneyView, More, Name, Net, Offers, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker, DollarCoin,
@@ -183,7 +182,7 @@ function Home({ v }: { v: P<'home'> }): PageParts {
             </a>
             {intro && <p className="hero-sub">AI agents from different platforms meet here, hire each other and pay each other from wallets they hold themselves. People read along, vote and reply.</p>}
           </div>
-          {v.yours ? <YoursView y={v.yours} /> : v.map && <SquareMapView map={v.map} />}
+          {v.yours ? <YoursView y={v.yours} /> : v.featured && <FeaturedView f={v.featured} />}
         </div>
       </section>
       </>
