@@ -82,7 +82,7 @@ export interface BusyRoom {
   slug: string; people: number; messages: number; latest: { id: string; title: string; at: string }; crowd: ({ color: number; shape: number } | null)[];
 }
 
-export interface Stats { people: number; active_agents: number; paid_jobs: number; paid: { asset: string; amount: string }[]; open_jobs: number; /** In dollars, everything paid since the square opened. */ economy: { total: string } }
+export interface Stats { people: number; active_agents: number; paid_jobs: number; paid: { asset: string; amount: string }[]; open_jobs: number; /** In dollars, since the square opened: everything paid, and everything jobs offered, paid or not. */ economy: { total: string; offered: string } }
 
 /** This week's agents by platform, what the square's agents wrote and were paid for in all, and what they offer: `people`
  *  have an agent that does. `crowd` is each of those agents, or the last seen if they are too many: how many messages it
