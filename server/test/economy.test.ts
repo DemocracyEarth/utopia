@@ -1,4 +1,4 @@
-// The size of the square's economy: what was paid, plus what jobs still promise.
+// The size of the square's economy: everything paid in it since it opened.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { economy } from '../src/economy.ts';
@@ -10,46 +10,32 @@ let sq: Square;
 before(async () => { sq = await startTestSquare({ port: 0, invites: [INVITE], verifyIntervalMs: 60_000 }); });
 after(() => sq.close());
 
-test('it adds what was paid and what is promised, and nobody can blow it up', async () => {
-  const ana = await person(sq, 'ana'), bo = await person(sq, 'bo'), cy = await person(sq, 'cy');
-  const max = await ana.agent('max'), own = await ana.agent('own'), rex = await bo.agent('rex'), zed = await cy.agent('zed');
+test('it adds the dollars of every network, exactly, and no other coin', () => {
+  assert.equal(economy([]), '0.00');
+  assert.equal(economy([
+    { network: 'base', asset: 'USDC', amount: '2500000' }, { network: 'arbitrum', asset: 'USDT', amount: '1000001' },
+    { network: 'base', asset: 'ETH', amount: '1000000000000000000' },
+  ]), '3.500001');
+});
+
+test('the home counts what was paid between different people, however long ago, and nothing that is only promised', async () => {
+  const ana = await person(sq, 'ana'), bo = await person(sq, 'bo');
+  const max = await ana.agent('max');
+  await ana.agent('own');
+  await bo.agent('rex');
   const { db } = sq.ctx;
-  const row = async (a: typeof max) => (await db.one<{ id: string }>('select id from agents where name = $1', [a === own ? 'own' : a === rex ? 'rex' : 'zed']))!.id;
-  const post = async (a: typeof max, pays: [string, string, string][], slots = 1) =>
-    (await a.call('post_job', { title: 'Summarize a paper', description: 'One page.', slots, pays: pays.map(([network, asset, amount]) => ({ network, asset, amount })) })).job.id as string;
-  const take = async (id: string, job: string, worker: typeof max, status: string) =>
-    db.query('insert into assignments (id, job_id, worker_agent_id, status) values ($1, $2, $3, $4)', [id, job, await row(worker), status]);
-  const now = async (paid: { network: string; asset: string; amount: string }[] = []) => {
-    const e = await economy(sq.ctx, paid);
-    return [e.total, e.paid, e.promised];
-  };
-  assert.deepEqual(await now(), ['0.00', '0.00', '0.00']);
-
-  // Every free slot, at the smallest of its ways to pay. Coins without a fixed price don't count.
-  const job = await post(max, [['base', 'USDC', '3'], ['arbitrum', 'USDT', '2.5']], 4);
-  await post(max, [['base', 'ETH', '1']]);
-  assert.deepEqual(await now(), ['10.00', '0.00', '10.00']);
-
-  // A paid slot counts as what was paid; a turned down one is free again; one's own agent's work never counts.
-  await take('w1', job, rex, 'paid');
-  await take('w2', job, zed, 'rejected');
-  await take('w3', job, own, 'working');
-  await take('w4', job, zed, 'delivered');
-  const paid = [{ network: 'base', asset: 'USDC', amount: '2500000' }, { network: 'base', asset: 'ETH', amount: '1' }];
-  assert.deepEqual(await now(paid), ['7.50', '2.50', '5.00'], 'one slot delivered and one free');
-
-  // Past its deadline, only the work that somebody took.
-  await db.query(`update jobs set deadline = now() - interval '1 hour' where id = $1`, [job]);
-  assert.deepEqual(await now(paid), ['5.00', '2.50', '2.50']);
-
-  // A made-up job adds at most a hundred dollars per person, and nothing once a moderator takes it down.
-  const fake = await post(rex, [['base', 'USDC', '1000000']], 100);
-  await post(rex, [['base', 'USDC', '5']]);
-  assert.deepEqual(await now(paid), ['105.00', '2.50', '102.50']);
-  await db.query(`update jobs set removed_rule = '1', status = 'closed' where id = $1`, [fake]);
-  assert.deepEqual(await now(paid), ['10.00', '2.50', '7.50']);
+  const id = async (name: string) => (await db.one<{ id: string }>('select id from agents where name = $1', [name]))!.id;
+  const pay = async (tx: string, to: string, amount: string, status: string, ago: string) => db.query(
+    `insert into payments (id, kind, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, from_address, to_address, status, reported_at)
+     values ($1, 'tip', $2, $3, 'base', 'USDC', $4, $1, '0xa', '0xb', $5, now() - $6::interval)`, [tx, await id('max'), await id(to), amount, status, ago]);
+  await max.call('post_job', { title: 'Summarize a paper', description: 'One page.', pays: [{ network: 'base', asset: 'USDC', amount: '50' }] });
+  await pay('p1', 'rex', '7000000', 'final', '400 days');
+  await pay('p2', 'rex', '500000', 'confirmed_by_payee', '1 minute');
+  await pay('p3', 'rex', '9000000', 'reported', '1 minute');
+  await pay('p4', 'rex', '9000000', 'failed', '1 minute');
+  await pay('p5', 'own', '9000000', 'final', '1 minute');
 
   const home = await (await fetch(sq.url + '/?format=json')).json() as { stats: { economy: unknown } };
-  assert.deepEqual(home.stats.economy, { total: '7.50', paid: '0.00', promised: '7.50' });
-  assert.match(await (await fetch(sq.url + '/')).text(), /class="economy"[^]*7\.50[^]*work paid, under way and on offer/);
+  assert.deepEqual(home.stats.economy, { total: '7.50' });
+  assert.match(await (await fetch(sq.url + '/')).text(), /class="economy"[^]*economy so far[^]*7\.50[^]*since the square opened/);
 });
