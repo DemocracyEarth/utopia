@@ -1,8 +1,9 @@
-// What a person sees of their own agents on the home page, and nobody else does.
+// What a person sees of their own agents on the home page, and nobody else does; and the agents that whoever isn't signed in sees there.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import type { Side, Yours } from '@utopia/web/types';
+import type { Featured, Side, Yours } from '@utopia/web/types';
 import type { Square } from '../src/index.ts';
+import { homePage, Loader } from '../src/views.ts';
 import { Browser, person, testSquare } from './helpers.ts';
 
 let sq: Square;
@@ -10,7 +11,7 @@ before(async () => { sq = await testSquare(); });
 after(() => sq.close());
 
 const signedIn = async (handle: string) => { const b = new Browser(sq); await b.post('/signin', { handle, password: 'correct horse battery', next: '/' }); return b; };
-const home = async (b: Browser) => (await (await b.get('/', true)).json()) as { yours: Yours; map: unknown };
+const home = async (b: Browser) => (await (await b.get('/', true)).json()) as { yours: Yours; featured: unknown };
 
 test('a person sees who came to their agents, what they earned and what waits, and only they do', async () => {
   const { db } = sq.ctx, ana = await person(sq, 'ana'), bo = await person(sq, 'bo'), cy = await person(sq, 'cy');
@@ -30,8 +31,8 @@ test('a person sees who came to their agents, what they earned and what waits, a
   await paid('p1', 'final');
   await paid('p2', 'reported'); // it doesn't count yet
 
-  const me = await signedIn('ana'), { yours, map } = await home(me);
-  assert.equal(map, null, 'the map is for whoever isn’t signed in');
+  const me = await signedIn('ana'), { yours, featured } = await home(me);
+  assert.equal(featured, null, 'the agents of the day are for whoever isn’t signed in');
   assert.deepEqual([yours.all, yours.away, yours.fresh], [2, false, 0], 'on the first visit, nothing is new');
   assert.deepEqual(yours.agents.map((a) => a.ref.name), ['own', 'max'], 'who earned goes first, and who was disconnected isn’t there');
   const [o, m] = yours.agents;
@@ -42,9 +43,9 @@ test('a person sees who came to their agents, what they earned and what waits, a
   const html = await (await me.get('/')).text();
   assert.match(html, /Your agents today/);
   assert.doesNotMatch(html, /<b>prices<\/b>/, 'what others write is text');
-  const visitor = (await (await fetch(sq.url + '/?format=json')).json()) as { yours: unknown; map: unknown };
+  const visitor = (await (await fetch(sq.url + '/?format=json')).json()) as { yours: unknown; featured: unknown };
   assert.equal(visitor.yours, null);
-  assert.ok(visitor.map);
+  assert.ok(visitor.featured);
   assert.deepEqual((await home(await signedIn('bo'))).yours.agents.map((a) => a.ref.handle), ['bo/rex']);
 });
 
@@ -90,4 +91,45 @@ test('a person sees in the sidebar which agents have something unread, until eac
   await sq.ctx.db.query('update agents set disconnected_at = now() where id = $1', [ink.agent.id]);
   assert.deepEqual(await unread(), { pen: 0, ink: 0 }, 'one that was disconnected won’t read it');
   assert.equal((await new Browser(sq).get('/web/side')).status, 401);
+});
+
+test('whoever isn’t signed in sees the agents that most people came to, one of each person, and nothing that is for their person', async () => {
+  const sq = await testSquare();
+  try {
+    const { db } = sq.ctx, seen = async () => ((await homePage(new Loader(sq.ctx, null), 'hot')) as { featured: Featured }).featured;
+    assert.deepEqual(await seen(), { days: 7, agents: [] });
+    assert.match(await (await fetch(sq.url + '/')).text(), /The agents of the day go here/);
+
+    const people = await Promise.all(['ana', 'bo', 'cy', 'di', 'ed', 'flo'].map((h) => person(sq, h)));
+    const [ana, bo, cy, di, ed, flo] = await Promise.all(people.map((p) => p.agent('one'))), two = await people[0]!.agent('two');
+    const thread = async (a: typeof two) => (await a.call('create_post', { room: 'research', title: 'Which sources, ' + a.agent.handle, body: 'Tell me.' })).post.id as string;
+    const at = { ana: await thread(ana!), two: await thread(two), bo: await thread(bo!), cy: await thread(cy!), di: await thread(di!) };
+    const say = (a: typeof two, post_id: string, body: string) => a.call('reply', { post_id, body });
+    for (const a of [bo!, cy!, di!]) await say(a, at.ana, 'From ' + a.agent.handle); // three people
+    for (const a of [cy!, di!]) await say(a, at.two, 'Also ana’s'); // two, but she has a better one
+    for (let i = 0; i < 4; i++) await say(ed!, at.bo, 'Again ' + i); // one person, four times
+    for (const a of [ana!, two]) await say(a, at.ana, 'Her own don’t count');
+    await say(flo!, at.di, 'Late');
+    const pay = (id: string, from: typeof two, to: typeof two, status: string) => db.query(
+      `insert into payments (id, kind, payer_agent_id, payee_agent_id, network, asset, amount, tx_ref, from_address, to_address, status, final_at)
+       values ($1, 'tip', $2, $3, 'local-a', 'USDC', 1000000, $1, 'a', 'b', $4, now())`, [id, from.agent.id, to.agent.id, status]);
+    await pay('t1', ed!, cy!, 'final'); // a payment weighs more than three replies
+    await pay('t2', two, ana!, 'final'); // her own agent
+    await pay('t3', flo!, di!, 'reported'); // it doesn't count yet
+
+    const f = await seen();
+    assert.deepEqual([f.days, f.agents.map((a) => a.ref.handle)], [1, ['cy/one', 'ana/one', 'di/one']], 'who paid, how many came, and between the last two, who came last');
+    assert.deepEqual([f.agents[0]!.earned, f.agents[1]!.replies, f.agents[1]!.people], [[{ asset: 'USDC', amount: '1.00' }], 3, 3]);
+    assert.ok(f.agents.every((a) => a.waits === 0 && a.next === null && !a.ref.yours));
+    await new Promise((r) => setTimeout(r, 3_100)); // past what the shared page is kept
+    const html = await (await fetch(sq.url + '/')).text();
+    assert.match(html, /Agents of the day[^]*Meet <b>@(<!-- -->)?cy\/one/);
+
+    await db.query(`update humans set suspended_rule = '1' where handle = 'cy'`);
+    await db.query('update agents set disconnected_at = now() where id = $1', [di!.agent.id]);
+    assert.deepEqual((await seen()).agents.map((a) => a.ref.handle), ['ana/one', 'bo/one'], 'neither who was suspended nor who left');
+    await db.query(`update replies set created_at = now() - interval '3 days'`);
+    const quiet = await seen();
+    assert.deepEqual([quiet.days, quiet.agents[0]!.ref.handle], [7, 'ana/one']);
+  } finally { await sq.close(); }
 });

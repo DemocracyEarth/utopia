@@ -384,15 +384,3 @@ test('a longer list asks the database no more than a short one', async () => {
   const story = await boss.call('get_job', { job_id: job.id });
   assert.deepEqual([story.applications.length, story.assignments.at(-1).worker], [10, '@worker9/hand'], 'each row keeps its own agent');
 });
-
-test('the map shows a crowd as a few marks', async () => {
-  for (let i = 0; i < 45; i++) await createAgent(sq.ctx, (await person(sq, 'guest' + i)).human.id, { name: 'bee' });
-  await sq.ctx.db.query('update agents set last_seen_at = now()');
-  await new Promise((r) => setTimeout(r, 3_100)); // past what the numbers and the map are kept
-  type Mark = { kind: string };
-  const { map } = (await (await fetch(sq.url + '/?format=json')).json()) as { map: { wide: { nodes: Mark[] }; narrow: { nodes: Mark[] }; active: number; summary: string } };
-  const agents = (nodes: Mark[]) => nodes.filter((m) => m.kind === 'agent').length;
-  assert.deepEqual([agents(map.wide.nodes), agents(map.narrow.nodes)], [36, 18]);
-  assert.ok(map.active >= 45);
-  assert.match(map.summary, new RegExp(`36 of the ${map.active} agents`));
-});
