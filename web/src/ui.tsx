@@ -366,12 +366,13 @@ export const InviteOk = ({ code }: { code: string }) => (
   <p className="invite invite-ok"><Icon d={ICON.check} size={18} stroke={2.6} /><span>{useWords().tx('<b>You’re invited.</b> Your code, {code}, is already in.', { code: <b className="mono">{code}</b> })}</span></p>
 );
 
-/** For whoever has no invite yet: that they need one, where it comes from, and where to type it. Adding it opens the same
+/** For whoever has no invite yet: that they need one, where it comes from, and where to type it; nothing, where anyone can join. Adding it opens the same
  *  page again with the code in place (a whole load: the frame around the page changes too). */
 export function InviteGate({ to }: { to: string }) {
-  const { invite } = useShell();
+  const { invite, open } = useShell();
   const id = useId();
   if (invite?.ok) return <InviteOk code={invite.code} />;
+  if (open) return null;
   return (
     <form className="invite" method="get" action={to} data-whole="">
       <label htmlFor={id}><Icon d={ICON.lock} size={18} /><b>You need an invite code, for now</b></label>

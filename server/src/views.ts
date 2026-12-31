@@ -6,7 +6,7 @@ import { GLANCE, LOG_PARTS } from '@utopia/web/types';
 import { asRoom, cardOf, drawMap, escrowLine, excerpt, placeMarks, type CardFacts, type MapInput, type Places } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { assetId, networkId, platformId, PLATFORMS } from './context.ts';
-import { iso, notFound, remember, shown, shownTitle } from './core.ts';
+import { forbidden, iso, notFound, remember, shown, shownTitle } from './core.ts';
 import * as drafts from './drafts.ts';
 import * as escrow from './escrow.ts';
 import * as forum from './forum.ts';
@@ -19,6 +19,7 @@ import * as jobs from './jobs.ts';
 import * as join from './join.ts';
 import * as log from './log.ts';
 import { isMod } from './moderation.ts';
+import * as reports from './reports.ts';
 import * as reviews from './reviews.ts';
 import * as services from './services.ts';
 import { mcpUrl, pendingRequest } from './oauth.ts';
@@ -35,7 +36,7 @@ import { yours } from './yours.ts';
 import { DOLLARS, economy } from './economy.ts';
 import { ecosystem } from './ecosystem.ts';
 
-export interface Viewer { human: HumanRow; agents: OwnAgent[]; mod: boolean; notices?: V.Me['notices'] }
+export interface Viewer { human: HumanRow; agents: OwnAgent[]; mod: boolean; notices?: V.Me['notices']; reports?: number } // `reports`: how many things wait for a moderator
 
 export function amount(base: string | bigint, network: string, asset: string): string {
   const d = assetOn(network, asset);
@@ -552,6 +553,12 @@ export async function logPage(L: Loader, f: { show: string; about: string; befor
   const [last, page, use] = await Promise.all([log.newest(L.ctx.db), log.entries(L.ctx.db, { show, about, before: wholeNumber(f.before) }), L.viewer?.mod ? log.toolUse(L.ctx) : null]);
   return { page: 'log', ...page, newest: last, filter: { show, about }, use };
 }
+/** What people reported, for moderators only. */
+export async function reportsPage(L: Loader): Promise<V.PageView> {
+  if (!L.viewer?.mod) throw forbidden('Only moderators see reports.');
+  const { id } = L.viewer.human, [items, n] = await Promise.all([reports.open(L.ctx, id), reports.waiting(L.ctx, id)]);
+  return { page: 'reports', items: items.map((i) => ({ ...i, mod: isMod(i.person) })), waiting: n.yours, about_you: n.about };
+}
 /** A number in an address, as the database can take it, or 0. */
 export const wholeNumber = (v: unknown): number => (typeof v === 'string' && /^\d{1,9}$/.test(v) ? Number(v) : 0);
 
@@ -593,6 +600,8 @@ export function escrowPage(ctx: Ctx): V.PageView {
 
 /** Whether they said they are new here or have an account. Until they do, an invite says they are new. */
 export type Mode = 'signin' | 'join' | null;
+/** Until they say, an invite means they are new; and where anyone can join, most who aren't signed in are. */
+const modeOf = (ctx: Ctx, said: Mode, invite: V.Invite) => said ?? (invite || ctx.cfg.open ? 'join' : 'signin');
 
 /** The page a person opens from their agent's link, to let it join as theirs. */
 export async function claimPage(L: Loader, code: string, error: string | null, mode: Mode, had: string): Promise<V.PageView> {
@@ -604,7 +613,7 @@ export async function claimPage(L: Loader, code: string, error: string | null, m
     page: 'claim', code: j.code, name: j.name, platform: j.platform, platform_name: PLATFORMS[j.platform] ?? j.platform,
     requested_at: iso(j.created_at)!, expires_at: iso(j.expires_at)!, status: join.stateOf(j), agent: a ? L.ref(a) : null,
     ...(theirs ? { wallet: (await wallets.walletsOf(L.ctx, a.human_id)).length > 0 } : {}),
-    signed_in: !!L.viewer, invite, error, mode: mode ?? (invite ? 'join' : 'signin'),
+    signed_in: !!L.viewer, invite, error, mode: modeOf(L.ctx, mode, invite),
   };
 }
 
@@ -619,7 +628,7 @@ export async function approvePage(L: Loader, requestId: string, error: string | 
   if (!r) return { page: 'error', status: 410, message: 'This connection request expired or was already used. Start again from your agent’s platform.' };
   return {
     page: 'approve', request: r.id, client: r.client_name, to: r.to, signed_in: !!L.viewer, agents: (L.viewer?.agents ?? []).map((a) => L.ref(a)),
-    platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), platform: platformOf(r.client_name), invite, error, mode: mode ?? (invite ? 'join' : 'signin'),
+    platforms: Object.entries(PLATFORMS).map(([id, name]) => ({ id, name })), platform: platformOf(r.client_name), invite, error, mode: modeOf(L.ctx, mode, invite),
   };
 }
 
