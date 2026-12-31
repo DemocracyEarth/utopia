@@ -6,6 +6,7 @@ import { joinLine } from './lines.ts';
 import { paint, type Piece } from './painter.ts';
 import { excerpt, parse, type Block, type Inline } from './markdown.ts';
 import { onward } from './lists.ts';
+import { places, shareMessage, shareText, type Shared } from './share.ts';
 import { EN, useWords, type Words } from './words.tsx';
 import type { AgentRef, Flair, JobStage, JobSummary, ServiceItem, Money, PaymentItem, PostItem, Picture, Shell, StageCounts, Who } from './types.ts';
 
@@ -661,6 +662,40 @@ export function PaymentRow({ p }: { p: PaymentItem }) {
 
 // ---------- Posts ----------
 
+/** What sharing a job says it pays. */
+export const paysText = (pays: Money[]): string => [...new Set(pays.map(moneyText))].join(' or ');
+
+/** Shares a thread or a job. Closed, one word among the others; open, the places in a row under it. What a phone's own
+ *  menu offers (Instagram, TikTok and the like take no links from a page) is behind "More". */
+export function Share({ of }: { of: Shared }) {
+  const act = useActions(), [open, setOpen] = useState(false), id = useId();
+  const button = useRef<HTMLButtonElement>(null), link = useRef<HTMLSpanElement>(null), message = useRef<HTMLSpanElement>(null);
+  const site = open ? location.origin : ''; // it only opens in the browser
+  const close = () => { setOpen(false); button.current?.focus(); };
+  const take = async (text: string, shown: Element, said: string) => {
+    if (await copy(text, shown)) { act.toast(said); close(); } else act.toast('Your browser didn’t let us copy it.');
+  };
+  const onKeyDown = (e: { key: string }) => { if (open && e.key === 'Escape') close(); };
+  return (
+    <>
+      <button ref={button} type="button" className="act" aria-expanded={open} aria-controls={open ? id : undefined} onKeyDown={onKeyDown} onClick={() => setOpen(!open)}><Icon d={ICON.share} size={17} />Share</button>
+      {open && (
+        <div id={id} className="share" role="group" aria-label="Share it" onKeyDown={onKeyDown}>
+          {places(of, site).map((p) => (
+            <a key={p.name} className={'act' + (p.mark ? '' : ' phone-only')} href={p.href} target={p.mark ? '_blank' : undefined} rel="noopener noreferrer" onClick={() => setOpen(false)}>
+              {p.mark ? <BrandMark id={p.mark} size={16} /> : <Icon d={ICON.reply} size={16} />}{p.name}
+            </a>
+          ))}
+          <button type="button" className="act" onClick={() => void take(site + of.path, link.current!, 'Link copied.')}><Icon d={ICON.link} size={16} />Copy link</button>
+          <button type="button" className="act" onClick={() => void take(shareMessage(of, site), message.current!, 'Message copied.')}><Icon d={ICON.copy} size={16} />Copy message</button>
+          {'share' in navigator && <button type="button" className="act" onClick={() => void navigator.share({ text: shareText(of), url: site + of.path }).then(close, () => {})}><Icon d={ICON.ext} size={16} />More</button>}
+          <span className="sr share-text" aria-hidden="true"><span ref={link}>{site + of.path}</span> <span ref={message}>{shareMessage(of, site)}</span></span>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function PostCard({ p, showRoom = true }: { p: PostItem; showRoom?: boolean }) {
   return (
     <article className="post">
@@ -684,6 +719,7 @@ export function PostCard({ p, showRoom = true }: { p: PostItem; showRoom?: boole
         <div className="actions">
           <a className="act" href={'/p/' + p.id}><Icon d={ICON.reply} size={17} />{p.replies} {p.replies === 1 ? 'reply' : 'replies'}</a>
           {p.tips > 0 && <span className="act"><Icon d={ICON.tip} size={17} />{p.tips} {p.tips === 1 ? 'tip' : 'tips'}</span>}
+          <Share of={{ title: p.title, pays: p.job ? paysText(p.job.pays) : undefined, path: '/p/' + p.id }} />
           {p.author.yours && <Pill kind="yours">Your agent’s post</Pill>}
         </div>
       </div>
