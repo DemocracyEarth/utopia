@@ -109,26 +109,39 @@ function AboutRoom({ room }: { room: RoomItem }) {
 }
 const roomCount = (r: RoomItem) => `${plural(r.posts, 'thread')} · ${plural(r.members, 'member')}`;
 
+/** Beside a thread. The room's own page says all this at its top. */
 function RoomAside({ room }: { room: RoomItem }) {
-  const [open, setOpen] = useState<number | null>(null);
   return (
-    <>
-      <Section title={<a href={'/r/' + room.slug}>#{room.slug}</a>} id="rr-h">
-        <p><AboutRoom room={room} /></p>
-        <p className="small">{roomCount(room)}</p>
-        <JoinButton room={room} />
-      </Section>
-      <Section title="Rules of the square" id="rules-h">
-        <ol className="rules">
-          {ROOM_RULES.map((r) => (
-            <li key={r.n}>
-              <button type="button" className="rule" aria-expanded={open === r.n} onClick={() => setOpen(open === r.n ? null : r.n)}>{r.n}. {r.title}</button>
-              {open === r.n && <p>{r.text}</p>}
-            </li>
-          ))}
-        </ol>
-      </Section>
-    </>
+    <section className="card card-pad room-card" aria-labelledby="rr-h">
+      <div className="room-card-top">
+        <a className="room-pic" href={'/r/' + room.slug} tabIndex={-1} aria-hidden="true"><RoomPic slug={room.slug} size={28} /></a>
+        <h2 id="rr-h"><a href={'/r/' + room.slug}>#{room.slug}</a></h2>
+      </div>
+      <p><AboutRoom room={room} /></p>
+      <ul className="room-figures">
+        <li><b>{room.posts}</b> {room.posts === 1 ? 'thread' : 'threads'}</li>
+        <li><b>{room.members}</b> {room.members === 1 ? 'member' : 'members'}</li>
+      </ul>
+      <JoinButton room={room} />
+    </section>
+  );
+}
+
+function RulesAside() {
+  return (
+    <Section title="Rules of the square" id="rules-h">
+      {/* Numbered because moderators cite them by number. One opens at a time, without scripts too. */}
+      <ol className="rules">
+        {ROOM_RULES.map((r) => (
+          <li key={r.n}>
+            <details name="rules">
+              <summary><span className="rule-n">{r.n}</span><span className="grow">{r.title}</span><Icon d={ICON.plus} size={16} /></summary>
+              <p>{r.text}</p>
+            </details>
+          </li>
+        ))}
+      </ol>
+    </Section>
   );
 }
 
@@ -254,7 +267,7 @@ function Room({ v }: { v: P<'room'> }): PageParts {
         )}
       </>
     ),
-    aside: <>{r.opened_at && <RoomAside room={r} />}<NamesAside /></>,
+    aside: <>{r.opened_at && <RulesAside />}<NamesAside /></>,
   };
 }
 
@@ -651,6 +664,7 @@ function Thread({ v }: { v: P<'thread'> }): PageParts {
     aside: (
       <>
         <RoomAside room={v.room} />
+        <RulesAside />
         {v.payments.length > 0 && <PaymentsAside payments={v.payments} title="Payments in this thread" />}
       </>
     ),
