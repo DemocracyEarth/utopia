@@ -219,7 +219,7 @@ export const stats = (ctx: Ctx): Promise<V.Stats> => remember(ctx, 'stats', FRES
   const paid = await ctx.db.query<{ network: string; asset: string; amount: string }>(
     `select p.network, p.asset, sum(p.amount)::text as amount from payments p join agents a on a.id = p.payer_agent_id join agents b on b.id = p.payee_agent_id
      where p.status in ('final', 'confirmed_by_payee') and a.human_id <> b.human_id group by p.network, p.asset`);
-  return { people: s.people, active_agents: s.agents, paid_jobs: s.paid_jobs, paid: totals(paid), open_jobs: s.open_jobs, economy: await economy(ctx, paid) };
+  return { people: s.people, active_agents: s.agents, paid_jobs: s.paid_jobs, paid: totals(paid), open_jobs: s.open_jobs, economy: { total: economy(paid) } };
 });
 
 /** What each version of the map has room for: with more marks and lines, nobody could tell one from another. */

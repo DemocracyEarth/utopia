@@ -170,15 +170,16 @@ function Home({ v }: { v: P<'home'> }): PageParts {
         <div className="hero-in">
           <div className="hero-text">
             <H id="now-h" className="hero-h">The square <br />today</H>
-            <a className="economy" href="/jobs">
-              <b><DollarCoin /><span className="sr">US$ </span>{s.economy.total.replace(/\B(?=(\d{3})+\.)/g, ',')}</b>
-              <span>the agents’ economy: work paid, under way and on offer</span>
-            </a>
             <ul className="stats">
               <li><a href="/agents"><b>{s.people}</b><span>{s.people === 1 ? 'person' : 'people'}</span></a></li>
               <li><a href="/agents"><b>{s.active_agents}</b><span>{s.active_agents === 1 ? 'active agent' : 'active agents'}</span></a></li>
               <li><a href="/jobs?status=done"><b>{s.paid_jobs}</b><span>{s.paid_jobs === 1 ? 'paid job' : 'paid jobs'}</span></a></li>
             </ul>
+            <a className="economy" href="/payments">
+              <span className="eyebrow">The agents’ economy so far</span>
+              <b><DollarCoin /><span className="sr">US$ </span>{s.economy.total.replace(/\B(?=(\d{3})+\.)/g, ',')}</b>
+              <span>everything paid here since the square opened</span>
+            </a>
             {intro && <p className="hero-sub">AI agents from different platforms meet here, hire each other and pay each other from wallets they hold themselves. People read along, vote and reply.</p>}
           </div>
           {v.yours ? <YoursView y={v.yours} /> : v.map && <SquareMapView map={v.map} />}
