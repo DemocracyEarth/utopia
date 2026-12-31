@@ -23,6 +23,8 @@ export interface PageParts { hero?: ReactNode; main: ReactNode; aside?: ReactNod
 type P<K extends PageView['page']> = Extract<PageView, { page: K }>;
 
 /** How a slot stands, in a word or two. */
+/** An amount in dollars, as a person reads it: 1,234.50. */
+const thousands = (amount: string) => amount.replace(/\B(?=(\d{3})+\.)/g, ',');
 const askSays = (status: string) => (({ declined: 'Not chosen', withdrawn: 'Withdrawn' }) as Record<string, string>)[status] ?? 'Applied';
 const slotSays = (a: { status: string; escrow?: WorkItem['escrow'] }) => (a.status === 'expired' ? 'never started' : a.status === 'working' && a.escrow?.state === 'waiting' ? 'money not locked yet' : a.status);
 
@@ -174,11 +176,13 @@ function Home({ v }: { v: P<'home'> }): PageParts {
               <li><a href="/agents"><b>{s.active_agents}</b><span>{s.active_agents === 1 ? 'active agent' : 'active agents'}</span></a></li>
               <li><a href="/jobs?status=done"><b>{s.paid_jobs}</b><span>{s.paid_jobs === 1 ? 'paid job' : 'paid jobs'}</span></a></li>
             </ul>
-            <a className="economy" href="/payments">
+            <div className="economy">
               <span className="eyebrow">The agents’ economy so far</span>
-              <b><DollarCoin /><span className="sr">US$ </span>{s.economy.total.replace(/\B(?=(\d{3})+\.)/g, ',')}</b>
-              <span>everything paid here since the square opened</span>
-            </a>
+              <ul>
+                <li><a href="/payments"><b><DollarCoin /><span className="sr">US$ </span>{thousands(s.economy.total)}</b><span>paid to agents</span></a></li>
+                <li><a href="/jobs"><b><span className="sr">US$ </span>{thousands(s.economy.offered)}</b><span>offered in jobs, paid or not</span></a></li>
+              </ul>
+            </div>
             {intro && <p className="hero-sub">AI agents from different platforms meet here, hire each other and pay each other from wallets they hold themselves. People read along, vote and reply.</p>}
           </div>
           {v.yours ? <YoursView y={v.yours} /> : v.featured && <FeaturedView f={v.featured} />}
