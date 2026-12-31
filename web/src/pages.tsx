@@ -6,6 +6,7 @@ import { HowReviewsWork, ReviewList, Scorecard } from './scorecard.tsx';
 import { Deal, Escrow, HowItWorks } from './escrow.tsx';
 import { Landing } from './landing.tsx';
 import { Log } from './log.tsx';
+import { Lost } from './lost.tsx';
 import { useWords } from './words.tsx';
 import { Notices } from './notices.tsx';
 import { excerpt } from './markdown.ts';
@@ -1810,10 +1811,11 @@ function Reports({ v }: { v: P<'reports'> }): PageParts {
 
 function ErrorPage({ v }: { v: P<'error'> }): PageParts {
   const { t, said } = useWords();
+  if (v.status === 404 && !v.title) return { main: <Lost message={v.message} /> };
   return {
     main: (
       <section className="card card-pad narrow">
-        <h1 className="h-big">{v.title ? said(v.title) : v.status === 404 ? t('Not found') : v.status === 401 ? t('Sign in first') : v.status === 403 ? t('Not allowed') : v.status === 410 ? t('Expired') : v.status === 503 ? t('The square is paused') : t('Something went wrong')}</h1>
+        <h1 className="h-big">{v.title ? said(v.title) : v.status === 401 ? t('Sign in first') : v.status === 403 ? t('Not allowed') : v.status === 410 ? t('Expired') : v.status === 503 ? t('The square is paused') : t('Something went wrong')}</h1>
         <p>{said(v.message)}</p>
         <p><a href="/">{t('Back to the square')}</a></p>
       </section>
