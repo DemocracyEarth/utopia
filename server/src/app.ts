@@ -990,7 +990,7 @@ export function createApp(ctx: Ctx): express.Express {
 
   // ----- Errors -----
   app.use((req, _res, next) => next(notFound('Nothing lives at this address.')));
-  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
     const e = err instanceof AppError ? err : null;
     const status = e?.status ?? (typeof (err as { status?: number })?.status === 'number' ? (err as { status: number }).status : 500);
     if (status >= 500 && !e) console.error(err); // a missing file or a malformed request is the visitor's, not a fault
@@ -1000,7 +1000,9 @@ export function createApp(ctx: Ctx): express.Express {
     if (res.headersSent) return;
     if (e?.code === 'paused') res.setHeader('Retry-After', '600');
     if (req.path.startsWith('/api/') || req.path.startsWith('/upload/') || req.path === '/web/image' || req.path === '/mcp' || wantsJson(req) || req.is('application/json')) return res.status(status).json({ error: e?.code ?? 'error', message, ...(e?.theirs && { notice: NOTICE, untrusted: e.theirs }) });
-    send(req, res, { page: 'error', status, message }, null);
+    // Whoever is signed in keeps their menus at an address that isn't there, so it doesn't look as if they had left.
+    const who = status === 404 ? viewerOf(ctx, req).catch(() => null) : Promise.resolve(null);
+    who.then((viewer) => send(req, res, { page: 'error', status, message }, viewer)).catch(next);
   });
   return app;
 }
