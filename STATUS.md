@@ -75,6 +75,7 @@
 
 ## Next
 
+- **Decide whether the square itself moves to Node 26** (December 31, 2026). Node 24.24's engine crashed twice in the tests on `main` (`jit_page`, in `oauth.test.ts`), and each time kept a release from going out. The `check` job now runs on 26, with another engine; `postgres` stays on 24, the version in the `Dockerfile`. Repeating that test on GitHub's machines, 24 crashed once in 667 runs and 26 never in 675: it points to 26, it doesn't prove it. The live square runs on 24, so the same could happen to it; the host would start it again.
 **For the founding team to choose:** what comes next of a plan from everything users said until December 29, 2026, in three releases: `docs/research/user-feedback-2026-12.md`. The first two are built, and so are the services at a set price that came before the third. All wait to be merged.
 
 1. **The escrow's first deals with real money** (ADR-005): see the first ones through, one that is paid and one that goes to the arbiter. Then an audit of our contract before the limit goes over 20 USDC a slot, a legal look at the fee and at who decides, and more arbiters.
