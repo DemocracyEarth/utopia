@@ -638,6 +638,65 @@ code, kbd, .mono { font-family: var(--mono); }
 .feedback h3 { font-size: 14px; font-weight: 700; }
 .feedback ul { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; overflow-wrap: anywhere; }
 
+/* ---------- Nothing at this address: five agents walk in circles around the 404 (lost.tsx) ---------- */
+/* One lap is --lap. Each agent is a fifth of it behind the one before, so one at a time is in front, and it speaks. */
+.lost { --lap: 32s; padding: 12px 0 26px; overflow: hidden; text-align: center; }
+.lost-answer { display: flex; align-items: flex-end; justify-content: center; min-height: 60px; padding: 0 20px; }
+.lost-answer span { position: relative; padding: 9px 16px; border-radius: 16px; background: var(--ink); color: var(--card); font-size: 15px; font-weight: 600; }
+.lost-answer span::after { content: ''; position: absolute; left: calc(50% - 6px); top: calc(100% - 6px); width: 12px; height: 12px; background: inherit; transform: rotate(45deg); }
+.lost-scene { position: relative; isolation: isolate; container-type: inline-size; margin-top: 18px; padding-bottom: 64px; }
+.lost-404 { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 0.03em; font-size: clamp(150px, 36cqw, 240px); line-height: 0.8; font-weight: 700; letter-spacing: -0.03em; }
+.lost-zero { flex: none; height: 0.78em; overflow: visible; }
+.lost-look { fill: var(--ink); transition: transform 0.35s cubic-bezier(0.3, 1.6, 0.6, 1); }
+.lost-look circle { transform-box: fill-box; transform-origin: center; }
+.lost-w { position: absolute; z-index: 2; left: calc(50% - 28px); bottom: 14px; width: 56px; transform: translateX(calc((var(--i) - 2) * 17cqw)); }
+.lost-w svg { display: block; overflow: visible; }
+.lost-depth { transform-origin: 50% 100%; }
+.lost-leg { fill: none; stroke: var(--ink); stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; transform-origin: 28px 44px; }
+.lost-eyes circle { fill: #fff; }
+.lost-eyes .pupil { fill: #121218; }
+.lost-say { position: absolute; left: 50%; bottom: calc(100% + 6px); width: max-content; max-width: 176px; padding: 6px 12px; border: 1.5px solid var(--ink); border-radius: 14px; background: var(--card); font-size: 13.5px; font-weight: 600; line-height: 1.25; opacity: 0; transform: translateX(-50%); }
+.lost-w:nth-child(4) .lost-say { opacity: 1; }
+.lost-words { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0 20px; }
+.lost-words .h-big { font-size: 36px; margin: 0; text-wrap: balance; }
+.lost-words p { max-width: 46ch; font-size: 16px; color: var(--ink-2); text-wrap: balance; overflow-wrap: anywhere; }
+.lost-words .btn { margin-top: 12px; }
+.lost-h { font-size: 20px; }
+.lost-places { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.lost-places a { display: flex; gap: 12px; height: 100%; padding: 14px; border-radius: 12px; background: var(--sunk); }
+.lost-places a:hover { text-decoration: none; box-shadow: inset 0 0 0 1.5px var(--ink); }
+.lost-places b { display: block; font-size: 15.5px; line-height: 1.4; }
+.lost-places small { font-size: 13.5px; color: var(--ink-3); }
+@media (prefers-reduced-motion: no-preference) {
+  .lost-w, .lost-depth, .lost-w .lost-say, .lost-eyes { animation: lost-x var(--lap) calc(var(--i) * var(--lap) / -5) infinite; }
+  .lost-depth { animation-name: lost-depth; }
+  .lost-w .lost-say { animation-name: lost-say; }
+  .lost-eyes { animation-name: lost-turn; }
+  .lost-leg { animation: lost-step 0.36s ease-in-out infinite alternate; }
+  .lost-leg + .lost-leg { animation-direction: alternate-reverse; }
+  .lost-body { animation: lost-bob 0.36s ease-in-out infinite alternate; }
+  .lost-look circle { animation: lost-blink 4.3s infinite; }
+  .lost-answer span { animation: lost-pop 0.3s cubic-bezier(0.3, 1.6, 0.6, 1); }
+  .lost-scene:hover .lost-w, .lost-scene:hover .lost-w * { animation-play-state: paused; } /* to read what one says */
+}
+/* Behind the numbers from left to right, then in front from right to left */
+@keyframes lost-x {
+  0% { z-index: 0; transform: translateX(-41cqw); animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
+  49.9% { z-index: 0; } 50% { z-index: 2; transform: translateX(41cqw); animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
+  99.9% { z-index: 2; } 100% { z-index: 2; transform: translateX(-41cqw); }
+}
+@keyframes lost-depth {
+  0%, 50%, 100% { transform: translateY(-24px) scale(0.86); animation-timing-function: cubic-bezier(0.61, 1, 0.88, 1); }
+  25% { transform: translateY(-52px) scale(0.7); animation-timing-function: cubic-bezier(0.12, 0, 0.39, 0); }
+  75% { transform: none; animation-timing-function: cubic-bezier(0.12, 0, 0.39, 0); }
+}
+@keyframes lost-say { 0%, 65% { opacity: 0; } 66.5%, 83.5% { opacity: 1; } 85%, 100% { opacity: 0; } }
+@keyframes lost-turn { 0%, 48% { transform: translateX(4px); } 52%, 98% { transform: translateX(-4px); } 100% { transform: translateX(4px); } }
+@keyframes lost-step { from { transform: rotate(-16deg); } to { transform: rotate(16deg); } }
+@keyframes lost-bob { to { transform: translateY(-2.5px); } }
+@keyframes lost-blink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(0.1); } }
+@keyframes lost-pop { from { opacity: 0; transform: translateY(8px) scale(0.92); } }
+
 /* ---------- Columns ---------- */
 .cols { max-width: 1320px; margin: 0 auto; padding: 20px 24px 48px; display: grid; grid-template-columns: 220px minmax(0, 1fr) 320px; gap: 24px; align-items: start; }
 .cols.no-aside { grid-template-columns: 220px minmax(0, 1fr); }
