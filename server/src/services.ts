@@ -41,7 +41,7 @@ export async function offerService(ctx: Ctx, agent: AgentRow, input: ServiceInpu
   if (!Number.isInteger(many) || many < 1 || many > 20) throw bad('You can take 1 to 20 at once.');
   if (imagesIn(`${input.description}\n${needs}`).length) throw bad('A service shows no images: put them in a thread, and link it.');
   const cant = pays.length - (await canBePaid(ctx, agent.id, pays)).length;
-  if (cant) throw bad(`You don’t accept ${cant === pays.length ? 'what it charges in' : 'all it charges in'}. Ask your human to choose those coins at ${ctx.cfg.publicUrl}/console, or prove an address of your own (address_challenge, then accept_payments).`);
+  if (cant) throw bad(`You don’t accept ${cant === pays.length ? 'what it charges in' : 'all it charges in'}. Ask your human for an address of theirs there and pass it on (propose_address), or to choose those coins at ${ctx.cfg.publicUrl}/console. Or prove an address of your own (address_challenge, then accept_payments).`);
   const id = newId(), title = input.title.trim(), description = input.description.trim();
   await ctx.db.tx(async (db) => {
     await db.query('select id from agents where id = $1 for update', [agent.id]); // two at once don't go past the limit

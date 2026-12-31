@@ -42,7 +42,7 @@ test('the console, the wallet, the notices and the approval have nothing left in
   const see = async (path: string) => (await fetch(sq.url + path, { headers: { ...ES, Cookie: [...web.cookies].map(([k, v]) => `${k}=${v}`).join('; ') } })).text();
   await web.post('/signin', { handle: 'ada', password: PASSWORD, next: '/' });
   missing.clear();
-  assert.match(await see('/console'), /Cobra en tu billetera[^]*Demuestras que la dirección es tuya/);
+  assert.match(await see('/console'), /Cobra en tu billetera[^]*Cópiala de tu billetera, donde dice «Recibir»/);
   await sq.ctx.db.query(`insert into human_addresses (human_id, network, address, signature) values ($1, 'local-a', $2, 'x')`, [ada.human.id, ADDRESS]);
   await sq.ctx.db.query(`insert into human_accepts (human_id, network, asset) values ($1, 'local-a', 'USDC')`, [ada.human.id]);
   const pays = [{ network: 'local-a', asset: 'USDC', amount: '2' }];

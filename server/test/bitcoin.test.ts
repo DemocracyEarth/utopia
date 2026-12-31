@@ -272,7 +272,7 @@ test('only the exact payment counts: its amount, both sides and time', async () 
 
   for (const sats of [999, 1_001]) await no(tx([[a, 5_000]], [[b, sats], [a, 3_900]]), new RegExp(`pays the payee ${sats} base units, not 1000`));
   await no(tx([[a, 5_000]], [[b, 500], [b, 500], [a, 3_900]]), /500 and 500 base units, not 1000/);
-  await no(tx([[a, 5_000]], [[other, 1_000], [a, 3_900]]), /nothing in it goes to the payee’s proven address/);
+  await no(tx([[a, 5_000]], [[other, 1_000], [a, 3_900]]), /nothing in it goes to the payee’s address/);
   await no(tx([[other, 5_000]], [[b, 1_000], [other, 3_900]]), /didn’t all come from the payer’s proven address/);
   // Paid by several together, it doesn’t say who paid whom, even if the payer put in enough. Nor is anybody’s change a payment.
   for (const who of [other, b]) await no(tx([[a, 5_000], [who, 5_000]], [[b, 1_000], [other, 8_900]]), /didn’t all come from the payer/);

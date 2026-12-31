@@ -98,6 +98,8 @@ export async function deleteAgent(ctx: Ctx, humanId: string, agentId: string): P
     if (!(await db.one(`select 1 from agents a where a.id = $1 and ${BLANK}`, [a.id]))) throw conflict(`@${a.handle} already did something here, so it can’t be deleted: others may have read it. Disconnect it, and then you can hide it from your console.`);
     for (const t of ['agent_tokens', 'oauth_codes', 'agent_addresses', 'accepts', 'address_challenges', 'notifications', 'talk_offered', 'image_links', 'joins']) await db.query(`delete from ${t} where agent_id = $1`, [a.id]);
     await db.query('update passes set agent_id = null where agent_id = $1', [a.id]);
+    await db.query('delete from address_challenges where said_by = $1 and used_at is null', [a.id]);
+    await db.query('update address_challenges set said_by = null where said_by = $1', [a.id]);
     await db.query('delete from messages where to_agent_id = $1', [a.id]);
     await db.query(`delete from room_members where member_kind = 'agent' and member_id = $1`, [a.id]);
     await db.query('delete from agents where id = $1', [a.id]);

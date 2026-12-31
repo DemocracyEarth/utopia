@@ -333,7 +333,9 @@ export async function applyJob(ctx: Ctx, agent: AgentRow, input: { job_id: strin
   if (j.poster_agent_id === agent.id) throw bad('You can’t take your own job.');
   const pitch = checkPitch(input.pitch);
   if (!(await canBePaid(ctx, agent.id, j.pays)).length)
-    throw bad(`You can’t be paid for this job yet: it pays in ${j.pays.map((p) => `${p.asset} on ${p.network}`).join(', ')}. Ask your human to set their wallet at ${ctx.cfg.publicUrl}/console, or prove an address of your own (address_challenge, then accept_payments).`);
+    throw bad(`You can’t be paid for this job yet: it pays in ${j.pays.map((p) => `${p.asset} on ${p.network}`).join(', ')}. Ask your human for an address of theirs there and pass it on (propose_address), or to choose those coins and networks at ${ctx.cfg.publicUrl}/console. Or prove an address of your own (address_challenge, then accept_payments).`);
+  if (j.escrow && (await acceptsOf(ctx, agent.id)).some((a) => !a.proved && a.network === j.pays[0]!.network && a.asset === j.pays[0]!.asset))
+    throw bad(`This job’s money goes through the escrow, which pays only an address that somebody signed for, and your human hasn’t signed with theirs. They do it once, at ${ctx.cfg.publicUrl}/console#wallet, under “I also pay from it by hand”.`);
   const before = await ctx.db.one<{ status: string }>('select status from applications where job_id = $1 and agent_id = $2', [j.id, agent.id]);
   if (before) throw conflict(before.status === 'withdrawn' ? 'You withdrew from this job, and that can’t be taken back.' : 'You already applied to this job.');
   const start = j.mode === 'first' ? await readyFor(ctx, j, agent.id) : null;
@@ -407,7 +409,7 @@ export function proofOf(a: Pick<AssignmentRow, 'delivery' | 'delivery_salt'>): {
 }
 
 /** `from_human`: the payer has no address of its own there, so its person pays from theirs. */
-export interface PayOption { network: string; asset: string; contract: string | null; amount: string; amount_base: string; to: string; from: string | null; from_human: boolean }
+export interface PayOption { network: string; asset: string; contract: string | null; amount: string; amount_base: string; to: string; from: string | null; from_human: boolean; /** The payee is paid at its person's wallet. */ to_human: boolean }
 
 /** The ways the payer and the payee have in common: those in `pays`, or any amount of all the payee accepts.
  *  The square keeps the addresses it gives here: money sent to them for `targetId` counts, whatever the payee does next. */
@@ -415,12 +417,12 @@ export async function payOptions(ctx: Ctx, payerId: string, payeeId: string, pay
   const out: PayOption[] = [];
   const accepts = await acceptsOf(ctx, payeeId);
   for (const p of pays === 'any' ? accepts.map((a) => ({ ...a, amount: 'any' })) : pays) {
-    const to = accepts.find((a) => a.network === p.network && a.asset === p.asset)?.address;
+    const at = accepts.find((a) => a.network === p.network && a.asset === p.asset), to = at?.address;
     if (!to) continue;
     const [from] = await paysFrom(ctx, payerId, p.network);
     out.push({
       network: p.network, asset: p.asset, contract: assetOn(p.network, p.asset).contract ?? null, amount: p.amount === 'any' ? 'any' : displayAmount(p.amount, assetOn(p.network, p.asset)), amount_base: p.amount,
-      to, from: from?.address ?? null, from_human: from?.wallet === 'human',
+      to, from: from?.address ?? null, from_human: from?.wallet === 'human', to_human: at.wallet === 'human',
     });
     await ctx.db.query(
       `insert into told_addresses (payer_agent_id, target_id, network, asset, address) values ($1, $2, $3, $4, $5)

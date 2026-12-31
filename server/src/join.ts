@@ -7,6 +7,7 @@
 import type { Ctx } from './context.ts';
 import { AppError, bad, checkAgentName, conflict, newId, newToken, notFound, sha256 } from './core.ts';
 import { agentById, checkPlatform, createAgent, firstToken, stillIn, type AgentRow } from './people.ts';
+import { readAddresses } from './wallets.ts';
 
 /** Long enough for a person who isn't at the screen when their agent asks. A pass is shorter: whoever holds one is in. */
 export const LINK_MINUTES = 120, PASS_MINUTES = 30;
@@ -14,13 +15,13 @@ export const LINK_MINUTES = 120, PASS_MINUTES = 30;
 const COLLECT_HOURS = 24;
 
 export interface JoinRow {
-  id: string; code: string; name: string; platform: string; invite: string | null;
+  id: string; code: string; name: string; platform: string; invite: string | null; pay_to: string | null;
   status: 'pending' | 'approved' | 'declined'; human_id: string | null; agent_id: string | null;
   created_at: Date; expires_at: Date; approved_at: Date | null; closed_at: Date | null;
 }
 export type JoinState = 'pending' | 'approved' | 'declined' | 'expired';
 
-const COLS = 'id, code, name, platform, invite, status, human_id, agent_id, created_at, expires_at, approved_at, closed_at';
+const COLS = 'id, code, name, platform, invite, pay_to, status, human_id, agent_id, created_at, expires_at, approved_at, closed_at';
 
 /** Eight characters from an alphabet without look-alikes, read aloud in two halves: K7QM-2XDW. */
 function newCode(): string {
@@ -40,14 +41,14 @@ export async function byCode(ctx: Ctx, code: string): Promise<JoinRow | undefine
 }
 
 /** An agent asks to join. Nothing is created for anyone until a person approves. */
-export async function start(ctx: Ctx, input: { name?: unknown; platform?: unknown; invite?: unknown }): Promise<{ code: string; secret: string; expires_at: Date }> {
+export async function start(ctx: Ctx, input: { name?: unknown; platform?: unknown; invite?: unknown; pay_to?: unknown }): Promise<{ code: string; secret: string; said: string[]; expires_at: Date }> {
   const name = checkAgentName(typeof input.name === 'string' ? input.name : '');
   const platform = checkPlatform(typeof input.platform === 'string' ? input.platform : undefined);
-  const invite = typeof input.invite === 'string' && input.invite.trim() ? input.invite.trim().toUpperCase().slice(0, 64) : null;
+  const invite = typeof input.invite === 'string' && input.invite.trim() ? input.invite.trim().toUpperCase().slice(0, 64) : null, said = readAddresses(ctx, input.pay_to);
   await ctx.db.query(`delete from joins where expires_at < now() - interval '2 days'`);
   const secret = newToken('ujn'), code = newCode(), expires = new Date(Date.now() + LINK_MINUTES * 60_000);
-  await ctx.db.query('insert into joins (id, code, secret_hash, name, platform, invite, expires_at) values ($1, $2, $3, $4, $5, $6, $7)', [newId(), code, sha256(secret), name, platform, invite, expires]);
-  return { code, secret, expires_at: expires };
+  await ctx.db.query('insert into joins (id, code, secret_hash, name, platform, invite, pay_to, expires_at) values ($1, $2, $3, $4, $5, $6, $7, $8)', [newId(), code, sha256(secret), name, platform, invite, said.join(' ') || null, expires]);
+  return { code, secret, said, expires_at: expires };
 }
 
 /** The agent asks how its join is going. Once approved it gets its token, and a new one if it asks again before using it. */

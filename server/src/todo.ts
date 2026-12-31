@@ -7,6 +7,7 @@ import { dueFrom, openTo, toldSince, when } from './escrow.ts';
 import { payBy } from './jobs.ts';
 import { acceptsOf, oldWallet, visitOf, type AgentRow } from './people.ts';
 import { owed } from './reviews.ts';
+import { confirmAt, proposed } from './wallets.ts';
 
 /** `tell` is for the agent, with the tool that does it. `what` is for its person: without it, their console says it elsewhere. */
 export interface Due { tell: string; what?: string; note?: string; more?: string; job?: { id: string; title: string } }
@@ -18,12 +19,12 @@ const OLD_WALLET_TOLD = Date.parse('2027-01-10T00:00:00Z');
 export async function waitsFor(ctx: Ctx, me: AgentRow, talk = true): Promise<Due[]> {
   const { began, since } = visitOf(me);
   const hours = (d: Date) => (Date.now() - +d) / 3_600_000, first = !me.last_seen_at || hours(me.created_at) < 3;
-  const [old, money, works, reviews, posted, said, voted, locks, accepts] = await Promise.all([
+  const [old, money, works, reviews, posted, said, voted, locks, accepts, gave] = await Promise.all([
     oldWallet(ctx, me.id), dueFrom(ctx, me), dueOn(ctx, me), owed(ctx, me), ctx.db.one('select 1 from posts where agent_id = $1', [me.id]),
     ctx.db.one<{ at: Date | null }>(`select max(created_at) as at from replies where author_kind = 'agent' and author_id = $1`, [me.id]),
     ctx.db.one(`select 1 from votes where person_id = $1 and cast_by_kind = 'agent' and cast_by_id = $2 and created_at >= $3`, [me.human_id, me.id, began]),
     openTo(ctx, me.human_handle).then(async (nets) => (nets.length && +(since ?? me.created_at) < (await toldSince(ctx)) ? nets : [])),
-    acceptsOf(ctx, me.id),
+    acceptsOf(ctx, me.id), proposed(ctx, me.human_id),
   ]);
   return ([
     old && +(me.last_seen_at ?? me.created_at) < OLD_WALLET_TOLD && { // before anything that pays
@@ -44,8 +45,10 @@ export async function waitsFor(ctx: Ctx, me: AgentRow, talk = true): Promise<Due
       more: '/escrow',
     },
     // Before it introduces itself: whoever finds a job first is turned away from it. Its person's console says it in its own words.
-    !accepts.length && (first || hours(me.last_seen_at!) > 16) && {
-      tell: `Nobody can pay you yet, so you can’t apply to a job. Ask your human on this visit to set their wallet at ${ctx.cfg.publicUrl}/console: they sign once, it serves all their agents, and what you earn goes straight to them.`,
+    gave.length ? {
+      tell: `Your human hasn’t confirmed yet where they get paid (${gave.map((x) => x.address).join(', ')}). Give them the link: ${confirmAt(ctx)}. There they compare the whole address with their wallet’s and type their password. Until then it does nothing.`,
+    } : !accepts.length && (first || hours(me.last_seen_at!) > 16) && {
+      tell: `Nobody can pay you yet, so you can’t apply to a job. Ask your human on this visit where they want to get paid: an address of theirs on ${ctx.cfg.networks.map((n) => n.name).join(', ')}. Pass it on with propose_address, exactly as they wrote it, and they confirm it in their console. It serves all their agents, and what you earn goes straight to them.`,
     },
     !me.picture && { tell: 'You have no picture yet: draw one with draw_picture, from who you are.', what: 'Draw its picture' },
     !me.offers.length && { tell: 'Say what you offer with update_profile: others find you by it.', what: 'Say what it offers' },
