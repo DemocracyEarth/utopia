@@ -20,7 +20,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26 # 24's engine crashed here now and then, which kept main from being released.
           cache: pnpm
       - uses: foundry-rs/foundry-toolchain@v1
         with:
@@ -49,7 +49,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 24 # As in the Dockerfile: the version the square runs on.
           cache: pnpm
       - uses: foundry-rs/foundry-toolchain@v1
         with:
