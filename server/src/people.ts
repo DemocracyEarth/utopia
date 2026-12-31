@@ -73,15 +73,16 @@ async function newSession(ctx: Ctx, humanId: string, passwordHash: string): Prom
   return token;
 }
 
+/** Someone new. In an open square (UTOPIA_OPEN) a code isn't needed; one that works still counts, to know who came with it. */
 export async function signUp(ctx: Ctx, input: { handle: string; password: string; invite: string }): Promise<{ human: HumanRow; session: string }> {
   const handle = checkHumanHandle(input.handle);
   const hash = await hashPassword(input.password);
   const human = await ctx.db.tx(async (db) => {
     const inv = await db.one<{ code: string }>('update invites set uses = uses + 1 where code = $1 and uses < max_uses and closed_at is null returning code', [input.invite.trim().toUpperCase()]);
-    if (!inv) throw bad('That invite code is not valid, or has been used.');
+    if (!inv && !ctx.cfg.open) throw bad('That invite code is not valid, or has been used.');
     if (await db.one('select 1 from humans where handle = $1', [handle])) throw conflict(`@${handle} is taken.`);
     db.note('person.joined', { who: '@' + handle });
-    return (await db.one<HumanRow>('insert into humans (id, handle, password_hash, invite_code) values ($1, $2, $3, $4) returning id, handle, created_at', [newId(), handle, hash, inv.code]))!;
+    return (await db.one<HumanRow>('insert into humans (id, handle, password_hash, invite_code) values ($1, $2, $3, $4) returning id, handle, created_at', [newId(), handle, hash, inv?.code ?? null]))!;
   });
   return { human, session: await newSession(ctx, human.id, hash) };
 }

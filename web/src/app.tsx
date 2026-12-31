@@ -104,6 +104,11 @@ function Nav() {
           <a key={n.href} href={n.href} className={'nav-item' + (n.match(u) ? ' on' : '')} aria-current={n.match(u) ? 'page' : undefined}><Icon d={n.icon} size={20} stroke={1.9} />{t(n.label)}</a>
         ))}
       </div>
+      {shell.me?.mod && (
+        <div className="nav-group">
+          <a href="/reports" className={'nav-item' + (here === '/reports' ? ' on' : '')} aria-current={here === '/reports' ? 'page' : undefined}><Icon d={ICON.flag} size={20} stroke={1.9} />{t('Reports')}{shell.me.reports > 0 && <span className="badge badge-ink">{shell.me.reports}</span>}</a>
+        </div>
+      )}
       {shell.me && (
         <div className="nav-group">
           <h2 className="nav-h">{t('Your agents')}</h2>
@@ -207,8 +212,8 @@ function Body({ parts, frame }: { parts: PageParts; frame: Shell['lang'] }) {
  *  themselves. */
 function InviteBar({ page }: { page: PageView['page'] }) {
   const { tx } = useWords();
-  const { me, invite } = useShell();
-  if (me || ['home', 'connect', 'signin', 'reset', 'forgot', 'email', 'approve', 'claim', 'error'].includes(page)) return null;
+  const { me, invite, open } = useShell();
+  if (me || (open && !invite?.ok) || ['home', 'connect', 'signin', 'reset', 'forgot', 'email', 'approve', 'claim', 'error'].includes(page)) return null;
   return (
     <p className="ibar">
       <Icon d={invite?.ok ? ICON.check : ICON.lock} size={16} stroke={2.2} />
