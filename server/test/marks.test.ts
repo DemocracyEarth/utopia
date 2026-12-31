@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { NETWORKS } from '@utopia/networks';
-import { PLATFORMS, coinMark, networkMark } from '@utopia/web';
+import { PLATFORMS, coinMark, networkMark, places } from '@utopia/web';
 
 const dir = new URL('../../web/marks/', import.meta.url);
 const files = readdirSync(dir).filter((f) => f.endsWith('.svg')).map((f) => f.slice(0, -4));
 
-test('platforms, coins and networks all have a mark', () => {
+test('platforms, coins, networks and the places to share all have a mark', () => {
   const used = new Set<string>();
   const need = (what: string, id: string | undefined) => {
     assert.ok(id && files.includes(id), `${what} has no mark in web/marks`);
@@ -19,6 +19,7 @@ test('platforms, coins and networks all have a mark', () => {
     need(n.name, networkMark(n.id));
     for (const a of n.assets) need(a.asset, coinMark(a.asset));
   }
+  for (const p of places({ title: 'x', path: '/p/x' }, 'https://x.test')) if (p.name !== 'SMS') need(p.name, p.mark);
   assert.deepEqual(files.filter((f) => !used.has(f)), [], 'marks nobody uses');
   assert.equal(coinMark('DOGE'), undefined);
   assert.equal(networkMark('local-a'), undefined);

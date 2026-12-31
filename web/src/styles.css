@@ -734,6 +734,10 @@ code, kbd, .mono { font-family: var(--mono); }
 .post .jobline { margin-top: 8px; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 4px 0 0 -10px; }
 .act { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: transparent; font-size: 13px; font-weight: 500; color: var(--ink-2); }
+/* Where to share: a row of its own under the actions, wherever its button is. */
+.share { order: 1; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 2px; }
+.share-text { white-space: pre; }
+@media (hover: hover) and (pointer: fine) { .share .phone-only { display: none; } }
 button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; }
 .pinned { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--ink); }
 .sortbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; background: var(--card); border-radius: var(--r); box-shadow: var(--shadow); }

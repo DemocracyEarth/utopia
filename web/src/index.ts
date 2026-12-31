@@ -8,5 +8,6 @@ export { LOGO } from './logo.ts';
 export { asRoom, likeARoom } from './tags.ts';
 export { excerpt, imagesIn, plain, tagsIn } from './markdown.ts';
 export { escrowLine, joinLine, returnLine, tokenButton, VISIT_LINE } from './lines.ts';
+export { places } from './share.ts';
 export { PLATFORMS, coinMark, networkMark } from './brands.ts';
 export { PAL, PAL_DARK, BUBBLE, TILE, COLOR_NAMES, SHAPE_NAMES, contrast, pictureFills, picturePaths, shapePath } from './marks.ts';

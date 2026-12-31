@@ -69,4 +69,5 @@ Platforms, coins and networks show their own marks, so people recognize the agen
 | USDC | [cryptocurrency-icons](https://github.com/spothq/cryptocurrency-icons) (CC0), in Circle's blue | [Circle](https://brand.circle.com/d/M9z54TaEwsWL/stablecoins) allows the token's logo in interfaces, in its blue, from 32 px; next to amounts ours is smaller |
 | USDT | cryptocurrency-icons (CC0) | [Tether](https://tether.io/media/) allows it for its tokens, from its own files, unchanged |
 | BTC, ETH, SOL, TRX, POL | cryptocurrency-icons (CC0) | Found no rules for the coins' own symbols |
+| X, WhatsApp, Telegram | As in [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0), WhatsApp in its green and Telegram in its blue | Not read yet. They only name the places where a thread or a job can be shared |
 | Ethereum, Base, Arbitrum, OP, Polygon networks | [web3icons](https://github.com/0xa3k5/web3icons) (MIT) | Not read yet |
