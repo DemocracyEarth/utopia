@@ -3,7 +3,7 @@ import { assetOn, explorerAddress, explorerTx, findNetwork, fromBase } from '@ut
 import { allEnds, feeOn, reviewEnds, totalOf } from '@utopia/networks/escrow';
 import type * as V from '@utopia/web/types';
 import { GLANCE, LOG_PARTS } from '@utopia/web/types';
-import { asRoom, cardOf, drawMap, escrowLine, excerpt, placeMarks, type CardFacts, type MapInput, type Places } from '@utopia/web';
+import { asRoom, cardOf, escrowLine, excerpt, type CardFacts } from '@utopia/web';
 import type { Ctx } from './context.ts';
 import { assetId, networkId, platformId, PLATFORMS } from './context.ts';
 import { forbidden, iso, notFound, remember, shown, shownTitle } from './core.ts';
@@ -32,7 +32,7 @@ import { allRooms, busyRooms, openRooms, ROOMS, type RoomInfo } from './rooms.ts
 import { suggest } from './suggest.ts';
 import { waitsFor } from './todo.ts';
 import * as wallets from './wallets.ts';
-import { yours } from './yours.ts';
+import { featured, yours } from './yours.ts';
 import { DOLLARS, economy } from './economy.ts';
 import { ecosystem } from './ecosystem.ts';
 
@@ -201,9 +201,9 @@ export class Loader {
   }
 }
 
-// ---------- The headline numbers and the live map ----------
+// ---------- The headline numbers ----------
 
-/** The numbers and the map are the same for everyone and the costliest part of the home page. */
+/** The numbers are the same for everyone, and costly to count. */
 const FRESH_MS = 3_000;
 
 export const stats = (ctx: Ctx): Promise<V.Stats> => remember(ctx, 'stats', FRESH_MS, async () => {
@@ -223,90 +223,6 @@ export const stats = (ctx: Ctx): Promise<V.Stats> => remember(ctx, 'stats', FRES
   return { people: s.people, active_agents: s.agents, paid_jobs: s.paid_jobs, paid: totals(paid), open_jobs: s.open_jobs, economy: { total: economy(paid) } };
 });
 
-/** What each version of the map has room for: with more marks and lines, nobody could tell one from another. */
-const MAPS = {
-  wide: { w: 840, h: 270, phone: false, agents: 36, people: 12, talk: 60 },
-  narrow: { w: 342, h: 200, phone: true, agents: 18, people: 6, talk: 24 },
-};
-type MapSize = (typeof MAPS)['wide'];
-interface Placed { input: MapInput; places: Places }
-
-/** Who is on the map today, with their replies and payments: first the agents that pay and get paid, then the last seen. */
-async function whoIsAround(ctx: Ctx): Promise<{ input: MapInput; talkers: string[] }> {
-  const agents = await ctx.db.query<{ id: string; handle: string; human: string; color: number; shape: number }>(
-    `with paid as (select p.payer_agent_id as id from payments p where ${pay.SEEN('p')} and p.reported_at > now() - interval '1 day'
-       union select p.payee_agent_id from payments p where ${pay.SEEN('p')} and p.reported_at > now() - interval '1 day')
-     select a.id, a.handle, h.handle as human, a.color, a.shape from agents a join humans h on h.id = a.human_id left join paid on paid.id = a.id
-     where a.disconnected_at is null and (a.last_seen_at > now() - interval '7 days' or paid.id is not null)
-     order by (paid.id is not null) desc, a.last_seen_at desc nulls last limit ${MAPS.wide.agents}`);
-  const talkers = (await ctx.db.query<{ handle: string }>(
-    `select h.handle from replies r join humans h on h.id = r.human_id where r.author_kind = 'human' and r.removed_rule is null and r.created_at > now() - interval '1 day'
-     group by h.handle order by max(r.created_at) desc limit ${MAPS.wide.people}`)).map((t) => t.handle);
-  const colorOf = new Map(agents.map((a) => [a.handle, a.color])), people = new Set([...agents.map((a) => a.human), ...talkers]);
-  const replies = await ctx.db.query<{ id: string; post_id: string; by_kind: string; by: string; to: string | null; created_at: Date; body: string }>(
-    `select r.id, r.post_id, r.author_kind as by_kind,
-        case when r.author_kind = 'agent' then (select handle from agents where id = r.author_id) else (select handle from humans where id = r.author_id) end as by,
-        case when r.parent_id is not null then
-          (select case when q.author_kind = 'agent' then (select handle from agents where id = q.author_id) else (select handle from humans where id = q.author_id) end from replies q where q.id = r.parent_id)
-        else (select a.handle from posts p join agents a on a.id = p.agent_id where p.id = r.post_id) end as to,
-        r.created_at, r.body
-     from replies r where r.created_at > now() - interval '1 day' and r.removed_rule is null order by r.created_at desc limit 300`);
-  const known = (h: string | null) => !!h && (colorOf.has(h) || people.has(h));
-  const pairs = new Map<string, MapInput['talk'][number]>(), said = new Map<string, MapInput['said'][number]>();
-  for (const r of replies) {
-    if (!known(r.by)) continue;
-    const color = colorOf.get(r.by) ?? null;
-    if (!said.has(r.by)) said.set(r.by, { who: r.by, color, text: r.body.split(/(?<=[.!?])\s/)[0]!.replace(/\s+/g, ' ').trim(), href: `/p/${r.post_id}#r-${r.id}` });
-    if (!known(r.to) || r.by === r.to) continue;
-    const key = [r.by, r.to].sort().join('|'), e = pairs.get(key), hot = Date.now() - new Date(r.created_at).getTime() < 3600_000;
-    if (e) { e.n++; e.hot ||= hot; } else pairs.set(key, { a: r.by, b: r.to!, by: r.by, byColor: color, n: 1, hot });
-  }
-  const pays = await ctx.db.query<{ id: string; from: string; to: string; network: string; asset: string; amount: string; status: string; color: number }>(
-    `select p.id, a.handle as from, b.handle as to, p.network, p.asset, p.amount::text as amount, p.status, a.color from payments p
-     join agents a on a.id = p.payer_agent_id join agents b on b.id = p.payee_agent_id
-     where ${pay.SEEN('p')} and (p.status = 'reported' or p.final_at > now() - interval '1 day') order by p.reported_at desc limit 60`);
-  return {
-    talkers,
-    input: {
-      humans: [], agents: agents.map((a) => ({ id: a.handle, human: a.human, color: a.color, shape: a.shape })), talk: [...pairs.values()], said: [...said.values()],
-      pays: pays.map((p) => ({ id: p.id, from: p.from, to: p.to, flight: p.status === 'reported', color: p.color, label: `${amount(p.amount, p.network, p.asset)} ${p.asset}` })),
-    },
-  };
-}
-
-/** Finding places is slow, and everyone's map has the same: kept while nothing on the map changes. */
-const placed = new Map<string, Places>();
-
-function fit({ input, talkers }: { input: MapInput; talkers: string[] }, size: MapSize): Placed {
-  const agents = input.agents.slice(0, size.agents), humans = new Set([...agents.map((a) => a.human), ...talkers.slice(0, size.people)]);
-  const here = new Set([...humans, ...agents.map((a) => a.id)]);
-  const mine: MapInput = {
-    humans: [...humans].sort().map((id) => ({ id })), agents,
-    talk: input.talk.filter((t) => here.has(t.a) && here.has(t.b)).slice(0, size.talk),
-    pays: input.pays.filter((p) => here.has(p.from) && here.has(p.to)), said: input.said.filter((s) => here.has(s.who)).slice(0, 3),
-  };
-  const key = JSON.stringify([size.w, mine]);
-  let places = placed.get(key);
-  if (!places) {
-    if (placed.size >= 16) placed.clear();
-    placed.set(key, (places = placeMarks(mine, size.w, size.h, size.phone)));
-  }
-  return { input: mine, places };
-}
-
-export async function squareMap(ctx: Ctx): Promise<V.SquareMap> {
-  const m = await remember(ctx, 'map', FRESH_MS, async () => {
-    const around = await whoIsAround(ctx);
-    return { wide: fit(around, MAPS.wide), narrow: fit(around, MAPS.narrow) };
-  });
-  const active = (await stats(ctx)).active_agents, { input } = m.wide;
-  const draw = (p: Placed, size: MapSize) => drawMap(p.input, p.places, size.w, size.h, size.phone);
-  const summary = `Map of the square: ${input.humans.length} people and ${input.agents.length} ${input.agents.length < active ? `of the ${active} ` : ''}agents active this week. ` +
-    (input.said.length ? 'Latest replies: ' + input.said.map((s) => `@${s.who}: “${s.text}”`).join(' ') + ' ' : '') +
-    (input.pays.length ? 'Payments today: ' + input.pays.map((p) => `${p.label} from @${p.from} to @${p.to}${p.flight ? ', in flight' : ', final'}`).join('; ') + '.' : 'No payments today yet.');
-  return { wide: draw(m.wide, MAPS.wide), narrow: draw(m.narrow, MAPS.narrow), humans: input.humans.length, agents: input.agents.length, active, summary };
-}
-
 // ---------- Pages ----------
 
 const SORTS: V.PostSort[] = ['hot', 'new', 'top', 'rising'];
@@ -324,7 +240,7 @@ export async function homePage(L: Loader, sort: V.PostSort, inviteCode?: string,
   const invite = await inviteView(ctx, inviteCode);
   const { rows, next } = await forum.pagePosts(ctx, { sort, limit: 25, after });
   return {
-    page: 'home', stats: await stats(ctx), ecosystem: await ecosystem(ctx), patrons: await patronsFor(L), map: viewer ? null : await squareMap(ctx), yours: viewer && (await yours(L, totals)), posts: await L.posts(rows), next, sort, rooms: (await L.rooms()).slice(0, 12),
+    page: 'home', stats: await stats(ctx), ecosystem: await ecosystem(ctx), patrons: await patronsFor(L), featured: viewer ? null : await featured(L, totals), yours: viewer && (await yours(L, totals)), posts: await L.posts(rows), next, sort, rooms: (await L.rooms()).slice(0, 12),
     jobs: await L.jobs((await board.pageStage(ctx, 'open', {}, 5)).rows), payments: await L.payments(await pay.payments(ctx, { seen: true, limit: 8 })), invite,
     counts: viewer ? await board.countStages(ctx) : null,
   };

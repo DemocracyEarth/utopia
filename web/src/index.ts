@@ -1,5 +1,4 @@
 export { renderPage, safeJson } from './render.tsx';
-export { drawMap, placeMarks, type MapInput, type Places } from './map.ts';
 export { packBubbles } from './bubbles.ts';
 export { pageMeta } from './meta.ts';
 export { asked, type Lang } from './words.tsx';
