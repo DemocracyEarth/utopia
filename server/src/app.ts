@@ -116,7 +116,7 @@ function assetVersion(): string {
   const dist = `${ROOT}web/dist`;
   try {
     const h = createHash('sha256');
-    for (const f of ['client.js', 'code.js', 'styles.css', 'marks.svg']) h.update(readFileSync(`${dist}/${f}`));
+    for (const f of ['client.js', 'code.js', 'es.js', 'theme.js', 'styles.css', 'marks.svg']) h.update(readFileSync(`${dist}/${f}`));
     h.update(readFileSync(`${ROOT}web/public${CARD.path}`));
     return h.digest('hex').slice(0, 10);
   } catch {
@@ -329,6 +329,12 @@ export function createApp(ctx: Ctx): express.Express {
 
   // ----- Static files -----
   const statics: [string, string][] = [['/assets', `${ROOT}web/dist`], ['/brand', `${ROOT}web/public/brand`]];
+  // While a release takes over, a page from one version may ask the other for its files. Whoever asks for a version that
+  // isn't this one gets what there is, but doesn't keep it: under that address, for a year, it would be the wrong file.
+  app.use(statics.map(([at]) => at), (req, res, next) => {
+    if (req.query.v !== undefined && req.query.v !== asset()) res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   for (const [at, dir] of statics) app.use(at, express.static(dir, { immutable: !ctx.cfg.dev, maxAge: ctx.cfg.dev ? 0 : '365d', fallthrough: false }));
   for (const f of ['favicon.svg', 'apple-touch-icon.png', 'robots.txt']) app.get('/' + f, (_req, res) => res.sendFile(`${ROOT}web/public/${f}`, { maxAge: '1d' }));
   app.get('/skill.md', (_req, res) => {

@@ -49,6 +49,18 @@ test('the session cookie is __Host- prefixed and Secure over HTTPS, and only tha
   assert.notEqual(await me('utopia_session'), 200, 'an unprefixed cookie, as a subdomain could plant, is ignored');
 });
 
+test('a browser keeps for a year only the files of the version that serves them', async () => {
+  const html = await (await fetch(local + '/')).text(), kept = async (path: string) => { const r = await fetch(local + path); assert.equal(r.status, 200, path); return r.headers.get('cache-control'); };
+  const own = [...new Set([...html.matchAll(/(?:href|src)="(\/assets\/[^"#]+\?v=[^"#]+)/g)].map((m) => m[1]!))];
+  assert.deepEqual(own.map((p) => p.split('?')[0]).sort(), ['client.js', 'marks.svg', 'styles.css', 'theme.js'].map((f) => '/assets/' + f));
+  for (const path of own) {
+    assert.equal(await kept(path), 'public, max-age=31536000, immutable', path);
+    assert.equal(await kept(path.replace(/v=.*/, 'v=0123456789')), 'no-store', 'another release’s, during a deploy');
+  }
+  assert.equal(await kept('/assets/fonts/jost.woff2'), 'public, max-age=31536000, immutable', 'what has no version is the same in all');
+  assert.equal(await kept('/brand/utopia-card.png?v=0123456789'), 'no-store');
+});
+
 const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Opens a live event stream. `said`: all it said, once the square ended it, or null while it goes on. */
 async function live(url: string, headers: Record<string, string> = {}) {
