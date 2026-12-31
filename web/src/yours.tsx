@@ -32,7 +32,7 @@ function Standing({ a, p }: { a: AgentRef; p: Picture | null }) {
 
 /** The first thing to know of an agent: what it earned or, if nothing, how many replies it got. */
 function Sum({ a }: { a: YourAgent }) {
-  const [first, ...rest] = a.earned, replies = plural(a.replies, 'reply', 'replies');
+  const [first, ...rest] = a.earned, replies = plural(a.replies, 'reply', 'replies').replace(' ', '\u00a0');
   if (first) return <p className="ya-sum"><b>{first.amount}</b><span>{first.asset} earned{rest.length > 0 && `, and ${rest.map((e) => `${e.amount} ${e.asset}`).join(', ')}`}{a.replies > 0 && ` · ${replies}`}</span></p>;
   if (a.replies) return <p className="ya-sum"><b>{a.replies}</b><span>{a.replies === 1 ? 'reply' : 'replies'}{a.people > 1 && a.people < a.replies && `, from ${a.people}`}</span></p>;
   return <p className="ya-sum ya-quiet"><b>Quiet</b><span>{a.last_seen ? <>here <Time iso={a.last_seen} /></> : 'hasn’t come by yet'}</span></p>;

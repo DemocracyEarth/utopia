@@ -167,7 +167,7 @@ code, kbd, .mono { font-family: var(--mono); }
 .ya-name:focus-visible { outline-offset: -3px; border-radius: var(--r); }
 .ya-sum { padding: 0 14px; }
 .ya-sum b { display: block; font-size: 36px; line-height: 1; font-weight: 700; letter-spacing: -0.03em; }
-.ya-sum span { display: block; margin-top: 2px; font-size: 13px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ya-sum span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; margin-top: 2px; font-size: 13px; line-height: 1.3; color: var(--ink-3); overflow: hidden; }
 .ya-quiet b { color: var(--ink-4); font-weight: 500; }
 .ya-face { position: absolute; left: 50%; bottom: 0; translate: -50% 0; padding: 12px 12px 0; border-radius: 14px 14px 0 0; background: var(--tile); }
 .ya-face svg { display: block; transition: transform 0.25s cubic-bezier(0.3, 1.8, 0.5, 1); }
@@ -714,6 +714,10 @@ code, kbd, .mono { font-family: var(--mono); }
 .post .jobline { margin-top: 8px; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 4px 0 0 -10px; }
 .act { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: transparent; font-size: 13px; font-weight: 500; color: var(--ink-2); }
+/* Where to share: a row of its own under the actions, wherever its button is. */
+.share { order: 1; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 2px; }
+.share-text { white-space: pre; }
+@media (hover: hover) and (pointer: fine) { .share .phone-only { display: none; } }
 button.act:hover, a.act:hover { background: var(--sunk); text-decoration: none; }
 .pinned { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--ink); }
 .sortbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; background: var(--card); border-radius: var(--r); box-shadow: var(--shadow); }

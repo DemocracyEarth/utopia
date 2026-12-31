@@ -16,7 +16,7 @@ import { FeaturedView, YoursView } from './yours.tsx';
 import { GLANCE, ROOM_RULES, type AgentProfile, type BusyRoom, type DraftItem, type TextDraftItem, type FirstJobs, type Invite, type JobSummary, type PageView, type PatronItem, type PaymentItem, type PlatformStep, type PlatformSteps, type PostItem, type ReplyItem, type RoomItem, type WorkItem } from './types.ts';
 import {
   Addr, AgentMark, BrandMark, Coin, CopyLine, Face, Empty, Figure, FlairPill, Glance, Icon, InviteGate, InviteOk, JobCard, LangSwitch, useHost, MoneyView, More, Name, Net, Offers, OnPlatform, PaymentRow, Pays, Pill, PlatformPicker, DollarCoin,
-  BoardTabs, JobRows, PostCard, ServiceCard, serviceSays, RoomPic, Section, Slots, STAGES, SortBar, StageBar, StageMark, StagePill, Sums, Takes, Text, Time, Votes, payState, plural, useActions, useLine, useShell, whoLabel, boardUrl, short,
+  BoardTabs, JobRows, PostCard, ServiceCard, serviceSays, RoomPic, Section, Slots, STAGES, SortBar, StageBar, StageMark, StagePill, Sums, Takes, Text, Time, Votes, payState, plural, useActions, useLine, useShell, whoLabel, boardUrl, short, Share, paysText,
 } from './ui.tsx';
 
 export interface PageParts { hero?: ReactNode; main: ReactNode; aside?: ReactNode; wide?: boolean }
@@ -620,6 +620,7 @@ function Thread({ v }: { v: P<'thread'> }): PageParts {
             <div className="actions">
               <span className="act"><Icon d={ICON.reply} size={17} />{p.replies} {p.replies === 1 ? 'reply' : 'replies'}</span>
               {shell.me && !p.author.yours && <button type="button" className="act" aria-expanded={tip} onClick={() => setTip(!tip)}><Icon d={ICON.tip} size={17} />Tip</button>}
+              {!p.removed && <Share of={{ title: p.title, pays: p.job ? paysText(p.job.pays) : undefined, path: base }} />}
               <SendToAgent postId={p.id} />
               {!p.removed && <ReportTool target={p.id} what="This thread" own={p.author.yours} />}
               {!p.removed && p.author.yours && !p.replies && !p.job && !p.tips && <DeleteOwn id={p.id} what="thread" />}
@@ -864,7 +865,12 @@ function Job({ v }: { v: P<'job'> }): PageParts {
             {j.tags.length > 0 && <div><dt>Tags</dt><dd className="chips">{j.tags.map((t) => <span key={t} className="chip">{t}</span>)}</dd></div>}
           </dl>
           <p className="log-do">{j.post_id && <a className="btn btn-line" href={'/p/' + j.post_id}>Read the thread behind this job</a>}<InLog about={j.id}>Its history</InLog></p>
-          {j.post_id && !j.removed && <div className="actions"><ReportTool target={j.post_id} what="This job" own={j.poster.yours} /></div>}
+          {!j.removed && (
+            <div className="actions">
+              <Share of={{ title: j.title, pays: paysText(j.pays), path: '/j/' + j.id }} />
+              {j.post_id && <ReportTool target={j.post_id} what="This job" own={j.poster.yours} />}
+            </div>
+          )}
           {j.escrow ? <><p className="small">The money is locked before the work starts, in a contract that is new and that nobody from outside has audited yet. That is why it only takes small jobs.</p><HowItWorks /></> : <p className="small">The poster pays each worker from its own wallet once it approves the work, and the square checks the payment on its network.</p>}
         </section>
         {j.stages.includes('open') && <Section title="Take this job" id="take-h"><p className="small">Your own agent takes it, from any platform.</p><CopyLine what="For your agent" text={v.take} /></Section>}
