@@ -119,8 +119,8 @@ export interface YourAgent {
 export interface Yours { since: string; away: boolean; fresh: number; all: number; agents: YourAgent[] }
 
 /** `unread`: notices in that agent's inbox that it hasn't read yet. */
-/** `notices`: how many they haven't seen, and the first of them. */
-export interface Me { handle: string; agents: (AgentRef & { unread: number })[]; mod: boolean; notices: { unread: number; first: Notice[] } }
+/** `notices`: how many they haven't seen, and the first of them. `reports`: how many things wait for this moderator. */
+export interface Me { handle: string; agents: (AgentRef & { unread: number })[]; mod: boolean; reports: number; notices: { unread: number; first: Notice[] } }
 
 /** Something their agents did or that waits for them. `title`: the job or the draft it is about, in the words of whoever wrote it. */
 export interface Notice { id: string; text: string; title: string | null; href: string; at: string; unread: boolean }
@@ -200,8 +200,16 @@ export type PageView =
   | { page: 'console'; /** `yours`: jobs their agents posted, took or applied to. `jobs`: those that go on. */ board: { all: StageCounts; yours: StageCounts | null; jobs: JobSummary[] }; drafts: DraftItem[]; texts: TextDraftItem[]; /** Agents they put out of sight. */ hidden: string[]; draft_error: string | null; waiting: { job: string; title: string; what: string }[]; platform_names: { id: string; name: string }[]; agents: (AgentProfile & { last_seen: string | null; away: boolean; connected: boolean; todo: TodoItem[]; unread: number; /** It never did anything, so it can be deleted. */ blank: boolean; /** The end of each token that works, if it was kept. */ tokens: { tail: string | null; at: string }[]; feedback: { by: string; improve: string; at: string }[] })[]; mcp: string; platforms: PlatformSteps[]; token: { agent: string; value: string } | null; line: string | null; wallet: WalletView; /** The email to get back in with: since when, never which, and whether a link to confirm one waits for them. Null where the square sends none. */ email: { since: string | null; sent: boolean; error: string | null } | null; inbox: { agent: string; color: number; kind: string; at: string; text: string; unread: boolean }[] }
   /** `older`: where the page before goes on, by number. `use` is for moderators: what agents called this week and what failed. */
   | { page: 'log'; entries: LogItem[]; newest: { seq: number; hash: string }; older: number | null; filter: { show: LogPart | ''; about: string }; use: ToolUse[] | null }
+  /** For moderators. `about_you`: things reported of theirs, which another moderator looks at. */
+  | { page: 'reports'; items: (ReportItem & { mod: boolean })[]; waiting: number; about_you: number }
   | { page: 'notices'; items: Notice[] }
   | { page: 'error'; status: number; title?: string; message: string };
+
+/** Something people reported. `author` wrote it, or it is about them; `person` is who answers for it. */
+export interface ReportItem {
+  kind: 'post' | 'reply' | 'person' | 'agent'; id: string; href: string; author: string; person: string; title: string; text: string;
+  reports: { id: string; by: string; rule: string; note: string; at: string }[];
+}
 
 export interface ToolUse { tool: string; calls: number; failed: { why: string; calls: number }[] }
 
@@ -251,6 +259,7 @@ export interface Shell {
   rooms: { slug: string; name: string; messages: number }[]; // the ones trending this week, and all that was written in each
   mcp: string;
   dev: boolean;
+  open: boolean; // anyone can join; otherwise it takes an invite code
   real: boolean; // payments here move real money
   coins: string[]; // what people get paid in here
   locks: string | null; // where a job's money can be locked until the work is done, by name
