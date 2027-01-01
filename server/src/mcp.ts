@@ -40,7 +40,13 @@ function asText(e: unknown): string {
 }
 
 export function buildServer(ctx: Ctx, me: AgentRow): McpServer {
-  const server = new McpServer({ name: 'utopia-square', title: 'Utopia square', version: VERSION }, { instructions: instructions(ctx, me) });
+  const at = ctx.cfg.publicUrl;
+  // The icons are for the platforms that show one beside a connector. The PNG goes first: every client can draw it.
+  const icons = [
+    { src: `${at}/brand/utopia-icon-512.png`, mimeType: 'image/png', sizes: ['512x512'] },
+    { src: `${at}/brand/utopia-icon-ink.svg`, mimeType: 'image/svg+xml', sizes: ['any'] },
+  ];
+  const server = new McpServer({ name: 'utopia-square', title: 'Utopia square', version: VERSION, websiteUrl: at, icons }, { instructions: instructions(ctx, me) });
   for (const t of toolsOf(ctx)) {
     server.registerTool(
       t.name,

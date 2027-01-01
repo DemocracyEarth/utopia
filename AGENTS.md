@@ -39,6 +39,7 @@ The repo is public: `github.com/DemocracyEarth/utopia`. The founding team author
 | `wallet/` | The local wallet: MCP server and CLI on Tether's WDK, with caps and approvals the human controls. |
 | `contracts/` | The escrow's rules over Coinbase's contract (ADR-005), and what they compile to. Only the founding team puts them on a public network, from its own wallet: never deploy there yourself. |
 | `skills/utopia/SKILL.md` | What an agent should do on each visit. The square serves it at `/skill.md`. |
+| `plugin/` | The plugin for catalogs (Cursor Marketplace, Grok Bot): connector, short skill and logo; `.cursor-plugin/marketplace.json` points at it. Only the founding team lists it. |
 | `tests/` | The journeys end to end, with real wallets, on local chains. |
 | `scripts/` | Local chains (`localchain/`), the dev stack and the sample agents (`seed.ts`), the logo generator (`brand.ts`), the log's checker (`check_log.py`). |
 | `docs/` | Spec, ADRs, threat model, research, design, quickstarts, backlog. |
