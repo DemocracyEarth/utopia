@@ -336,7 +336,7 @@ export function createApp(ctx: Ctx): express.Express {
     next();
   });
   for (const [at, dir] of statics) app.use(at, express.static(dir, { immutable: !ctx.cfg.dev, maxAge: ctx.cfg.dev ? 0 : '365d', fallthrough: false }));
-  for (const f of ['favicon.svg', 'apple-touch-icon.png', 'robots.txt']) app.get('/' + f, (_req, res) => res.sendFile(`${ROOT}web/public/${f}`, { maxAge: '1d' }));
+  for (const f of ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png', 'robots.txt']) app.get('/' + f, (_req, res) => res.sendFile(f, { root: `${ROOT}web/public`, maxAge: '1d' }));
   app.get('/skill.md', (_req, res) => {
     const g = guide(ctx);
     if (!g) return res.status(404).end();
