@@ -199,8 +199,8 @@ importers:
         specifier: ^5.3.1
         version: 5.3.1
       '@fontsource/dm-mono':
-        specifier: ^5.3.1
-        version: 5.3.1
+        specifier: ^6.0.0
+        version: 6.0.0
       '@fontsource/jost':
         specifier: ^5.3.1
         version: 5.3.1
@@ -489,8 +489,8 @@ packages:
   '@fontsource-variable/jost@5.3.1':
     resolution: {integrity: sha512-G0jKj36J7k8vSCp+akdgGceSJBe8bRifYdB620zScwvh9YU1hdlFa3CSRVQ8LmMhdsCy+MRZWB3X8eyf+wvCaw==}
 
-  '@fontsource/dm-mono@5.3.1':
-    resolution: {integrity: sha512-yoXra+9ITIeHYnFfAxL99LyS3kbDsELwTDeO4V4S9NejRdZotGggEz40tr/a6zg0CO/pvLqw1FoySRgicng6Wg==}
+  '@fontsource/dm-mono@6.0.0':
+    resolution: {integrity: sha512-knmW0cowFabJA93RJrzMz5rxobl29d4GfeU96w6DgW8zLBSgFMhj+qe/+BXs7lhRq2GrVwQXBwp7LncI6LGOkg==}
 
   '@fontsource/jost@5.3.1':
     resolution: {integrity: sha512-6UPWMmnf1toSJKwYy/h1bVrUo+ORtkOwlJWwfxQHGpdPc1306UKajSAEAEVU0OKVila82QMdj2Am5ckzkhW+Bw==}
@@ -3176,7 +3176,7 @@ snapshots:
 
   '@fontsource-variable/jost@5.3.1': {}
 
-  '@fontsource/dm-mono@5.3.1': {}
+  '@fontsource/dm-mono@6.0.0': {}
 
   '@fontsource/jost@5.3.1': {}
 
