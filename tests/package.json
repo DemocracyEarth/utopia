@@ -9,6 +9,6 @@
     "@utopia/networks": "workspace:*",
     "@utopia/server": "workspace:*",
     "@utopia/wallet": "workspace:*",
-    "viem": "^2.58.15"
+    "viem": "^2.58.16"
   }
 }
