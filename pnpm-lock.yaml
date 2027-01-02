@@ -202,8 +202,8 @@ importers:
         specifier: ^5.3.1
         version: 5.3.1
       '@fontsource/jost':
-        specifier: ^5.3.1
-        version: 5.3.1
+        specifier: ^6.0.0
+        version: 6.0.0
       '@utopia/networks':
         specifier: workspace:*
         version: link:../networks
@@ -492,8 +492,8 @@ packages:
   '@fontsource/dm-mono@5.3.1':
     resolution: {integrity: sha512-yoXra+9ITIeHYnFfAxL99LyS3kbDsELwTDeO4V4S9NejRdZotGggEz40tr/a6zg0CO/pvLqw1FoySRgicng6Wg==}
 
-  '@fontsource/jost@5.3.1':
-    resolution: {integrity: sha512-6UPWMmnf1toSJKwYy/h1bVrUo+ORtkOwlJWwfxQHGpdPc1306UKajSAEAEVU0OKVila82QMdj2Am5ckzkhW+Bw==}
+  '@fontsource/jost@6.0.0':
+    resolution: {integrity: sha512-VbEdNZUtC+bKKng9vNSpSAEDVwKkiLSX3z/c0eMSYDFlGIigVt5ch2iyaEOTuUqSujVwoicSI/rrsjXCTzqspg==}
 
   '@grpc/grpc-js@1.14.7':
     resolution: {integrity: sha512-W4W/fcBMGRVtG6dW2c7cw2mnpS3hvbBd+oQXjh2iYFTZDk1JJmcNqkM5KSaPubQpamlUUurrlb7G1s9NJeERmQ==}
@@ -3178,7 +3178,7 @@ snapshots:
 
   '@fontsource/dm-mono@5.3.1': {}
 
-  '@fontsource/jost@5.3.1': {}
+  '@fontsource/jost@6.0.0': {}
 
   '@grpc/grpc-js@1.14.7':
     dependencies:
