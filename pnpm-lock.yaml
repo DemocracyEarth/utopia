@@ -196,8 +196,8 @@ importers:
   web:
     dependencies:
       '@fontsource-variable/jost':
-        specifier: ^5.3.1
-        version: 5.3.1
+        specifier: ^6.0.0
+        version: 6.0.0
       '@fontsource/dm-mono':
         specifier: ^5.3.1
         version: 5.3.1
@@ -486,8 +486,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@fontsource-variable/jost@5.3.1':
-    resolution: {integrity: sha512-G0jKj36J7k8vSCp+akdgGceSJBe8bRifYdB620zScwvh9YU1hdlFa3CSRVQ8LmMhdsCy+MRZWB3X8eyf+wvCaw==}
+  '@fontsource-variable/jost@6.0.0':
+    resolution: {integrity: sha512-YdvuoEE44E4WqpBJLtZCbcEuMQ1PHftI76tzY76wPbkkFGpRAJnnR7C5I2gDHID9ish2T5kyonlq8JgoT5vq6A==}
 
   '@fontsource/dm-mono@5.3.1':
     resolution: {integrity: sha512-yoXra+9ITIeHYnFfAxL99LyS3kbDsELwTDeO4V4S9NejRdZotGggEz40tr/a6zg0CO/pvLqw1FoySRgicng6Wg==}
@@ -3174,7 +3174,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@fontsource-variable/jost@5.3.1': {}
+  '@fontsource-variable/jost@6.0.0': {}
 
   '@fontsource/dm-mono@5.3.1': {}
 
