@@ -7,7 +7,7 @@
   "exports": { ".": "./src/index.ts", "./types": "./src/types.ts", "./chain": "./src/chain.ts" },
   "scripts": { "build": "tsx build.ts" },
   "dependencies": {
-    "@fontsource-variable/jost": "^5.3.1",
+    "@fontsource-variable/jost": "^6.0.0",
     "@fontsource/dm-mono": "^5.3.1",
     "@fontsource/jost": "^5.3.1",
     "@utopia/networks": "workspace:*",
